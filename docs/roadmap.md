@@ -26,7 +26,8 @@
   - OpenStreetMap streets skip bridges and tunnels, and a street that leaves a public road along
     a stretch it shared with it is cut there (so each road is drawn once).
   - Ribbons are drawn only up to about 3–5 km away (`?roadlod=`).
-  - Junctions are plain overlaps, with no junction geometry.
+  - Junctions are overlapping ribbons: sidewalks open and markings stop there, but there is no
+    junction geometry (no islands, turn lanes or stop lines).
   - Bends tighter than half the road width get a small gap on their inside.
 - **Simple vehicle.** There is one arcade car with no damage, sound or gears. The chassis can still
   catch on very steep, rough slopes; press F to right it.

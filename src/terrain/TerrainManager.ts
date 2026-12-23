@@ -325,6 +325,7 @@ export class TerrainManager {
         halfWidths: this.roadHalfWidths.map((w, c) => (info.level > (this.roadClassMaxLevel[c] ?? Infinity) ? 0 : w)),
         lifts: this.roadHalfWidths.map(() => lift),
         spacing: Math.max(r.minSpacing, r.spacingPerCell * info.cellSize),
+        drivenHalf: (this.index.manifest.roads?.classes ?? []).map((c) => c.width / 2),
       },
     };
   }
@@ -443,6 +444,7 @@ export class TerrainManager {
       g.setAttribute('position', new THREE.BufferAttribute(r.positions, 3).onUpload(release));
       g.setAttribute('normal', new THREE.BufferAttribute(r.normals, 3).onUpload(release));
       g.setAttribute('road', new THREE.BufferAttribute(r.road, 4).onUpload(release));
+      g.setAttribute('join', new THREE.BufferAttribute(r.join, 4).onUpload(release));
       g.boundingBox = geometry.boundingBox;
       g.boundingSphere = geometry.boundingSphere;
       roads = new THREE.Mesh(g, this.roadMaterial);

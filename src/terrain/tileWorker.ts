@@ -4,7 +4,7 @@
  * thread. Results are returned as transferable typed arrays (no copying).
  */
 import { buildTileMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays } from './heightGrid.ts';
-import { buildRoadMesh, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshParams } from './roads.ts';
+import { buildRoadMesh, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshParams } from './roads.ts';
 
 export interface TileWorkerRequest {
   id: number;
@@ -49,14 +49,18 @@ async function readTile(url: string): Promise<{ data: Uint8Array; bytes: number 
 const roadFiles = new Map<string, Promise<RoadFile>>();
 const ROAD_FILES_KEPT = 9;
 
-function roadFile(url: string): Promise<RoadFile> {
+function roadFile(url: string, drivenHalf: number[]): Promise<RoadFile> {
   let file = roadFiles.get(url);
   if (file) {
     roadFiles.delete(url); // most recently used last
     roadFiles.set(url, file);
   } else {
     if (roadFiles.size >= ROAD_FILES_KEPT) roadFiles.delete(roadFiles.keys().next().value!);
-    file = readTile(url).then((r) => parseRoadFile(JSON.parse(new TextDecoder().decode(r.data))));
+    file = readTile(url).then((r) => {
+      const f = parseRoadFile(JSON.parse(new TextDecoder().decode(r.data)));
+      findJunctions(f.roads, drivenHalf);
+      return f;
+    });
     file.catch(() => roadFiles.delete(url)); // retried with the next tile
     roadFiles.set(url, file);
   }
@@ -76,11 +80,11 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     }
     const mesh = req.mesh ? buildTileMesh(heights, materials, req.mesh) : null;
     let roads: RoadMeshArrays | null = null;
-    if (mesh && req.roads) roads = buildRoadMesh((await roadFile(req.roads.url)).roads, heights, req.roads.params);
+    if (mesh && req.roads) roads = buildRoadMesh((await roadFile(req.roads.url, req.roads.params.drivenHalf)).roads, heights, req.roads.params);
     const transfer: Transferable[] = [heights.buffer];
     if (materials) transfer.push(materials.buffer);
     if (mesh) transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colours.buffer, mesh.detail.buffer);
-    if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.indices.buffer);
+    if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.join.buffer, roads.indices.buffer);
     const msg: TileWorkerResponse = { id: req.id, heights, materials, mesh, roads, bytes };
     scope.postMessage(msg, transfer);
   } catch (err) {

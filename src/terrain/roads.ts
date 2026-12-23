@@ -35,6 +35,11 @@ export interface RoadLine {
   minZ: number;
   maxX: number;
   maxZ: number;
+  /** Junctions on this road (findJunctions): [s, reach, side, class of the joining road] each;
+   *  side -1 left, 1 right, 0 both. */
+  joins?: number[];
+  /** Ends that run straight on into another road (a split way, no junction): bit 1 start, bit 2 end. */
+  through?: number;
 }
 
 export interface RoadFile {
@@ -121,6 +126,162 @@ export function parseRoadFile(raw: RawRoadFile): RoadFile {
   return { names: raw.names, roads };
 }
 
+/** Sides of a junction on a road (left of its direction of travel, right, or a crossing). */
+const LEFT = -1, RIGHT = 1, BOTH = 0;
+
+/**
+ * Finds where roads meet, so ribbons can stop their sidewalks and markings there (stored on the
+ * roads: `joins`, `through`). `drivenHalf` = driven half width per class. Deterministic for a
+ * given file (every tile worker finds the same junctions). Cases:
+ * - a crossing: centrelines intersect away from both roads' ends → a junction on both, both sides;
+ * - a T: a road's end lies on another road's carriageway away from its ends → a junction on that
+ *   road, on the side the joining road comes from, and one on both sides of the joining road's
+ *   end, as far as the other road's driven edge;
+ * - ends meeting ends: straight on (under 30°) is the same street split into two ways (`through`,
+ *   no junction); otherwise the other ends there get a junction on the joining road's side.
+ */
+export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32): void {
+  const hash = new Map<number, number[]>(); // cell → road index, segment index pairs
+  const key = (cx: number, cz: number) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
+  for (let r = 0; r < roads.length; r++) {
+    const road = roads[r];
+    road.joins = [];
+    road.through = 0;
+    for (let k = 0; k + 1 < road.xs.length; k++) {
+      const cx0 = Math.floor(Math.min(road.xs[k], road.xs[k + 1]) / cell), cx1 = Math.floor(Math.max(road.xs[k], road.xs[k + 1]) / cell);
+      const cz0 = Math.floor(Math.min(road.zs[k], road.zs[k + 1]) / cell), cz1 = Math.floor(Math.max(road.zs[k], road.zs[k + 1]) / cell);
+      for (let cz = cz0; cz <= cz1; cz++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const kk = key(cx, cz);
+          let list = hash.get(kk);
+          if (!list) hash.set(kk, (list = []));
+          list.push(r, k);
+        }
+      }
+    }
+  }
+  const half = (r: RoadLine) => drivenHalf[r.cls] ?? 3;
+  // Side of point (x, z) relative to road r at arc length s: left of its direction of travel or right.
+  const sideAt = (r: RoadLine, s: number, x: number, z: number) => {
+    const [px, pz, tx, tz] = pointAt(r, s);
+    return (x - px) * tz - (z - pz) * tx > 0 ? LEFT : RIGHT; // left normal = (tz, -tx)
+  };
+  // 1. Crossings.
+  const seen = new Set<number>();
+  for (const [kk, list] of hash) {
+    for (let i = 0; i < list.length; i += 2) {
+      for (let j = i + 2; j < list.length; j += 2) {
+        const ra = list[i], rb = list[j];
+        if (ra === rb) continue;
+        const a = roads[ra], b = roads[rb], ka = list[i + 1], kb = list[j + 1];
+        const ax = a.xs[ka], az = a.zs[ka], adx = a.xs[ka + 1] - ax, adz = a.zs[ka + 1] - az;
+        const bx = b.xs[kb], bz = b.zs[kb], bdx = b.xs[kb + 1] - bx, bdz = b.zs[kb + 1] - bz;
+        const den = adx * bdz - adz * bdx;
+        if (Math.abs(den) < 1e-9) continue;
+        const t = ((bx - ax) * bdz - (bz - az) * bdx) / den;
+        const u = ((bx - ax) * adz - (bz - az) * adx) / den;
+        if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+        const x = ax + adx * t, z = az + adz * t;
+        if (key(Math.floor(x / cell), Math.floor(z / cell)) !== kk) continue; // counted in its own cell only
+        const sa = a.cum[ka] + (a.cum[ka + 1] - a.cum[ka]) * t, sb = b.cum[kb] + (b.cum[kb + 1] - b.cum[kb]) * u;
+        const near = 1.5;
+        if (sa < near || sa > a.length - near || sb < near || sb > b.length - near) continue; // ends: below
+        const pair = Math.min(ra, rb) * 1e6 + Math.max(ra, rb) + Math.round(sa) * 1e-3;
+        if (seen.has(pair)) continue;
+        seen.add(pair);
+        a.joins!.push(sa, half(b), BOTH, b.cls);
+        b.joins!.push(sb, half(a), BOTH, a.cls);
+      }
+    }
+  }
+  // 2. Road ends: Ts, and ends meeting ends.
+  for (let r = 0; r < roads.length; r++) {
+    const b = roads[r];
+    for (const atEnd of [false, true]) {
+      const ex = atEnd ? b.xs[b.xs.length - 1] : b.xs[0], ez = atEnd ? b.zs[b.zs.length - 1] : b.zs[0];
+      // A point a few metres into the joining road, to tell its side and direction.
+      const into = Math.min(6, b.length / 2);
+      const [qx, qz] = pointAt(b, atEnd ? b.length - into : into);
+      const list = hash.get(key(Math.floor(ex / cell), Math.floor(ez / cell)));
+      if (!list) continue;
+      // The nearest point of every other road near this end.
+      const best = new Map<number, [number, number]>(); // road → distance, s
+      for (let i = 0; i < list.length; i += 2) {
+        const ra = list[i];
+        if (ra === r) continue;
+        const a = roads[ra], k = list[i + 1];
+        const sx = a.xs[k], sz = a.zs[k], dx = a.xs[k + 1] - sx, dz = a.zs[k + 1] - sz;
+        const l2 = dx * dx + dz * dz;
+        const t = l2 > 0 ? Math.min(1, Math.max(0, ((ex - sx) * dx + (ez - sz) * dz) / l2)) : 0;
+        const d = Math.hypot(ex - sx - dx * t, ez - sz - dz * t);
+        const prev = best.get(ra);
+        if (!prev || d < prev[0]) best.set(ra, [d, a.cum[k] + (a.cum[k + 1] - a.cum[k]) * t]);
+      }
+      for (const [ra, [d, s]] of best) {
+        const a = roads[ra];
+        if (d > half(a) + 0.5) continue;
+        const aEnd = s < 1.5 ? 1 : s > a.length - 1.5 ? 2 : 0;
+        if (!aEnd) {
+          // A T: an opening on a's side, and the joining road's own sidewalks stop at a's kerb.
+          a.joins!.push(s, half(b), sideAt(a, s, qx, qz), b.cls);
+          if (half(a) - d > 0.25) b.joins!.push(atEnd ? b.length : 0, half(a) - d, BOTH, a.cls);
+          continue;
+        }
+        // Ends meet: straight on (a split way) or a corner.
+        const [, , atx, atz] = pointAt(a, aEnd === 1 ? 0 : a.length);
+        const [, , btx, btz] = pointAt(b, atEnd ? b.length : 0);
+        // Directions leaving the meeting point along each road.
+        const ox = aEnd === 1 ? atx : -atx, oz = aEnd === 1 ? atz : -atz;
+        const px = atEnd ? -btx : btx, pz = atEnd ? -btz : btz;
+        if (ox * px + oz * pz < -Math.cos(Math.PI / 6)) {
+          b.through! |= atEnd ? 2 : 1;
+        } else {
+          a.joins!.push(aEnd === 1 ? 0 : a.length, half(b), sideAt(a, aEnd === 1 ? Math.min(1, a.length) : Math.max(0, a.length - 1), qx, qz), b.cls);
+        }
+      }
+    }
+  }
+}
+
+/** Point and unit direction of road r at arc length s: [x, z, tx, tz]. */
+function pointAt(r: RoadLine, s: number): [number, number, number, number] {
+  s = Math.min(r.length, Math.max(0, s));
+  let lo = 0, hi = r.cum.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (r.cum[mid] <= s) lo = mid;
+    else hi = mid;
+  }
+  const len = r.cum[hi] - r.cum[lo] || 1;
+  const t = (s - r.cum[lo]) / len;
+  const tx = (r.xs[hi] - r.xs[lo]) / len, tz = (r.zs[hi] - r.zs[lo]) / len;
+  return [r.xs[lo] + (r.xs[hi] - r.xs[lo]) * t, r.zs[lo] + (r.zs[hi] - r.zs[lo]) * t, tx, tz];
+}
+
+/**
+ * Per vertex at arc length s: how far (m, negative inside) s is from the nearest junction zone on
+ * the left, on the right, and of a crossing; zones reach the joining road's driven half width
+ * either side of the junction. Junctions with roads not drawn on this tile (`drawn` half width 0,
+ * e.g. footpaths) do not count. 99 when there is none near.
+ */
+function junctionDistances(road: RoadLine, s: number, drawn: number[], out: number[]): void {
+  let l = 99, r = 99, c = 99;
+  const j = road.joins;
+  if (j) {
+    for (let k = 0; k < j.length; k += 4) {
+      if (!(drawn[j[k + 3]] > 0)) continue;
+      const d = Math.abs(s - j[k]) - j[k + 1];
+      const side = j[k + 2];
+      if (side !== RIGHT) l = Math.min(l, d);
+      if (side !== LEFT) r = Math.min(r, d);
+      if (side === BOTH) c = Math.min(c, d);
+    }
+  }
+  out[0] = Math.min(l, 99);
+  out[1] = Math.min(r, 99);
+  out[2] = Math.min(c, 99);
+}
+
 export interface RoadMeshParams {
   tileCells: number;
   apron: number;
@@ -134,14 +295,20 @@ export interface RoadMeshParams {
   lifts: number[];
   /** Maximum distance between ribbon cross-sections (metres). */
   spacing: number;
+  /** Driven half width per class (metres), for finding junctions. */
+  drivenHalf: number[];
 }
 
 export interface RoadMeshArrays {
   positions: Float32Array;
   normals: Float32Array;
-  /** Per vertex: across (signed metres from the centreline), along (metres from the line's
-   *  start), distance to the nearer line end (metres), class index. */
+  /** Per vertex: across (signed metres from the centreline, + left), along (metres from the line's
+   *  start), distance to the nearer line end (metres; ends running straight on into another road
+   *  do not count), class index. */
   road: Float32Array;
+  /** Per vertex: distance along the road to the nearest junction zone on the left, on the right
+   *  and of a crossing (negative inside; 99: none near), and a hash of the road id (0–1). */
+  join: Float32Array;
   indices: Uint16Array | Uint32Array;
 }
 
@@ -166,15 +333,17 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
   const pos: number[] = [];
   const nrm: number[] = [];
   const att: number[] = [];
+  const jn: number[] = [];
   const idx: number[] = [];
   // One run = a continuous piece of centreline inside the tile.
   const rx: number[] = [];
   const rz: number[] = [];
   const rs: number[] = [];
   const vertices: number[] = [];
+  const ts: number[] = [];
 
   const flush = (road: RoadLine) => {
-    if (rx.length >= 2) emitRun(road, rx, rz, rs, vertices, h, p, pos, nrm, att, idx);
+    if (rx.length >= 2) emitRun(road, rx, rz, rs, vertices, h, p, pos, nrm, att, jn, idx);
     rx.length = rz.length = rs.length = vertices.length = 0;
   };
 
@@ -206,8 +375,30 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
       if (t0 > 0) flush(road); // entering the tile: start a new run
       const segLen = road.cum[k + 1] - road.cum[k];
       const steps = Math.max(1, Math.ceil(((t1 - t0) * segLen) / p.spacing));
-      for (let s = rx.length > 0 ? 1 : 0; s <= steps; s++) {
-        const t = t0 + ((t1 - t0) * s) / steps;
+      ts.length = 0;
+      for (let s = rx.length > 0 ? 1 : 0; s <= steps; s++) ts.push(t0 + ((t1 - t0) * s) / steps);
+      // The junction distances are V-shaped along the road: a vertex at each kink (a junction's
+      // centre and the edges of its zone) keeps the interpolated distance exact.
+      const j = road.joins;
+      if (j && j.length > 0 && segLen > 0) {
+        const first = rx.length > 0 ? t0 + 1e-6 : t0;
+        for (let q = 0; q < j.length; q += 4) {
+          if (!(p.halfWidths[j[q + 3]] > 0)) continue;
+          for (let e = -1; e <= 1; e++) {
+            const t = (j[q] + e * j[q + 1] - road.cum[k]) / segLen;
+            if (t > first && t < t1) ts.push(t);
+          }
+        }
+        ts.sort((u, v) => u - v);
+        const minStep = 0.05 / segLen;
+        let w = 1;
+        for (let r = 1; r < ts.length; r++) {
+          if (ts[r] - ts[w - 1] >= minStep) ts[w++] = ts[r];
+          else if (ts[r] === t1) ts[w - 1] = t1; // keep the segment's end exact
+        }
+        ts.length = w;
+      }
+      for (const t of ts) {
         rx.push(ax + dx * t);
         rz.push(az + dz * t);
         vertices.push(t === 0 ? k : t === 1 ? k + 1 : -1);
@@ -223,9 +414,14 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
     positions: new Float32Array(pos),
     normals: new Float32Array(nrm),
     road: new Float32Array(att),
+    join: new Float32Array(jn),
     indices: vertexCount > 65535 ? new Uint32Array(idx) : new Uint16Array(idx),
   };
 }
+
+/** Barycentric (u, v) sample points inside a ribbon triangle (see emitRun): the midpoints of
+ *  its long sides (along the road; the diagonal) and its centroid. */
+const SAMPLES: [number, number][] = [[0.5, 0], [0.5, 0.5], [1 / 3, 1 / 3]];
 
 function emitRun(
   road: RoadLine,
@@ -238,8 +434,14 @@ function emitRun(
   pos: number[],
   nrm: number[],
   att: number[],
+  jn: number[],
   idx: number[],
 ): void {
+  const jd = [0, 0, 0];
+  let rh = Math.imul(road.id | 0, 0x9e3779b1);
+  rh ^= rh >>> 15;
+  rh = Math.imul(rh, 0x2c1b3c6d);
+  const roadHash = ((rh ^ (rh >>> 13)) >>> 0) / 4294967296;
   const W = p.halfWidths[road.cls];
   const lift = p.lifts[road.cls];
   const inv = 1 / p.cellSize;
@@ -273,7 +475,9 @@ function emitRun(
     // Left of the direction of travel (x east, z south: facing east, north = -z is left).
     const nx = tz;
     const nz = -tx;
-    const endDist = Math.min(ss[i], road.length - ss[i]);
+    const through = road.through ?? 0;
+    const endDist = Math.min(through & 1 ? 99 : ss[i], through & 2 ? 99 : road.length - ss[i]);
+    junctionDistances(road, ss[i], p.halfWidths, jd);
     for (let c = 0; c < 3; c++) {
       const a = (c - 1) * W;
       let x = xs[i] + nx * a * miter;
@@ -294,8 +498,39 @@ function emitRun(
       const nl = Math.hypot(gx, 1, gz);
       nrm.push(-gx / nl, 1 / nl, -gz / nl);
       att.push(a, ss[i], endDist, road.cls);
+      jn.push(jd[0], jd[1], jd[2], roadHash);
     }
   }
+  // The terrain is piecewise flat on its own (coarser) triangles, so between the ribbon's vertices
+  // it can rise above the ribbon where it creases, above all at junctions, where flattened road
+  // corridors meet at different grades. Sample each triangle inside and raise its corners, each
+  // by its share at the sample (least squares), until the ribbon clears the terrain by half the
+  // lift there; at most maxRaise, so the car's tyres do not sink into a floating ribbon.
+  const raise = new Float32Array(n * 3);
+  const maxRaise = 0.015 * p.cellSize;
+  for (let i = 0; i + 1 < n; i++) {
+    for (let c = 0; c < 2; c++) {
+      const r00 = i * 3 + c;
+      // Triangles (00, 10, 01) and (11, 01, 10), as indexed below; corners as row offsets.
+      for (let t = 0; t < 2; t++) {
+        const ro = t === 0 ? r00 : r00 + 4, ru = t === 0 ? r00 + 3 : r00 + 1, rv = t === 0 ? r00 + 1 : r00 + 3;
+        const o = (base + ro) * 3, du = (base + ru) * 3, dv = (base + rv) * 3;
+        for (const [u, v] of SAMPLES) {
+          const x = pos[o] + u * (pos[du] - pos[o]) + v * (pos[dv] - pos[o]);
+          const z = pos[o + 2] + u * (pos[du + 2] - pos[o + 2]) + v * (pos[dv + 2] - pos[o + 2]);
+          const y = pos[o + 1] + u * (pos[du + 1] - pos[o + 1]) + v * (pos[dv + 1] - pos[o + 1]);
+          const need = height(x, z) + 0.5 * lift - y;
+          if (need <= 0) continue;
+          const w = 1 - u - v;
+          const k = need / (w * w + u * u + v * v);
+          raise[ro] = Math.max(raise[ro], k * w);
+          raise[ru] = Math.max(raise[ru], k * u);
+          raise[rv] = Math.max(raise[rv], k * v);
+        }
+      }
+    }
+  }
+  for (let r = 0; r < n * 3; r++) pos[(base + r) * 3 + 1] += Math.min(raise[r], maxRaise);
   for (let i = 0; i + 1 < n; i++) {
     for (let c = 0; c < 2; c++) {
       const a = base + i * 3 + c; // (i, c)

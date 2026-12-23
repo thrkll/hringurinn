@@ -219,6 +219,23 @@ export const config = {
     /** Markings per class: full = dashed centre + solid edges, centre = dashed centre + dashed
      *  edges, edges = dashed edges only, wide = double centre + lane lines + solid edges. */
     markings: { motorway: 'wide', trunk_wide: 'wide', trunk: 'full', paved: 'centre', paved_narrow: 'edges', street_main: 'centre' } as Record<string, string>,
+    /** Junctions (roads.ts findJunctions): sidewalks, shoulders and edge lines open where another
+     *  road joins, with kerbs rounded to this radius (m); the corner is filled with the surface. */
+    junctionCorner: 2.5,
+    /**
+     * Wear. Every road gets its own age from its id (0 new – 1 old): tone = brightness spread
+     * between roads; patches = share of 2 × 5 m cells of repaired asphalt on the oldest roads;
+     * cracks = darkness of tar-sealed cracks; markings = how patchy the paint gets; crumble = how
+     * far (m) the edges fray on rural roads, by surface (town classes: crumbleClass).
+     */
+    wear: {
+      tone: 0.18,
+      patches: 0.12,
+      cracks: 0.35,
+      markings: 0.7,
+      crumble: { paved: 0.18, gravel: 0.35, track: 0 } as Record<string, number>,
+      crumbleClass: { street_main: 0, street: 0, street_service: 0.04 } as Record<string, number>,
+    },
   },
 
   /**

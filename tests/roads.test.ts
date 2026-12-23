@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { decodeTile, sampleGrid } from '../src/terrain/heightGrid.ts';
 import type { RootManifest, TerrainManifest } from '../src/terrain/manifest.ts';
-import { buildRoadMesh, parseRoadFile, type RoadMeshArrays, type RoadMeshParams } from '../src/terrain/roads.ts';
+import { buildRoadMesh, findJunctions, parseRoadFile, type RoadMeshArrays, type RoadMeshParams } from '../src/terrain/roads.ts';
 
 const T = 16;
 const A = 1;
@@ -16,7 +16,7 @@ const n = T + 1 + 2 * A;
 const cell = 10;
 
 function params(offsetX: number, offsetZ: number, over: Partial<RoadMeshParams> = {}): RoadMeshParams {
-  return { tileCells: T, apron: A, cellSize: cell, offsetX, offsetZ, halfWidths: [4, 2], lifts: [0.1, 0.1], spacing: 3, ...over };
+  return { tileCells: T, apron: A, cellSize: cell, offsetX, offsetZ, halfWidths: [4, 2], lifts: [0.1, 0.1], spacing: 3, drivenHalf: [3, 1.5], ...over };
 }
 
 /** A road from raw points in metres (encoded like the pipeline: delta-coded decimetres). */
@@ -153,6 +153,12 @@ test('Hengill road ribbons follow the drawn surface of each tile', () => {
   let tiles = 0;
   let folded = 0;
   let triangles = 0;
+  let checked = 0;
+  let raised = 0;
+  let maxRaise = 0;
+  let maxRaise0 = 0;
+  let centre = 0;
+  let centreRaised = 0;
   for (const level of [0, 2]) {
     const cs = manifest.grid.resolution * 2 ** level;
     const root = JSON.parse(readFileSync(new URL('roots/0_0.json', dir), 'utf8')) as RootManifest;
@@ -173,6 +179,7 @@ test('Hengill road ribbons follow the drawn surface of each tile', () => {
         halfWidths: manifest.roads.classes.map((c) => c.width / 2 + 0.5),
         lifts: manifest.roads.classes.map(() => 0.2),
         spacing: Math.max(2, cs * 0.35),
+        drivenHalf: manifest.roads.classes.map((c) => c.width / 2),
       };
       const m = buildRoadMesh(file.roads, heights, p);
       if (!m) continue;
@@ -180,15 +187,84 @@ test('Hengill road ribbons follow the drawn surface of each tile', () => {
       const ys = triangleNormalsY(m);
       folded += ys.filter((ny) => ny < 0).length;
       triangles += ys.length;
+      if (level === 0) {
+        for (let v = 1; v < m.positions.length / 3; v += 3) { // centre column
+          const want = sampleGrid(heights, tc, manifest.tiling.apron, m.positions[3 * v] / cs, m.positions[3 * v + 2] / cs) + 0.2;
+          centre++;
+          if (m.positions[3 * v + 1] - want > 0.05) centreRaised++;
+          maxRaise0 = Math.max(maxRaise0, m.positions[3 * v + 1] - want);
+        }
+      }
       for (let v = 0; v < m.positions.length / 3; v += 7) {
         const px: number = m.positions[3 * v];
         const pz: number = m.positions[3 * v + 2];
         const want: number = sampleGrid(heights, tc, manifest.tiling.apron, px / cs, pz / cs) + 0.2;
-        assert.ok(Math.abs(m.positions[3 * v + 1] - want) < 1e-3);
+        const up: number = m.positions[3 * v + 1] - want;
+        assert.ok(up > -1e-3, 'never below terrain + lift');
+        checked++;
+        if (up > 1e-3) raised++;
+        maxRaise = Math.max(maxRaise, up);
       }
     }
   }
   assert.ok(tiles > 20, `ribbons on ${tiles} tiles`);
+  // Ribbons rise above the terrain only where it creases between their vertices, a little, and
+  // hardly ever under the wheels (the centre on the base level).
+  assert.ok(raised < checked * 0.03, `${raised} of ${checked} vertices raised`);
+  assert.ok(maxRaise <= 0.015 * manifest.grid.resolution * 4 + 1e-3, `raised up to ${maxRaise} m`);
+  assert.ok(maxRaise0 <= 0.015 * manifest.grid.resolution + 1e-3 && centreRaised < centre * 1e-3, `centre: ${centreRaised} of ${centre} raised, up to ${maxRaise0} m`);
   // Only slivers on the inside of hairpins tighter than the half width may fold (culled).
   assert.ok(folded <= triangles * 1e-4, `${folded} of ${triangles} triangles folded`);
+});
+
+test('junctions: crossings on both sides, a T on its side, a split way runs straight on', () => {
+  const file = parseRoadFile({
+    names: [],
+    roads: [
+      road(1, 0, [[0, 50], [80, 50], [160, 50]]), // east
+      road(2, 0, [[80, 0], [80, 80], [80, 160]]), // south, crossing road 1 at (80, 50)
+      road(3, 1, [[40, 50.5], [40, 20], [40, 0]]), // ends on road 1 from the north: a T
+      road(4, 0, [[0, 180], [30, 180], [60, 180]]), // one street split in two ways at (60, 180)
+      road(5, 0, [[60, 180], [100, 180], [160, 180]]),
+    ],
+  });
+  const [r1, r2, r3, r4, r5] = file.roads;
+  findJunctions(file.roads, [3, 1.5]);
+  const joins = (r: typeof r1) => {
+    const out: [number, number, number][] = [];
+    for (let k = 0; k < r.joins!.length; k += 4) out.push([Math.round(r.joins![k]), r.joins![k + 1], r.joins![k + 2]]);
+    return out.sort((a, b) => a[0] - b[0]);
+  };
+  // Road 1: the T at 40 m from the north (left when heading east), the crossing at 80 m (both).
+  assert.deepEqual(joins(r1), [[40, 1.5, -1], [80, 3, 0]]);
+  assert.deepEqual(joins(r2), [[50, 3, 0]]);
+  assert.deepEqual(joins(r3), [[0, 2.5, 0]], 'the joining road stops its sidewalks at the kerb');
+  assert.equal(r3.through, 0);
+  assert.deepEqual(joins(r4), []);
+  assert.deepEqual(joins(r5), []);
+  assert.equal(r4.through, 2, 'road 4 runs on at its end');
+  assert.equal(r5.through, 1, 'road 5 runs on at its start');
+  // Ribbon data: inside the crossing on road 1 every distance is negative; the T only on the left.
+  const h = new Float32Array(n * n).fill(10);
+  const m = buildRoadMesh([r1], h, params(0, 0, { tileCells: 16, cellSize: 10 }))!;
+  let atCross = 0, atT = 0;
+  for (let v = 0; v < m.join.length / 4; v++) {
+    const s = m.road[v * 4 + 1];
+    const [l, r, c] = [m.join[v * 4], m.join[v * 4 + 1], m.join[v * 4 + 2]];
+    if (Math.abs(s - 80) < 1) { atCross++; assert.ok(l < 0 && r < 0 && c < 0, `crossing at s ${s}`); }
+    if (Math.abs(s - 40) < 1) { atT++; assert.ok(l < 0 && r > 0 && c > 0, `T at s ${s}: ${l} ${r} ${c}`); }
+    assert.ok(m.join[v * 4 + 3] >= 0 && m.join[v * 4 + 3] < 1);
+  }
+  assert.ok(atCross > 0 && atT > 0);
+  // A joining road that is not drawn on this tile (half width 0) opens nothing.
+  const hidden = buildRoadMesh([r1], h, params(0, 0, { tileCells: 16, cellSize: 10, halfWidths: [4, 0] }))!;
+  for (let v = 0; v < hidden.join.length / 4; v++) {
+    if (Math.abs(hidden.road[v * 4 + 1] - 40) < 1) assert.ok(hidden.join[v * 4] > 0, 'no opening for an undrawn class');
+  }
+  // The split way's markings do not fade where it runs on.
+  const h2 = new Float32Array(25 * 25).fill(10);
+  const m4 = buildRoadMesh([r4], h2, params(0, 0, { tileCells: 22, cellSize: 10 }))!;
+  let maxEnd = 0;
+  for (let v = 0; v < m4.road.length / 4; v++) if (m4.road[v * 4 + 1] > 55) maxEnd = Math.max(maxEnd, m4.road[v * 4 + 2]);
+  assert.ok(maxEnd > 50, 'no line end at the split');
 });

@@ -30,7 +30,8 @@ is to make the whole of Iceland explorable, including the seabed.
   bands where OSM maps shops and cafés, and greenhouses that glow under their grow lights at
   night. Lawns, gardens, car parks and yards from OSM on the ground around them.
 - Real roads from Vegagerðin, from the Ring Road to F-road tracks. Asphalt carries Icelandic
-  markings; gravel roads and tracks have their own look. The road corridors are smoothed into
+  markings, patches, cracks and worn paint; gravel roads and tracks have their own look. At
+  junctions sidewalks open with rounded kerbs and markings break. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
   glacier …), and the HUD shows the road you are on.
 - Water you can ford or drown in: streams are shallow, lakes deep (estimated from the distance to

@@ -454,8 +454,15 @@ stores the car's projected position and heading every 5 s when it is dry and int
     circular arcs before clipping or indexing. Trim is limited to half either adjacent segment
     and the offset from the surveyed corner is capped (`roads.bends`). Line endpoints stay fixed.
     Markings and grip use the same rounded path, with dash distances measured along it.
+  - On loading a root file the worker also finds where roads meet (`findJunctions`, a spatial
+    hash; 80–170 ms for Reykjavík's 8,600 roads, once per file and worker): crossings, Ts (a
+    road ending on another's carriageway), and ends meeting ends, either running straight on
+    (one street split into two ways: no junction, markings carry on) or at an angle. Each
+    junction is stored on the road with its side (left, right or both) and the joining road's
+    class, so tiles that do not draw that class ignore it.
   - It clips the centrelines to the tile and resamples them every 2 m (level 0) to 8 m
-    (level 2), with three vertices across (left edge, centre, right edge).
+    (level 2), with three vertices across (left edge, centre, right edge), plus a vertex at each
+    junction and at the edges of its zone so the interpolated junction distances are exact.
   - Vertex heights come from the **tile's own height grid** (`sampleGrid`) plus a small lift, so
     a ribbon lies on exactly the surface that is drawn at every level of detail. Normals are
     taken from the terrain. The lift is 3 cm on level 0, where the car drives (more on coarse
@@ -465,8 +472,14 @@ stores the car's projected position and heading every 5 s when it is dry and int
   - The pipeline has already rebuilt the road corridors (a smooth, robustly fitted profile;
     every grid triangle under the road is level across it). So the surface across a road is
     level and smooth along it, for the ribbon and for the physics heightfield alike.
+  - Where the terrain creases between ribbon vertices (above all at junctions, where corridors
+    meet at different grades) it could rise through the ribbon. Each ribbon triangle is sampled
+    at three points and its corners are raised by their share of any shortfall, at most
+    1.5 % of the sample spacing (15 cm on level 0). About 1 % of vertices move, hardly ever on
+    the centreline; this costs about 25 % of the ribbon build.
   - `RoadMaterial.ts` is a blended Lambert material with the atmosphere patch, using a per-vertex
-    attribute (across, along, distance to the line end, class):
+    attribute (across, along, distance to the line end, class) and a `join` attribute (distance
+    to the junction zone on the left, on the right and of a crossing; the road's age):
     - asphalt with Icelandic markings: white, a dashed centre line (3 m line, 9 m gap),
       dashed or solid edge lines, and lane lines on 2+1 and divided roads, all faded out near
       junctions, plus a gravel shoulder strip (`roads.shoulder`) that runs into the gravel verge
@@ -474,7 +487,13 @@ stores the car's projected position and heading every 5 s when it is dry and int
     - town streets (OpenStreetMap) with a pale concrete sidewalk and a kerb line instead of the
       gravel shoulder (`roads.sidewalk`), and service roads with none (`roads.classShoulder`);
     - gravel with darker wheel tracks;
-    - tracks as two ruts, with the terrain showing in between.
+    - tracks as two ruts, with the terrain showing in between;
+    - at junctions the sidewalk or shoulder opens on the joining side with a rounded kerb
+      (`roads.junctionCorner`), the corner filled with the road's surface; edge lines break
+      there and centre and lane lines stop inside crossings;
+    - wear by the road's age, a hash of its id (`roads.wear`): a tone per road, repaired
+      patches, sealed cracks along and across, patchy paint, and frayed edges on rural paved
+      and gravel roads.
   - Edges fade into the terrain. Lines are antialiased with derivatives and fade to their
     average brightness below a pixel.
   - Minor classes are drawn before major ones, so main roads stay on top at junctions.
