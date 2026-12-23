@@ -15,5 +15,5 @@ One line each: what, effort (S ≈ hours, M ≈ days, L ≈ weeks), value (low /
 | Winter season | M | high | Snow palette, short days, northern lights (a sky-shader band, cheap), icy grip; Icelandic winter is half the year. |
 | Lakebeds / bathymetry | M | medium | Real depth for lakes (Þingvallavatn has a survey) and the sea; the car could then really sink instead of "drowning" on the surface. |
 | More regions and the ring road | L | high | The pipeline is region-generic; the scaling plan (`docs/ICELAND_SCALING_PLAN.md`) covers streaming the whole country. |
-| Wet-road look | S | low | Darker, slightly shinier asphalt in rain (a uniform in `RoadMaterial`), spray from other surfaces. |
+| Wet-road look | S | low | **Done** (23 Dec): darker asphalt with bright markings and a sky sheen, drying after rain. Left: spray from other surfaces. |
 | Town streets from OSM | S–M | medium | Vegagerðin has state roads only, so Hveragerði's streets are missing; OSM highways fill the gap (ODbL). |
