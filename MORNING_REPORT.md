@@ -40,8 +40,8 @@ Screenshots: [before/after](docs/screenshots/final-before-after.jpg),
 
 ## Decisions you may disagree with
 
-- **I rewrote this branch's history** (not pushed). My Windows edits had turned 52 files into
-  CRLF, so every diff showed whole files. Each commit is now LF and the diffs are clean, and
+- **I rewrote this branch's history** (not pushed). My Windows edits had turned dozens of files into
+  CRLF, so their diffs showed whole files. Each commit is now LF and the diffs are clean, and
   `.gitattributes` prevents a repeat. The original commits are on `overnight-2026-12-23-before-lf`.
 - **Spawn moved onto the Ring Road** (Hellisheiði, right-hand lane, facing Hveragerði). I edited
   the region JSON and the manifest's spawn by hand. The old spawn was 600 m out on moss.
