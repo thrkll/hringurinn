@@ -41,6 +41,7 @@ server running: `npm run smoke`, `npm run test:ground` / `test:rocks` / `test:bu
 | Load / download at start | 1.3 s / 5.7 MB | 1.3 s / 5.9 MB (hls.js loads only when the radio is turned on) |
 | Worst frame after the start | 67–84 ms (first second of driving: 184 + 100 + 83 ms) | 50 ms (shaders and first physics step done while loading) |
 | CPU 4× slower | – | 57.5 FPS, driving after 2.4 s |
+| Low / Medium preset | – | GPU 1.5 / 2.5 ms, 57 / 69 draw calls. An integrated GPU 5–10× slower than this card would need about 8–15 ms at Low (an estimate, not measured) |
 
 Screenshots: [before/after](docs/screenshots/final-before-after.jpg),
 [time and weather](docs/screenshots/task8b-sky.jpg), [wading](docs/screenshots/task8b-wading.jpg),

@@ -436,6 +436,19 @@ It works at Low quality as well (that patch does not depend on ground detail). O
 no extra pass. Image: `docs/screenshots/wet-roads.jpg`. Checks pass: test, smoke, and a clean
 console at High and Low.
 
+**Route at Low and Medium (after the report)**, production build, RX 580:
+
+| Preset | GPU ms | CPU ms | Max draw calls | Max triangles | Download at start / total |
+| --- | --- | --- | --- | --- | --- |
+| Low | 1.5 | 1.06 | 57 | 0.97 M | 5.0 / 7.6 MB |
+| Medium | 2.5 | 1.14 | 69 | 1.27 M | 5.5 / 8.9 MB |
+| High | 2.3–2.4 | 1.47 | 116 | 1.57 M | 5.9 / 9.2 MB |
+
+The GPU timer is noisy, which is why Medium comes out above High here. An integrated GPU 5–10×
+slower than the RX 580 would need about 8–15 ms at Low and 12–25 ms at High. Auto quality steps
+down above 12 ms. This is an estimate, not a measurement. Figures:
+`docs/perf/route-{low,medium,windows}.json`.
+
 **Enter starts the game, after the report.** The title menu never focused its first button (this
 was already so in the original). Only W or ↑ started the drive, and Enter did nothing. The Drive
 button now has focus when the menu is built and keeps it when the Places list re-renders the menu.
