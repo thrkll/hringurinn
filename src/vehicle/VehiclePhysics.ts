@@ -8,6 +8,9 @@ import type * as RAPIER from '@dimforge/rapier3d-compat';
 import { config, type cars, type CarId } from '../config.ts';
 import type { Rapier } from '../physics/PhysicsWorld.ts';
 
+
+/** Corner rounding of the chassis collider (m); the half extents include it. */
+const CHASSIS_ROUNDING = 0.1;
 export interface DriveInput {
   /** 0..1 forward pedal. */
   throttle: number;
@@ -48,10 +51,13 @@ export class VehiclePhysics {
       y: (m / 12) * (4 * hx * hx + 4 * hz * hz),
       z: (m / 12) * (4 * hx * hx + 4 * hy * hy),
     };
+    // A rounded box: its edges glance off rocks and terrain steps instead of catching on them
+    // (a sharp box edge hitting a rock gave a rolling kick that could flip a low car).
+    const br = CHASSIS_ROUNDING;
     world.createCollider(
-      R.ColliderDesc.cuboid(hx, hy, hz)
+      R.ColliderDesc.roundCuboid(hx - br, hy - br, hz - br, br)
         .setMassProperties(m, { x: 0, y: cfg.centreOfMassY, z: 0 }, inertia, { w: 1, x: 0, y: 0, z: 0 })
-        .setFriction(0.4)
+        .setFriction(0.25)
         .setRestitution(0),
       this.body,
     );
@@ -81,7 +87,8 @@ export class VehiclePhysics {
   /** Change the contact geometry in place, preserving pose, velocity and suspension state. */
   fitCar(car: typeof cars[CarId]): void {
     const [x, y, z] = car.halfExtents;
-    this.body.collider(0).setHalfExtents({ x, y, z });
+    const br = CHASSIS_ROUNDING;
+    this.body.collider(0).setHalfExtents({ x: x - br, y: y - br, z: z - br });
     for (let i = 0; i < 4; i++) {
       this.controller.setWheelRadius(i, car.wheelRadius);
       this.controller.setWheelChassisConnectionPointCs(i, {

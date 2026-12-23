@@ -1,6 +1,6 @@
 # Graphics plan: rugged ground without heavy downloads
 
-Status: decided 2026-12-23 (overnight session). Approach (c), the hybrid, with the order and
+Status: 5a–5c implemented 2026-12-23 (see PROGRESS.md, task 5); 5d not done. Decided 2026-12-23 (overnight session). Approach (c), the hybrid, with the order and
 budget below. Owner of the vision: the project owner; "performance wins" over realism.
 
 ## The problem, measured

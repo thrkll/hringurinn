@@ -38,7 +38,7 @@ Road lines (WFS) → classes, road files       │
 | Vehicle controller | `src/vehicle/VehiclePhysics.ts` (physics), `VehicleView.ts` (visual) |
 | Road lookup and surface grip | `src/terrain/RoadNetwork.ts`, `src/vehicle/Surfaces.ts` |
 | Camera controllers | `src/camera/CameraRig.ts` (modes, V), `ChaseCamera.ts` (chase and drone profiles: orbit, zoom, terrain clearance), `HoodCamera.ts`, `OrbitInput.ts` (canvas drag and wheel), `PhotoMode.ts` (P: `body.photo-mode`, PNG via `toBlob` right after the render, no `preserveDrawingBuffer`), `FreeCamera.ts` |
-| Rendering and environment | `src/render/Environment.ts`, `Atmosphere.ts` (haze, sky), `TerrainMaterial.ts` (terrain shader, detail), `RoadMaterial.ts` (road surfaces, markings) |
+| Rendering and environment | `src/render/Environment.ts`, `Atmosphere.ts` (haze, sky), `TerrainMaterial.ts` (terrain shader, detail, relief), `RoadMaterial.ts` (road surfaces, markings), `GroundScatter.ts` and `treeShapes.ts` (scattered rocks and trees, colliders; placement in `src/terrain/scatter.ts`) |
 | User interface | `src/ui/Hud.ts` (HUD), `Menu.ts` (start and pause menu), `settings.ts` (saved settings, quality presets, Auto quality), `controls.ts` and `credits.ts` (data for the Controls and Credits screens), `style.css`, `index.html` |
 | Sound and radio | `src/audio/AudioEngine.ts`, `VehicleSound.ts`, `Gearbox.ts`, `engineLoops.ts`, `Radio.ts`, `AmbientStation.ts` |
 | Performance monitoring | `src/perf/PerfMonitor.ts` |
@@ -229,7 +229,21 @@ once per frame in `Input.ts` (standard mapping), only after one has connected. O
   fragment shader reads two layers, a 3 m one that fades out by 75 m and a rotated 17 m one with
   anti-tiling (random offsets chosen by a low-frequency value) that fades out by 1 km, and
   modulates the brightness of the vertex colour. Pixels beyond that distance skip the texture
-  reads. The mapping is planar (x/z), so patterns stretch on cliffs.
+  reads. The mapping is planar (x/z), so patterns stretch on cliffs. The clumps and crags
+  patterns also tilt the lighting normal (relief): their gradients are precomputed at load time
+  into a second 256×256 texture (central differences, mip-filtered, so the relief fades without
+  sparkle), three extra reads near the camera (`detail.bump`).
+- **Rocks and lava blocks** (`src/terrain/scatter.ts`, `src/render/GroundScatter.ts`): one candidate per
+  ~3 m cell on a fixed 64 m chunk grid in grid coordinates; an integer hash of the cell decides,
+  with the land cover (jittered lookup for ragged edges), slope, a low-frequency clustering
+  pattern and the roads, whether a rock stands there and its shape, size, tilt and moss. So the
+  same place always gets the same rocks, independent of load order, quality and origin. Shapes
+  are generated in code (convex hulls of noise-deformed icosahedra; 80 and 20 faces) and drawn as
+  six `InstancedMesh`es (three shapes × near/far), with moss on upward faces in the shader.
+  Rocks protruding ≥ 0.2 m within 30 m of the car get Rapier convex-hull colliders built from
+  the same points as the drawn near shape, so they match exactly (`scripts/rocks-check.mjs`).
+  Collision never depends on the quality setting; only the drawing radius does. A placed or
+  reset car is moved to the nearest spot clear of solid rocks (`GroundScatter.clearSpot`).
 - **Roads** are ribbon meshes. Each tile up to `roads.maxLevel` (default 2, i.e. 40 m samples,
   about 3–5 km from the camera) gets one road mesh, built in the worker together with the tile
   mesh and attached to it as a child:

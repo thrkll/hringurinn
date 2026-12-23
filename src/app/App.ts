@@ -18,6 +18,7 @@ import { Environment } from '../render/Environment.ts';
 import { createRoadMaterial } from '../render/RoadMaterial.ts';
 import { setDetailOrigin, setDetailStrength } from '../render/TerrainMaterial.ts';
 import { loadManifest, TileIndex } from '../terrain/manifest.ts';
+import { GroundScatter } from '../render/GroundScatter.ts';
 import { RoadNetwork } from '../terrain/RoadNetwork.ts';
 import { TerrainManager } from '../terrain/TerrainManager.ts';
 import { Hud } from '../ui/Hud.ts';
@@ -58,6 +59,9 @@ export class App {
   private readonly vehiclePos = new THREE.Vector3();
   // Driving surfaces: per-wheel surface index and the blended grip and rolling resistance.
   private readonly roads: RoadNetwork | null;
+  private readonly scatter: GroundScatter;
+  private readonly placeSpot = { x: 0, z: 0 };
+  private readonly pendingPlace = { active: false, x: 0, z: 0, heading: 0 };
   private readonly surfaces: SurfaceModel;
   private readonly wheelSurface = new Int32Array(4);
   private readonly audio = new AudioEngine();
@@ -125,6 +129,8 @@ export class App {
     const offsetZ = m.grid.originY - this.geo.projectedY(0);
     this.roads = m.roads ? new RoadNetwork(index, offsetX, offsetZ) : null;
     this.surfaces = new SurfaceModel(index, offsetX, offsetZ, this.roads, (key) => this.terrain.materials(key));
+    this.scatter = new GroundScatter(index, this.geo, this.terrain.sampler, this.surfaces, this.roads, this.env.atmosphere);
+    this.env.scene.add(this.scatter.group);
     this.audio.setSurfaceKeys(this.surfaces.keys);
     this.audio.onMessage = (text) => this.hud.notice(text, config.audio.radio.messageSeconds);
     this.hud.setStatus('Loading terrain…');
@@ -147,7 +153,7 @@ export class App {
       }
       this.view.root.position.copy(this.vehiclePos);
       this.free.shift(dx, dz);
-      for (const o of [this.spawn, this.lastRoad]) {
+      for (const o of [this.spawn, this.lastRoad, this.pendingPlace]) {
         o.x -= dx;
         o.z -= dz;
       }
@@ -203,6 +209,7 @@ export class App {
   private initPhysics(R: Awaited<ReturnType<typeof loadRapier>>): void {
     this.physics = new PhysicsWorld(R, this.terrain.index, this.geo, (key) => this.terrain.heights(key));
     this.vehicle = new VehiclePhysics(R, this.physics.world);
+    this.scatter.setPhysics(R, this.physics.world);
     this.vehicle.fitCar(cars[this.settings.values.car]);
   }
 
@@ -233,6 +240,7 @@ export class App {
     else if (this.state === 'driving') this.chase.update(dt, this.vehiclePos, this.view.root.quaternion, this.vehicle!.heading, this.vehicle!.forwardSpeed, this.drive.steer);
 
     this.terrain.update(dt, this.env.camera.position);
+    this.scatter.update(dt, this.env.camera.position, this.state === 'driving' ? this.vehiclePos : null);
     this.env.render();
     this.photo.afterRender(this.env.renderer.domElement); // same frame as the render
     this.perf.afterRender(this.env.renderer);
@@ -252,7 +260,9 @@ export class App {
       physics.updateColliders(this.spawn.x, this.spawn.z);
       this.terrain.setRequiredTiles(physics.requiredTiles);
       const ground = this.terrain.sampler.heightAt(this.spawn.x, this.spawn.z);
-      if (ground === null || !physics.groundReady(this.spawn.x, this.spawn.z) || this.terrain.stats().displayed === 0) return;
+      this.roads?.update(this.spawn.x, this.spawn.z); // the rocks keep off roads, so the spot needs them
+      const roadsReady = !this.roads || this.roads.loadedAt(this.spawn.x, this.spawn.z);
+      if (ground === null || !roadsReady || !physics.groundReady(this.spawn.x, this.spawn.z) || this.terrain.stats().displayed === 0) return;
       this.placeVehicle(this.spawn.x, this.spawn.z, this.spawn.heading);
       this.state = 'driving';
       this.view.root.visible = true;
@@ -270,6 +280,10 @@ export class App {
     if (ready !== !this.paused) {
       this.paused = !ready;
       this.hud.setStatus(this.paused ? 'Loading terrain…' : null);
+    }
+    if (ready && this.pendingPlace.active) {
+      const q = this.pendingPlace;
+      this.placeVehicle(q.x, q.z, q.heading);
     }
     if (!this.paused && this.menu.mode !== 'pause') {
       if (this.menu.isOpen) {
@@ -351,8 +365,19 @@ export class App {
   }
 
   private placeVehicle(x: number, z: number, heading: number): void {
-    const ground = this.terrain.sampler.heightAt(x, z) ?? 0;
-    this.vehicle!.placeAt(x, ground + config.vehicle.spawnHeightAboveGround, z, heading);
+    // Never on top of a rock: the nearest clear spot (the car's half length plus a margin).
+    const spot = this.placeSpot;
+    const pending = this.pendingPlace;
+    pending.active = !this.scatter.clearSpot(x, z, config.rocks.placeClearance, spot);
+    if (pending.active) {
+      // The ground is not loaded yet: place again once it is (see updateVehicle).
+      pending.x = x;
+      pending.z = z;
+      pending.heading = heading;
+      this.roads?.update(x, z);
+    }
+    const ground = this.terrain.sampler.heightAt(spot.x, spot.z) ?? 0;
+    this.vehicle!.placeAt(spot.x, ground + config.vehicle.spawnHeightAboveGround, spot.z, heading);
     this.readPose();
     this.prevPos.copy(this.currPos);
     this.prevRot.copy(this.currRot);
@@ -465,6 +490,9 @@ export class App {
     const dpr = Math.min(window.devicePixelRatio, v.dpr);
     if (this.env.renderer.getPixelRatio() !== dpr) this.env.renderer.setPixelRatio(dpr);
     config.roads.maxLevel = v.roadlod; // applies to tiles built from now on
+    config.rocks.radius = v.rocks;
+    config.rocks.trees.radius = v.trees;
+    this.scatter?.refresh();
     setDetailStrength(this.env.terrainMaterial, this.settings.detailStrength);
     this.settings.applyCameraAndSound(); // orbit inversion, mouse sensitivity, volumes (config)
     this.audio.applyVolumes();

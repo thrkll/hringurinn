@@ -21,8 +21,8 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | 2 Car sinking into the landscape | done |
 | 3 Add Duster, Tesla, Pajero | done |
 | 4 Graphics plan | done ([docs/GRAPHICS_PLAN.md](docs/GRAPHICS_PLAN.md)) |
-| 5 Build the graphics plan | next |
-| 5.5 Real driving character per car | not started |
+| 5 Build the graphics plan | done (5a–5c; 5d deferred) |
+| 5.5 Real driving character per car | next |
 | 6 Buildings | not started |
 | 7 Car health | not started |
 | 8 Icelandic radio | not started |
@@ -30,8 +30,8 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | 9 Whole-game test | not started |
 | 10 Iceland scaling plan | not started |
 
-**Exact next step:** task 5a: per-material normal detail in TerrainMaterial (derivatives of the
-detail texture), then 5b instanced seeded rocks with colliders.
+**Exact next step:** task 5.5: one config file per car (`src/cars/`), real figures with sources,
+drivetrain, drag, per-surface grip, low range, reset-to-road.
 
 ## Task 1: what the earlier sessions left (no git history existed)
 
@@ -131,6 +131,61 @@ is blurry at 10 m and breaks the project rules). No generated sub-10 m displacem
 rocks and lava blocks give most of the gain with less risk to the one-surface rule. Measured:
 moss heath (mostly moss on lava) is 47–49 % of both regions. The open server has ÍslandsDEM at
 10 m at best; a 2 m version could not be confirmed (question for the owner).
+
+## Task 5: graphics plan built (done)
+
+What changed, in the plan's order:
+
+- **5a Relief.** The terrain detail texture now also bends the lighting: a gradient texture is
+  computed once from the clump and crag channels when the detail texture loads, and the fragment
+  shader tilts the normal with it (both scales, same anti-tiling as the colour). Lava and rock
+  look rough and lumpy, moss looks soft. No extra download, one extra texture sample pair.
+  (A first try with screen-space derivatives sparkled like noise and was replaced.)
+- **5b Rocks and lava blocks.** `src/terrain/scatter.ts` (pure, tested) places rocks per 64 m
+  chunk from world-coordinate seeds, so every visit and every machine sees the same rocks.
+  Density, size and moss depend on the land-cover class (lava densest and darkest, moss heath has
+  mossy boulders), clustered with value noise, never on roads (2.5 m margin). Three shapes
+  (boulder, slab, jagged), each drawn as its own convex hull so the Rapier convex collider is
+  exactly what you see (checked: 0.000 m difference). Rocks taller than 20 cm get colliders
+  within 30 m of the car; smaller ones are visual only.
+- **5c Trees.** Birch and spruce (low-poly, merged, coloured), mostly in the woodland class,
+  a few in heath, lupine, grass, farmland and towns, below 450 m and on gentle slopes. Trunks are
+  cylinder colliders.
+- **Quality.** Menu options "Rocks drawn to" and "Trees drawn to"; presets low 60 m / off,
+  medium 250 m / 400 m, high 500 m / 800 m. Near and far meshes per kind.
+- **Spawning and teleport** pick a spot clear of rocks and trees (waits until roads and the
+  chunk are loaded).
+
+Before/after (same viewpoints, left before, right after): `docs/screenshots/task5-*.jpg`;
+route shots `docs/screenshots/route-after5-*.jpg`; figures `docs/perf/route-*5*.json`.
+
+| Route (RX 580, vsync 60) | GPU ms | CPU ms | Draws max | Triangles max | Heap | Load / settled | Download |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline, High | 1.85 | 1.30 | 63 | 1.32 M | 16 MB | 1.29 / 2.05 s | 5.72 / 9.08 MB |
+| After 5, High | 2.33 | 1.77 | 75 | 1.46 M | 21 MB | 1.24 / 1.88 s | 5.73 / 9.09 MB |
+| Before 5, Low | 1.51 | 1.03 | 45 | 0.98 M | – | 1.05 / 1.68 s | 5.12 / 7.74 MB |
+| After 5, Low | 1.31 | 1.35 | 51 | 1.01 M | 19 MB | 1.30 / 1.78 s | 5.15 / 7.76 MB |
+
+Within the plan's budget (+0.6 ms GPU, +12 draws). JS bundle 925 → 963 kB.
+
+Checks: `npm test` (44, incl. new scatter tests), `npm run test:rocks` (collider = drawn,
+roads clear, a boulder stops the car), `scripts/ground-test.mjs` (all six cars OK),
+`scripts/views.mjs` for the before/after views.
+
+Decisions:
+- The chassis collider is now a rounded box (10 cm rounding, friction 0.25 instead of 0.4):
+  a sharp box edge hitting a rock flipped the Tesla.
+- Rock hulls are clipped 8 cm above the ground so a wheel ray never starts inside a rock.
+- Off-road driving is now slower because rocks really block the car (ground-test rough-centre
+  speeds dropped to 8–29 km/h). That is intended: lava fields should be hard going.
+- `ground-test.mjs` now measures the visible tyre bottom with the car's roll (it reported false
+  sinking for rolled cars).
+
+Known issues:
+- CPU +0.3–0.5 ms per frame on average from instance rebuilds when the camera moves; could be
+  spread over frames if it matters on weak CPUs.
+- Dense woodland near the car could create many tree colliders (not seen above ~150).
+- 5d (finer displacement) is not done; the ground between rocks is still the 10 m surface.
 
 ## Decisions
 

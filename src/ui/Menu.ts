@@ -57,6 +57,8 @@ const OPTIONS: Option[] = [
       ['3', 'Very far'],
     ],
   },
+  { key: 'rocks', label: 'Rocks drawn to', section: 'Graphics', type: 'range', min: 60, max: 800, step: 20, format: (v) => `${v} m` },
+  { key: 'trees', label: 'Trees drawn to', section: 'Graphics', type: 'range', min: 0, max: 1200, step: 50, format: (v) => (v ? `${v} m` : 'Off') },
   {
     key: 'units',
     label: 'Speed',

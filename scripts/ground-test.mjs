@@ -51,7 +51,10 @@ await page.evaluate(() => {
       const w = a.view.wheels[i];
       if (!w) continue;
       const r = c.wheelRadius(i);
-      const visBottom = w.matrixWorld.elements[13] - r;
+      // Lowest point of the drawn tyre: a disc whose axis is the chassis x axis, so when the car
+      // rolls (climbing a rock) it reaches r·sqrt(1 − axis_y²) below the centre, not r.
+      const ay = a.view.root.matrixWorld.elements[1];
+      const visBottom = w.matrixWorld.elements[13] - r * Math.sqrt(Math.max(0, 1 - ay * ay));
       const wx = w.matrixWorld.elements[12];
       const wz = w.matrixWorld.elements[14];
       const base = S.heightAt(wx, wz);

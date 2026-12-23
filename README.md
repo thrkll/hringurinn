@@ -206,6 +206,8 @@ npm run smoke        # drives in a real browser (installed Edge or Chrome), save
 npm run perf         # teleports across the region and reports frame-time percentiles plus CPU and GPU ms
 npm run test:ground  # every car drives varied terrain; fails if a visible wheel sinks into the drawn ground
 npm run route -- --label x  # fixed test route (use with vite preview on :4173): load, download, frame times, screenshots
+npm run test:rocks   # rock colliders match the drawn rocks, roads stay clear, boulders are solid
+node scripts/views.mjs --label x  # fixed close-up viewpoints per land-cover type, for before/after looks
 ```
 
 ## Project layout

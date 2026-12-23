@@ -28,10 +28,18 @@ export function createTerrainMaterial(atmosphere: Atmosphere, renderer: THREE.We
     // move the patterns: small layer (xy), large layer (zw), anti-tiling lookup (uDetailPhase2).
     uDetailPhase: { value: new THREE.Vector4() },
     uDetailPhase2: { value: new THREE.Vector2() },
+    // Relief: gradients of the clumps and crags patterns (see makeGradientTexture).
+    uDetailGrad: { value: placeholder as THREE.Texture },
+    // x, y: metres of relief for a full swing of clumps and crags; z: gradient decode range; w: small-layer share.
+    uBump: { value: new THREE.Vector4(d.bump * d.bumpChannels[0], d.bump * d.bumpChannels[1], 0, d.bumpSmall) },
   };
   if (d.strength > 0) {
     loadDetailTexture(new URL(d.url, document.baseURI).href, d.size, renderer)
-      .then((tex) => (uniforms.uDetail.value = tex))
+      .then(([tex, grad, range]) => {
+        uniforms.uDetail.value = tex;
+        uniforms.uDetailGrad.value = grad;
+        uniforms.uBump.value.z = 2 * range;
+      })
       .catch((err) => console.warn(`Ground detail texture unavailable: ${err}`));
   }
 
@@ -54,11 +62,14 @@ export function createTerrainMaterial(atmosphere: Atmosphere, renderer: THREE.We
         uniform float uDetailStrength;
         uniform vec4 uDetailFade; // small layer: x..y, large layer: z..w
         uniform vec4 uDetailPhase;
-        uniform vec2 uDetailPhase2;`,
+        uniform vec2 uDetailPhase2;
+        uniform sampler2D uDetailGrad;
+        uniform vec4 uBump;`,
       ],
       [
         '#include <color_fragment>',
         /* glsl */ `#include <color_fragment>
+        vec2 detailSlope = vec2(0.0); // relief: d(height)/dx, d(height)/dz in metres per metre
         {
           vec2 p = vHazeWorld.xz;
           float dist = length(vHazeWorld - cameraPosition);
@@ -78,15 +89,32 @@ export function createTerrainMaterial(atmosphere: Atmosphere, renderer: THREE.We
             float ki = floor(k);
             vec4 ca = textureGrad(uDetail, uv + sin(vec2(3.0, 7.0) * ki), gx, gy);
             vec4 cb = textureGrad(uDetail, uv + sin(vec2(3.0, 7.0) * (ki + 1.0)), gx, gy);
-            vec4 large = mix(ca, cb, smoothstep(0.2, 0.8, fract(k) - 0.1 * dot(ca - cb, vec4(1.0))));
-            t = (large - 0.5) * (1.0 - smoothstep(uDetailFade.z, uDetailFade.w, dist));
+            float blend = smoothstep(0.2, 0.8, fract(k) - 0.1 * dot(ca - cb, vec4(1.0)));
+            vec4 large = mix(ca, cb, blend);
+            float fadeL = 1.0 - smoothstep(uDetailFade.z, uDetailFade.w, dist);
+            t = (large - 0.5) * fadeL;
+            // Relief from the gradient texture, with the same offsets and blend as the colour.
+            // Texture space is rotated against the ground: world gradient = transpose(R) * uv gradient.
+            vec2 bw = uBump.xy * vDetail.xz * uBump.z;
+            vec4 g = mix(textureGrad(uDetailGrad, uv + sin(vec2(3.0, 7.0) * ki), gx, gy),
+                         textureGrad(uDetailGrad, uv + sin(vec2(3.0, 7.0) * (ki + 1.0)), gx, gy), blend) - 0.5;
+            detailSlope = mat2(0.8, 0.6, -0.6, 0.8) * (g.xy * bw.x + g.zw * bw.y) * (uDetailScales.y * fadeL);
             // Small layer: fades out early, beyond ~100 m its repetition would show as a grid.
             if (dist < uDetailFade.y) {
-              t += (textureGrad(uDetail, uvS, sx, sy) - 0.5) * (1.0 - smoothstep(uDetailFade.x, uDetailFade.y, dist));
+              float fadeS = 1.0 - smoothstep(uDetailFade.x, uDetailFade.y, dist);
+              t += (textureGrad(uDetail, uvS, sx, sy) - 0.5) * fadeS;
+              vec4 gs = textureGrad(uDetailGrad, uvS, sx, sy) - 0.5;
+              detailSlope += (gs.xy * bw.x + gs.zw * bw.y) * (uDetailScales.x * fadeS * uBump.w);
             }
           }
           diffuseColor.rgb *= 1.0 + 2.0 * uDetailStrength * dot(t, vDetail);
         }`,
+      ],
+      [
+        '#include <normal_fragment_maps>',
+        /* glsl */ `#include <normal_fragment_maps>
+        // Tilt the (view-space) normal by the relief slope, given along the ground (x east, z south).
+        normal = normalize(normal - mat3(viewMatrix) * vec3(detailSlope.x, 0.0, detailSlope.y));`,
       ],
     ]);
   };
@@ -127,8 +155,11 @@ export function setDetailOrigin(material: THREE.Material, originX: number, origi
   u.uDetailPhase2.value.set(fract(gx / 260), fract(gz / 260));
 }
 
-/** Fetches the gzip-compressed RGBA detail texture and uploads it with mipmaps. */
-async function loadDetailTexture(url: string, size: number, renderer: THREE.WebGLRenderer): Promise<THREE.DataTexture> {
+/**
+ * Fetches the gzip-compressed RGBA detail texture and uploads it with mipmaps, together with the
+ * gradient texture of its relief channels and that texture's decode range.
+ */
+async function loadDetailTexture(url: string, size: number, renderer: THREE.WebGLRenderer): Promise<[THREE.DataTexture, THREE.DataTexture, number]> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   let bytes = new Uint8Array(await res.arrayBuffer());
@@ -137,6 +168,40 @@ async function loadDetailTexture(url: string, size: number, renderer: THREE.WebG
     bytes = new Uint8Array(await new Response(stream).arrayBuffer());
   }
   if (bytes.length !== size * size * 4) throw new Error(`unexpected size ${bytes.length}`);
+  const [gradBytes, range] = makeGradientTexture(bytes, size);
+  return [dataTexture(bytes, size, renderer), dataTexture(gradBytes, size, renderer), range];
+}
+
+/**
+ * Central-difference gradients of the clumps (R) and crags (B) patterns, per texture-coordinate
+ * unit, encoded around 128: RGBA = (clumps d/du, d/dv, crags d/du, d/dv). Mipmaps of a gradient
+ * average correctly, so the relief fades smoothly with distance instead of aliasing (a
+ * screen-space-derivative bump sparkled). Returns the bytes and the range they decode to.
+ */
+function makeGradientTexture(src: Uint8Array, n: number): [Uint8Array, number] {
+  const grad = new Float32Array(n * n * 4);
+  let max = 0;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const k = (j * n + i) * 4;
+      const l = (j * n + ((i + n - 1) % n)) * 4, r = (j * n + ((i + 1) % n)) * 4;
+      const u = (((j + n - 1) % n) * n + i) * 4, d = (((j + 1) % n) * n + i) * 4;
+      for (let c = 0; c < 2; c++) {
+        const ch = c * 2; // R and B
+        const gu = ((src[r + ch] - src[l + ch]) / 510) * n;
+        const gv = ((src[d + ch] - src[u + ch]) / 510) * n;
+        grad[k + ch] = gu;
+        grad[k + ch + 1] = gv;
+        max = Math.max(max, Math.abs(gu), Math.abs(gv));
+      }
+    }
+  }
+  const out = new Uint8Array(n * n * 4);
+  for (let k = 0; k < out.length; k++) out[k] = Math.round(127.5 + (grad[k] / max) * 127.5);
+  return [out, max];
+}
+
+function dataTexture(bytes: Uint8Array, size: number, renderer: THREE.WebGLRenderer): THREE.DataTexture {
   const tex = new THREE.DataTexture(bytes, size, size, THREE.RGBAFormat);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.magFilter = THREE.LinearFilter;

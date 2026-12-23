@@ -119,6 +119,16 @@ export class RoadNetwork {
     }
   }
 
+  /** Whether the road file covering scene (x, z) has loaded (true where the region has no roads). */
+  loadedAt(x: number, z: number): boolean {
+    if (!this.index.manifest.roads) return true;
+    const { grid, tiling } = this.index.manifest;
+    const size = grid.resolution * tiling.tileCells * 2 ** this.index.rootLevel;
+    const rx = Math.min(tiling.rootTilesX - 1, Math.max(0, Math.floor((x + this.offsetX) / size)));
+    const ry = Math.min(tiling.rootTilesY - 1, Math.max(0, Math.floor((z + this.offsetZ) / size)));
+    return this.files.get(rx * 0x10000 + ry) === null;
+  }
+
   /** Resolves when every road file requested so far has been loaded (or failed). */
   async idle(): Promise<void> {
     await Promise.all([...this.files.values()]);

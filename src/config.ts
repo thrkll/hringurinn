@@ -122,6 +122,15 @@ export const config = {
     scales: [3.1, 17.3] as const,
     /** Maximum brightness change (fraction). */
     strength: num('detail', 0.75),
+    /**
+     * Lighting relief from the same patterns (a gradient texture built at load time; three extra
+     * texture reads near the camera): height in metres of a full pattern swing. 0 = off (?bump=0).
+     */
+    bump: num('bump', 0.35),
+    /** Relief share of the clumps and crags patterns (grain and streaks stay colour only). */
+    bumpChannels: [0.5, 1.0] as const,
+    /** Relief of the small layer relative to the large one (its slopes are 5.6× steeper). */
+    bumpSmall: 0.35,
     /** Distances (metres) over which the small layer fades out, then the large layer. */
     smallFade: [20, 75] as const,
     fadeStart: 200,
@@ -199,6 +208,80 @@ export const config = {
    * extra rolling-resistance coefficient (force = resist · m·g per wheel share, growing with speed
    * as 1 + speed / resistSpeed), so rough ground slows the car down.
    */
+  /**
+   * Rocks, lava blocks and trees (src/terrain/scatter.ts, src/render/GroundScatter.ts): deterministic per place.
+   * Densities are rocks per m² by land-cover material; size = largest dimension (m), skewed to
+   * small; moss = share of the top covered; kinds = weights of boulder, slab and jagged block.
+   * Generation and collision do not depend on the quality setting; only the drawing radius does.
+   */
+  rocks: {
+    chunk: 64,
+    cell: 3,
+    jitter: 6,
+    slopeRock: 0.6, // ~31°
+    slopeMax: 1.1, // ~48°
+    bury: 0.3,
+    sizeSkew: 3.2,
+    cluster: 45,
+    clusterStrength: 0.85,
+    roadMargin: 2.5,
+    rules: {
+      lava: { density: 0.08, size: [0.3, 2.4], moss: 0.15, kinds: [0.2, 0.3, 1.0] },
+      moss: { density: 0.05, size: [0.25, 1.4], moss: 0.9, kinds: [0.8, 0.5, 0.3] },
+      rock: { density: 0.03, size: [0.3, 2.4], moss: 0.15, kinds: [1.0, 0.4, 0.5] },
+      gravel: { density: 0.004, size: [0.2, 0.9], moss: 0.0, kinds: [1.0, 0.3, 0.1] },
+      riverbed: { density: 0.02, size: [0.2, 0.8], moss: 0.0, kinds: [1.0, 0.2, 0.0] },
+      shore: { density: 0.012, size: [0.25, 1.2], moss: 0.0, kinds: [1.0, 0.3, 0.2] },
+      heath: { density: 0.004, size: [0.3, 1.4], moss: 0.6, kinds: [1.0, 0.4, 0.3] },
+      geothermal: { density: 0.003, size: [0.3, 1.0], moss: 0.0, kinds: [1.0, 0.3, 0.3] },
+      glacier: { density: 0.001, size: [0.4, 1.6], moss: 0.0, kinds: [1.0, 0.2, 0.3] },
+      woodland: { density: 0.0015, size: [0.3, 1.2], moss: 0.8, kinds: [1.0, 0.2, 0.2] },
+      lupine: { density: 0.0015, size: [0.3, 1.0], moss: 0.4, kinds: [1.0, 0.3, 0.3] },
+      grass: { density: 0.0006, size: [0.3, 1.0], moss: 0.5, kinds: [1.0, 0.2, 0.1] },
+      wetland: { density: 0.0004, size: [0.3, 0.9], moss: 0.6, kinds: [1.0, 0.2, 0.0] },
+      sand: { density: 0.0008, size: [0.3, 1.0], moss: 0.0, kinds: [1.0, 0.3, 0.3] },
+    } as Record<string, { density: number; size: readonly [number, number]; moss: number; kinds: readonly [number, number, number] }>,
+    /**
+     * Trees (same chunks, own grid): downy birch where the land cover is woodland, a little scrub
+     * in heath and lupine fields, a share of planted spruce. Not on lava, steep ground or high up.
+     */
+    trees: {
+      cell: 4,
+      maxAltitude: 450,
+      slopeMax: 0.7,
+      cluster: 30,
+      roadMargin: 1.5,
+      rules: {
+        woodland: { density: 0.014, height: [1.5, 6.5], spruce: 0.15 },
+        heath: { density: 0.0006, height: [0.8, 2.5], spruce: 0 },
+        lupine: { density: 0.0015, height: [1.0, 3.5], spruce: 0.15 },
+        grass: { density: 0.0004, height: [1.5, 5], spruce: 0.3 },
+        farmland: { density: 0.0003, height: [2, 8], spruce: 0.5 },
+        urban: { density: 0.002, height: [2, 9], spruce: 0.4 },
+      } as Record<string, { density: number; height: readonly [number, number]; spruce: number }>,
+      /** Drawing radius (m; the quality preset's `trees`, ?trees=); 0 = none. */
+      radius: num('trees', 400),
+      /** Beyond this distance the low-detail shapes are used. */
+      nearDetail: 110,
+    },
+    /** Rock colour by material (sRGB; varied per rock), moss colour on top. */
+    colours: { lava: [0.3, 0.29, 0.28], rock: [0.45, 0.42, 0.39], default: [0.42, 0.41, 0.39] } as Record<string, readonly [number, number, number]>,
+    moss: [0.66, 0.69, 0.5] as const,
+    /** Drawing radius (m; the quality preset's `rocks`, ?rocks=). */
+    radius: num('rocks', 250),
+    /** A rock is drawn while the camera is within base + perMetre × size (and the radius). */
+    drawBase: 60,
+    drawPerMetre: 260,
+    /** Beyond this distance the low-detail shapes are used. */
+    nearDetail: 70,
+    /** Rocks protruding at least minHeight (m) get a convex collider within radius (m) of the car. */
+    collide: { minHeight: 0.2, radius: 30 },
+    /** A placed or reset vehicle keeps this far (m) from solid rocks. */
+    placeClearance: 2.6,
+    /** Rocks per draw call at most (instance buffers are allocated once). */
+    maxInstances: 24000,
+  },
+
   surfaces: {
     /** Seconds between surface queries under the wheels. */
     updateInterval: 0.05,
@@ -246,11 +329,11 @@ export const config = {
     /** Quality preset for this session (?quality=low|medium|high|auto). */
     quality: params.get('quality'),
     storageKey: 'hringurinn.settings.v1',
-    /** View distance (m), LOD split factor, max pixel ratio, ground detail, road level. */
+    /** View distance (m), LOD split factor, max pixel ratio, ground detail, road level, rock and tree drawing radii (m). */
     presets: {
-      low: { view: 8000, lod: 0.8, dpr: 1.0, detail: false, roadlod: 1 },
-      medium: { view: 12000, lod: 1.0, dpr: 1.25, detail: true, roadlod: 2 },
-      high: { view: 16000, lod: 1.2, dpr: 1.5, detail: true, roadlod: 2 },
+      low: { view: 8000, lod: 0.8, dpr: 1.0, detail: false, roadlod: 1, rocks: 60, trees: 0 },
+      medium: { view: 12000, lod: 1.0, dpr: 1.25, detail: true, roadlod: 2, rocks: 250, trees: 400 },
+      high: { view: 16000, lod: 1.2, dpr: 1.5, detail: true, roadlod: 2, rocks: 500, trees: 800 },
     },
     /**
      * Auto quality: averages the GPU time over `window` seconds of driving and steps down above
