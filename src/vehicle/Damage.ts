@@ -2,7 +2,7 @@
  * Car health from impacts (config.damage): contact-force events on the chassis are turned into
  * velocity changes; consecutive steps of one impact are summed, and an impact above the threshold
  * costs health. Stages: light smoke, heavy smoke, fire, then an explosion after a delay, then a
- * respawn. No Three.js or DOM imports, no allocation per step.
+ * respawn. A very hard single impact explodes the car at once. No Three.js or DOM imports, no allocation per step.
  */
 import { config } from '../config.ts';
 
@@ -63,6 +63,13 @@ export class CarHealth {
     this.lastImpactKmh = dv * 3.6;
     this.lastDamage = damage;
     this.health = Math.max(0, this.health - damage);
+    if (damage >= c.explodeDamage) {
+      // A very hard crash: the car blows up at once.
+      this.stage = 'exploded';
+      this.health = 0;
+      this.timer = 0;
+      return;
+    }
     const next: DamageStage = this.health <= c.fire ? 'fire' : this.health <= c.heavySmoke ? 'heavySmoke' : this.health <= c.lightSmoke ? 'lightSmoke' : 'ok';
     if (next === 'fire' && this.stage !== 'fire') this.timer = 0;
     this.stage = next;

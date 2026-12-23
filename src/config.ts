@@ -521,6 +521,12 @@ export const config = {
     lightSmoke: 65,
     heavySmoke: 40,
     fire: 15,
+    /**
+     * One impact doing at least this much damage (health points, before the cap at 0) blows the
+     * car up at once, without the fire stage: about 85 km/h into a wall for a Polo, 110 km/h
+     * for a Pajero.
+     */
+    explodeDamage: 160,
     /** Seconds a burning car takes to explode, and from the explosion to the respawn on a road. */
     fireSeconds: 7,
     respawnSeconds: 4,
