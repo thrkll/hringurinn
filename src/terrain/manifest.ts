@@ -1,0 +1,234 @@
+/**
+ * Terrain manifest (written by pipeline/demtiles/writer.py) and tile addressing helpers.
+ * See docs/terrain-pipeline.md for the format.
+ */
+
+export interface TerrainManifest {
+  format: 'hringurinn-terrain';
+  version: number;
+  name: string;
+  title: string;
+  crs: { code: string | null; name: string; proj4: string; verticalDatum: string };
+  source: { dataset: string; attribution: string; license: string; licenseUrl: string; url: string; file: string };
+  grid: {
+    /** Projected coordinates of the north-west corner sample. */
+    originX: number;
+    originY: number;
+    /** Base-level sample spacing in metres. */
+    resolution: number;
+    cellsX: number;
+    cellsY: number;
+    bounds: [number, number, number, number];
+    boundsLonLat: [number, number, number, number];
+  };
+  tiling: {
+    tileCells: number;
+    apron: number;
+    levels: number;
+    /** Root tiles of the grid frame (the world's root tiles are listed in `roots`). */
+    rootTilesX: number;
+    rootTilesY: number;
+    path: string;
+    /** URL template of the per-root-tile manifests (RootManifest), loaded lazily. */
+    rootPath: string;
+    /** Layers stored in each tile file, in order (see decodeTile in heightGrid.ts). */
+    layers: ('height' | 'material')[];
+  };
+  encoding: {
+    type: 'uint16';
+    byteOrder: 'little';
+    scale: number;
+    offset: number;
+    noData: number;
+    compression: 'gzip';
+    predictor: '2d';
+  };
+  elevation: { min: number; max: number };
+  seaLevel: number;
+  fallbackElevation: number;
+  /** Land-cover source and the material names, indexed by the material ids in the tiles. */
+  landcover: {
+    dataset: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    url: string;
+    materials: string[];
+  } | null;
+  /** Road lines (pipeline/demtiles/roads.py): one file per root tile listed in `files`. */
+  roads?: {
+    dataset: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    url: string;
+    downloaded: string;
+    path: string;
+    classes: { name: string; surface: string; width: number }[];
+  } | null;
+  spawn: { x: number; y: number; elevation: number; headingDeg: number };
+  /**
+   * Root tiles of the world: [x, y, minHeight, maxHeight, filledFraction, hasRoadFile]. Root
+   * tiles inside `grid.bounds` that are not listed are open sea.
+   */
+  roots: [number, number, number, number, number, number][];
+}
+
+/** Per-root-tile manifest (`tiling.rootPath`): every tile of the root tile, at every level. */
+export interface RootManifest {
+  x: number;
+  y: number;
+  /** Per level: [x, y, minHeight, maxHeight, filledFraction]. Missing tiles are open sea. */
+  tiles: Record<string, [number, number, number, number, number][]>;
+}
+
+/**
+ * What is known about the ground at a base-level tile position: a tile with data, open sea (no
+ * tile: flat at the fallback elevation), not known yet (its root manifest is not loaded), or
+ * outside the world.
+ */
+export type GroundState = 'tile' | 'sea' | 'unknown' | 'outside';
+
+/** Static description of one tile of the pyramid (independent of whether it is loaded). */
+export interface TileInfo {
+  key: string;
+  level: number;
+  x: number;
+  y: number;
+  /** Sample spacing in metres at this level. */
+  cellSize: number;
+  /** Edge length in metres. */
+  size: number;
+  /** Projected coordinates of the tile's north-west corner. */
+  west: number;
+  north: number;
+  minHeight: number;
+  maxHeight: number;
+  url: string;
+}
+
+export const tileKey = (level: number, x: number, y: number): string => `${level}/${x}/${y}`;
+
+export async function loadManifest(baseUrl: string): Promise<TerrainManifest> {
+  const res = await fetch(`${baseUrl}manifest.json`);
+  if (!res.ok) throw new Error(`Could not load terrain manifest (${res.status}) from ${baseUrl}`);
+  const m = (await res.json()) as TerrainManifest;
+  if (m.format !== 'hringurinn-terrain' || m.version !== 3) throw new Error(`Unsupported terrain format ${m.format} v${m.version}`);
+  return m;
+}
+
+/**
+ * Index of the world's tiles, keyed by "level/x/y". Root-level tiles come from the world
+ * manifest; the finer tiles of a root tile are added when its root manifest has been loaded
+ * (`addRoot`). Absent tiles of a loaded root tile are open sea.
+ */
+export class TileIndex {
+  readonly manifest: TerrainManifest;
+  readonly baseUrl: string;
+  /** Root-level tiles of the world. */
+  readonly roots: TileInfo[] = [];
+  private readonly tiles = new Map<string, TileInfo>();
+  /** Root tiles by `rx * 65536 + ry`: whether the root manifest is loaded, and the road flag. */
+  private readonly rootState = new Map<number, { loaded: boolean; roads: boolean }>();
+
+  constructor(manifest: TerrainManifest, baseUrl: string) {
+    this.manifest = manifest;
+    this.baseUrl = baseUrl;
+    const top = this.rootLevel;
+    for (const [x, y, minHeight, maxHeight, , roads] of manifest.roots) {
+      this.rootState.set(x * 65536 + y, { loaded: false, roads: roads > 0 });
+      this.roots.push(this.add(top, x, y, minHeight, maxHeight));
+    }
+  }
+
+  private add(level: number, x: number, y: number, minHeight: number, maxHeight: number): TileInfo {
+    const { grid, tiling } = this.manifest;
+    const cellSize = grid.resolution * 2 ** level;
+    const size = cellSize * tiling.tileCells;
+    const key = tileKey(level, x, y);
+    const path = tiling.path.replace('{z}', String(level)).replace('{x}', String(x)).replace('{y}', String(y));
+    const info: TileInfo = {
+      key,
+      level,
+      x,
+      y,
+      cellSize,
+      size,
+      west: grid.originX + x * size,
+      north: grid.originY - y * size,
+      minHeight,
+      maxHeight,
+      url: this.baseUrl + path,
+    };
+    this.tiles.set(key, info);
+    return info;
+  }
+
+  get(level: number, x: number, y: number): TileInfo | undefined {
+    return this.tiles.get(tileKey(level, x, y));
+  }
+
+  get rootLevel(): number {
+    return this.manifest.tiling.levels - 1;
+  }
+
+  /** Root tile containing a tile. */
+  rootOf(info: TileInfo): [number, number] {
+    const shift = this.rootLevel - info.level;
+    return [info.x >> shift, info.y >> shift];
+  }
+
+  /** Whether the root manifest of the root tile containing `info` is loaded. */
+  rootLoaded(info: TileInfo): boolean {
+    const [rx, ry] = this.rootOf(info);
+    return this.rootState.get(rx * 65536 + ry)?.loaded ?? false;
+  }
+
+  /** URL of the manifest of root tile (rx, ry). */
+  rootManifestUrl(rx: number, ry: number): string {
+    return this.baseUrl + this.manifest.tiling.rootPath.replace('{x}', String(rx)).replace('{y}', String(ry));
+  }
+
+  /** Adds the tiles of a loaded root manifest. */
+  addRoot(root: RootManifest): void {
+    const state = this.rootState.get(root.x * 65536 + root.y);
+    if (!state || state.loaded) return;
+    for (const [levelStr, entries] of Object.entries(root.tiles)) {
+      const level = Number(levelStr);
+      if (level === this.rootLevel) continue;
+      for (const [x, y, minHeight, maxHeight] of entries) this.add(level, x, y, minHeight, maxHeight);
+    }
+    state.loaded = true;
+  }
+
+  /** URL of the road file of the root tile containing `info`, or null if it has no roads. */
+  roadFileUrl(info: TileInfo): string | null {
+    const roads = this.manifest.roads;
+    if (!roads) return null;
+    const [rx, ry] = this.rootOf(info);
+    if (!this.rootState.get(rx * 65536 + ry)?.roads) return null;
+    return this.baseUrl + roads.path.replace('{x}', String(rx)).replace('{y}', String(ry));
+  }
+
+  /** Base-level tile containing a projected point, if there is one with data. */
+  baseTileAt(px: number, py: number): TileInfo | undefined {
+    const { grid, tiling } = this.manifest;
+    const size = grid.resolution * tiling.tileCells;
+    const x = Math.floor((px - grid.originX) / size);
+    const y = Math.floor((grid.originY - py) / size);
+    return this.get(0, x, y);
+  }
+
+  /** What is known about the ground at a projected point (see GroundState). */
+  groundAt(px: number, py: number): GroundState {
+    const { grid, tiling } = this.manifest;
+    const [minX, minY, maxX, maxY] = grid.bounds;
+    if (px < minX || px > maxX || py < minY || py > maxY) return 'outside';
+    if (this.baseTileAt(px, py)) return 'tile';
+    const rootSize = grid.resolution * tiling.tileCells * 2 ** this.rootLevel;
+    const rx = Math.floor((px - grid.originX) / rootSize);
+    const ry = Math.floor((grid.originY - py) / rootSize);
+    const state = this.rootState.get(rx * 65536 + ry);
+    return !state || state.loaded ? 'sea' : 'unknown';
+  }
+}

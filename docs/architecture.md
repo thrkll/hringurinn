@@ -1,0 +1,313 @@
+# Architecture
+
+This document covers the core design and the decisions that future work should respect or
+consciously revisit.
+
+## Overview
+
+```
+OFFLINE (Python, pipeline/)                 BROWSER (TypeScript, static files)
+
+ÍslandsDEM GeoTIFF (remote or local)        App: game loop, fixed-step physics
+  → crop + reproject to region grid          ├─ TerrainManager: quadtree LOD, height cache, meshes
+  → fill missing data                        │    └─ TileLoader: priority queue → 2–4 web workers
+  → flatten road corridors                   │         (fetch, decode, build mesh and road arrays)
+  → LOD pyramid (10, 20, … 160 m)            │
+Habitat raster (WCS) → material per sample   │
+Road lines (WFS) → classes, road files       │
+  → gzip tiles + manifest.json     ───────►  ├─ HeightSampler: same triangles as mesh and physics
+     public/terrain/<region>/                ├─ PhysicsWorld: Rapier, streamed heightfield colliders
+                                             ├─ VehiclePhysics (Rapier vehicle) + VehicleView
+                                             ├─ CameraRig (chase, hood, drone) / FreeCamera
+                                             ├─ Environment: renderer, lights, haze, sky, water
+                                             └─ Hud, PerfMonitor
+```
+
+| Responsibility | Module |
+| --- | --- |
+| Application and game loop | `src/app/App.ts`, `src/main.ts` |
+| Input | `src/app/Input.ts` |
+| Terrain asset loading | `src/terrain/manifest.ts`, `TileLoader.ts`, `tileWorker.ts` |
+| Terrain tile management (LOD, caching) | `src/terrain/TerrainManager.ts` |
+| Terrain geometry generation | `src/terrain/heightGrid.ts` (`buildTileMesh`, `buildTileIndices`) |
+| Road lines and ribbon geometry | `src/terrain/roads.ts` (`parseRoadFile`, `buildRoadMesh`) |
+| Terrain height sampling | `src/terrain/HeightSampler.ts`, `heightGrid.ts` (`sampleGrid`) |
+| Geographical coordinate conversion | `src/geo/GeoReference.ts` |
+| Physics and terrain colliders | `src/physics/PhysicsWorld.ts` |
+| Vehicle models | `VehicleView` fits batched meshes to the axle dimensions in `config.ts`. The Polo and Suzuki use Meshopt-compressed GLBs. The Volvo uses a lazy game module with Meshopt vertex streams and embedded trim textures. App caches each loaded view and updates Rapier contact points, radii and collision bounds when switching. |
+| Vehicle controller | `src/vehicle/VehiclePhysics.ts` (physics), `VehicleView.ts` (visual) |
+| Road lookup and surface grip | `src/terrain/RoadNetwork.ts`, `src/vehicle/Surfaces.ts` |
+| Camera controllers | `src/camera/CameraRig.ts` (modes, V), `ChaseCamera.ts` (chase and drone profiles: orbit, zoom, terrain clearance), `HoodCamera.ts`, `OrbitInput.ts` (canvas drag and wheel), `PhotoMode.ts` (P: `body.photo-mode`, PNG via `toBlob` right after the render, no `preserveDrawingBuffer`), `FreeCamera.ts` |
+| Rendering and environment | `src/render/Environment.ts`, `Atmosphere.ts` (haze, sky), `TerrainMaterial.ts` (terrain shader, detail), `RoadMaterial.ts` (road surfaces, markings) |
+| User interface | `src/ui/Hud.ts` (HUD), `Menu.ts` (start and pause menu), `settings.ts` (saved settings, quality presets, Auto quality), `controls.ts` and `credits.ts` (data for the Controls and Credits screens), `style.css`, `index.html` |
+| Sound and radio | `src/audio/AudioEngine.ts`, `VehicleSound.ts`, `Gearbox.ts`, `engineLoops.ts`, `Radio.ts`, `AmbientStation.ts` |
+| Performance monitoring | `src/perf/PerfMonitor.ts` |
+| Configuration | `src/config.ts` |
+
+`heightGrid.ts`, `roads.ts` and `VehiclePhysics.ts` deliberately have no Three.js or DOM
+dependency, so the tile worker and the Node tests can use them.
+
+## Coordinate systems
+
+There are three spaces, and conversions happen only in `GeoReference` and `TileIndex`.
+
+1. **Projected CRS** of the terrain dataset. For ÍslandsDEM this is ISN2016 / Lambert 2016
+   (EPSG:8088), in metres. The manifest records it as an EPSG code and a PROJ string. The game
+   works for any metric projected CRS, because it never hard-codes Iceland.
+2. **Scene space** (Three.js and Rapier): 1 unit = 1 metre, +x = east, +y = up, +z = south.
+   `y` is the elevation above mean sea level exactly as in the DEM. There is no vertical offset,
+   and elevations may be negative.
+   Scene x/z are offsets from a **scene origin**: a projected point that is currently the region
+   centre, rounded to the metre. This keeps coordinates small, which preserves float32
+   precision on the GPU and in Rapier.
+3. **WGS84 longitude/latitude** for display, computed with proj4 from the manifest's PROJ
+   string. ISN2016 is aligned with ITRF2014, so the difference from WGS84 is well below a metre.
+
+Tile meshes are positioned at their north-west corner in scene space, and their vertices are
+relative to that corner. **Floating origin:** to move the origin later, change
+`GeoReference.originX/Y` and shift every scene object, tile mesh and collider by the same
+amount. Nothing else stores absolute scene positions. The physics world would be shifted the
+same way (or rebuilt around the vehicle).
+
+## Terrain data model
+
+The pipeline writes a **tile pyramid**. Every tile at every level has the same number of
+samples (default 128 × 128 cells, i.e. 129² samples plus a one-sample apron). Level *L* has a
+sample spacing of `resolution × 2^L`. Neighbouring tiles share their edge samples, and the apron
+lets normals be computed seamlessly across tile edges. Elevations are stored as `uint16` with
+`height = offset + value × scale`. A tile may also carry a **material layer**: one land-cover id
+per sample, in the same layout, which is the majority cover in the sample's footprint. Both are
+packed into one gzip file per tile, so land cover costs no extra requests (see
+[terrain-pipeline.md](terrain-pipeline.md)).
+
+This uniform layout means:
+
+- one shared index buffer serves every tile mesh at every level;
+- distant terrain needs only coarse data (a 160 m tile covers 20 km²), which is what makes a
+  country-scale dataset feasible;
+- the per-tile cost (memory, triangles, decoding) is the same at every level.
+
+## Level of detail and streaming
+
+`TerrainManager.selectTiles()` runs after the camera moves 20 m, every 0.1 s, or when new meshes
+become ready. It walks the quadtree from the root tiles:
+
+- A tile is **split** into its four children while the camera is closer than
+  `splitFactor × tileSize` to its 3D bounding box (built from per-tile min/max heights in the
+  manifest). With the default factor of 1.2, the terrain within about 2.5–4 km is drawn at 10 m
+  resolution.
+- Tiles beyond `renderDistance` are neither loaded nor drawn. Fog ends at the same distance.
+- **No holes during transitions:** a tile is only replaced by its children once all of them have
+  meshes, and when merging, the children stay visible until the parent mesh exists.
+- **Cracks** between tiles of different levels are hidden by vertical skirts. The skirt depth is
+  `skirtBase + skirtPerMetre × spacing`.
+
+Loading is asynchronous and prioritised. `TileLoader` keeps a keyed queue in which coarse tiles
+come first, then nearer tiles, and collider tiles always come first. Jobs run on 2–4 web
+workers (by CPU core count), which fetch the tile, decompress and decode it, and build
+positions, normals and colours (about 6 ms per tile). The results
+come back as transferable typed arrays. The queue is re-prioritised on every LOD update, and
+jobs that are no longer wanted are dropped. The main thread uploads at most a few meshes per
+frame. A failed tile is retried with exponential backoff.
+
+Memory management:
+
+- **Meshes** exist only while displayed (or while about to be displayed). Undisplayed meshes are
+  disposed immediately: the shared index is detached first, then `geometry.dispose()`.
+- The CPU copies of vertex arrays are released after they are uploaded to the GPU
+  (`onUpload`). Bounding volumes are set explicitly from the manifest's height range.
+- **Decoded heights** (about 68 kB per tile, plus 17 kB of material ids) are kept in an LRU
+  cache of `heightCacheTiles` entries for height queries and colliders. Displayed and collider
+  tiles are never evicted.
+
+Frustum culling is done per tile mesh by Three.js, using those bounding spheres. Each tile is
+one draw call (about 45 draw calls in a typical view).
+
+## Surface consistency (mesh = sampler = physics)
+
+`heightGrid.ts` defines one triangulation: each grid cell is split along the diagonal from
+(i+1, j) to (i, j+1). That matches Rapier's heightfield, which was verified by raycasting. The
+same rule is used by:
+
+- `buildTileIndices()`, for the rendered mesh;
+- `sampleGrid()`, for HUD elevation and camera clipping;
+- `toRapierHeights()`, for the collider, which uses the same base-level heights. Rapier
+  heightfields are column-major, with rows along z.
+
+`tests/terrain.test.ts` checks this on real tiles, with differences below 1 cm. The vehicle is
+always on base-level (10 m) tiles, because the LOD rule always splits down to level 0 around the
+camera, so what is drawn under the vehicle is exactly what it drives on.
+
+## Physics and vehicle
+
+- **Rapier** (`@dimforge/rapier3d-compat`, a WebAssembly build) provides the rigid body, the
+  collision detection and the ray-cast vehicle controller: suspension, wheel friction,
+  engine and brake forces. `VehiclePhysics` maps input to those forces (all-wheel drive, a
+  power-limited engine (force = min(engineForce, enginePower / v)), speed-sensitive steering, a hold brake on slopes, a reverse speed limit) and lowers the centre
+  of mass for stability. The tuning values are in `config.vehicle`.
+- **Fixed timestep** of 60 Hz with an accumulator (`App.updateVehicle`). The vehicle is drawn by
+  interpolating between the last two physics states, so movement is frame-rate independent and
+  smooth.
+- **Streamed colliders:** a heightfield collider exists for each base-level tile within
+  `colliderRadius` (900 m) of the vehicle. Colliders are removed beyond the radius plus
+  `colliderHysteresis` (500 m). Collider tiles are loaded with top priority. If any tile within
+  60 m of the vehicle has no collider yet, the simulation **pauses**, so the vehicle cannot
+  fall through missing ground. Invisible walls along the region boundary keep the vehicle on the
+  data. As a final safety net, the vehicle is placed back on the surface if it is ever found
+  below it.
+- **Surface grip** (`src/vehicle/Surfaces.ts`, `src/terrain/RoadNetwork.ts`):
+  - `RoadNetwork` loads the road files of root tiles near the car and keeps a spatial hash of
+    their segments (48 m cells). Its allocation-free queries return the nearest road: class,
+    name and lateral distance.
+  - Every 0.05 s, `SurfaceModel` classifies each grounded wheel's contact point. A wheel within
+    a road's driven half width gets the road's surface (paved, gravel or track); any other wheel
+    gets the land-cover material of the nearest level-0 sample.
+  - The `config.surfaces` table gives each surface a grip and a rolling-resistance value. Grip
+    scales the wheel's friction slip and brakes, and resistance takes force from the engine or
+    adds braking (`VehiclePhysics.setWheelSurface`).
+  - Values are eased over 0.2 s, so surface changes do not jolt the car.
+  - The HUD shows the road name and surface under the car.
+- Rapier is loaded with a dynamic `import()`. Its chunk embeds the WebAssembly binary, so it
+  stays out of the initial bundle and downloads while the terrain streams in.
+
+## Sound and radio
+
+All sound is procedural Web Audio (`src/audio/`), so there are no audio files or licences.
+`AudioEngine` creates the `AudioContext` on the first key press or click (autoplay policy),
+mixes buses for engine, tyres, wind and radio into a master gain and a limiter, and
+suspends the context while the tab is hidden or the sound is muted (N). Its per-frame `update`
+only acts every `config.audio.updateInterval` (0.05 s) and only sets `AudioParam` targets: no
+nodes or objects are created after start-up (≈ 0.02 ms per update).
+
+- **Engine** (`VehicleSound`, `Gearbox`): a virtual automatic gearbox turns speed and throttle
+  into rpm. A CC0 Mini Cooper idle recording by seth-m supplies the firing pulses for
+  six seamless loops (`engineLoops.ts`). Adjacent loops crossfade as rpm changes.
+  A quiet oscillator covers loading or a failed download.
+- **Tyres:** three looping noise textures generated at start-up (`buffers.ts`), each faded by the
+  share of grounded wheels on that kind of surface (`config.audio.surfaceSound` maps the
+  `SurfaceModel` keys): asphalt hiss, gravel crunch (dense noise grains) and an off-road rumble
+  with thumps. Crunch and rumble play faster with speed. **Wind** is low-passed noise rising with
+  speed and silent at rest.
+- **Radio** (`Radio`): station 1 is "Hringurinn FM", a generative ambient station
+  (`AmbientStation`, a lazy-loaded chunk: pads, bass and pentatonic bells in D major with a
+  generated reverb, scheduled by a look-ahead timer outside the render loop). Further stations come
+  from `config.audio.radio.stations` (empty by default): plain MP3/AAC/Ogg streams play through
+  one `<audio>` element routed into Web Audio, so they need CORS headers. HLS streams (such as
+  RÚV's) would need hls.js outside Safari; that and any third-party station wait for a decision
+  on rights.
+
+## User interface
+
+Plain DOM and CSS over the canvas, no framework. The start menu's markup is in `index.html`, so it
+shows before the script has loaded; `Menu.ts` renders the screens. `main.ts` loads the settings
+(`settings.ts`) and writes them into `config` before the app is built; `App.applySettings()`
+applies later changes live (view distance, LOD factor, pixel ratio, detail strength through a
+uniform, road level for new tiles, units, HUD visibility, mouse look, volumes). Ground detail is
+compiled into the terrain shader only when it is on or Auto may need it. App state: `state`
+(`loading`/`driving`), `paused` (ground under the car not loaded), and `menu.mode`
+(`title`/`pause`/null): the pause menu freezes the simulation; on the start menu the car settles
+with the handbrake on. Auto quality averages the GPU timer over 10 s of driving and steps the
+preset down above 12 ms or up below 5 ms, never back up to a level it left. Gamepads are polled
+once per frame in `Input.ts` (standard mapping), only after one has connected. Overlays respect
+`body.menu-open`, `body.hud-off` and `body.photo-mode`.
+
+## Rendering
+
+- `MeshLambertMaterial` with vertex colours: one shared material for all terrain
+  (`TerrainMaterial.ts`). The colours are computed in the worker. The base colour comes from the **land-cover material**
+  (the summer palette `materialColours` in `src/config.ts`: a base and an alternate colour per
+  material, mixed by large-scale noise), blended over a 3×3 tent so that boundaries soften over
+  about one cell. Where there is no land cover, elevation bands are used instead. On top come
+  slope (rock), snow, a shoreline tint, curvature (darker gullies, lighter ridges) and a subtle
+  position-based brightness variation that matches across tiles and fades out at coarse
+  levels. Positions are `Float32`; normals, colours and detail weights are normalised
+  `Int16`/`Uint16`/`Uint8`, about 480 kB of GPU memory per tile.
+- **Ground detail** near the camera: one procedural 256×256 RGBA texture (240 kB, generated by
+  `pipeline/build_detail_textures.py`) holds four greyscale patterns: clumps, grain, crags and
+  streaks. Each vertex carries a weight per pattern (from the material table `detail` in
+  `src/config.ts`, blended like the colours, with the crag pattern on steep slopes). The
+  fragment shader reads two layers, a 3 m one that fades out by 75 m and a rotated 17 m one with
+  anti-tiling (random offsets chosen by a low-frequency value) that fades out by 1 km, and
+  modulates the brightness of the vertex colour. Pixels beyond that distance skip the texture
+  reads. The mapping is planar (x/z), so patterns stretch on cliffs.
+- **Roads** are ribbon meshes. Each tile up to `roads.maxLevel` (default 2, i.e. 40 m samples,
+  about 3–5 km from the camera) gets one road mesh, built in the worker together with the tile
+  mesh and attached to it as a child:
+  - On loading a root file, the worker and RoadNetwork round whole centrelines with tangent
+    circular arcs before clipping or indexing. Trim is limited to half either adjacent segment
+    and the offset from the surveyed corner is capped (`roads.bends`). Line endpoints stay fixed.
+    Markings and grip use the same rounded path, with dash distances measured along it.
+  - It clips the centrelines to the tile and resamples them every 3.5 m (level 0) to 14 m
+    (level 2), with three vertices across (left edge, centre, right edge).
+  - Vertex heights come from the **tile's own height grid** (`sampleGrid`) plus a small lift, so
+    a ribbon lies on exactly the surface that is drawn at every level of detail. Normals are
+    taken from the terrain.
+  - The pipeline has already rebuilt the road corridors (a smooth, robustly fitted profile;
+    every grid triangle under the road is level across it). So the surface across a road is
+    level and smooth along it, for the ribbon and for the physics heightfield alike.
+  - `RoadMaterial.ts` is a blended Lambert material with the atmosphere patch, using a per-vertex
+    attribute (across, along, distance to the line end, class):
+    - asphalt with Icelandic markings: white, a dashed centre line (3 m line, 9 m gap),
+      dashed or solid edge lines, and lane lines on 2+1 and divided roads, all faded out near
+      junctions, plus a gravel shoulder strip (`roads.shoulder`) that runs into the gravel verge
+      the pipeline puts in the land cover;
+    - gravel with darker wheel tracks;
+    - tracks as two ruts, with the terrain showing in between.
+  - Edges fade into the terrain. Lines are antialiased with derivatives and fade to their
+    average brightness below a pixel.
+  - Minor classes are drawn before major ones, so main roads stay on top at junctions.
+- **Atmosphere** (`Atmosphere.ts`): Three.js fog is replaced by height-dependent haze, the
+  optical depth through air that thins exponentially with height (hazier valleys and sea, clearer
+  summits), tinted warm towards the sun and forced to 1 just before the view distance so tiles
+  never pop in. The sky dome is a small shader that uses the same colour function at the
+  horizon, so distant terrain dissolves into the sky in every direction; above it a zenith
+  gradient, a sun disc and a glow. Haze colours are display-space (sRGB) values, mixed after tone
+  mapping like Three.js fog.
+- The haze, colour and detail varyings use **centroid** interpolation. Without it, MSAA
+  extrapolates varyings on distant, nearly edge-on triangles and leaves single unhazed dark
+  pixels along ridges.
+- A directional sun and a soft, strong hemisphere light, so shaded slopes stay readable. No
+  shadows and no post-processing passes. **Neutral tone mapping** (`?tone=` to compare) runs
+  inside the material shaders and keeps the palette colours while compressing highlights.
+- A flat sea plane at the manifest's `seaLevel`, added only when the terrain reaches that level.
+- The device pixel ratio is capped (`render.maxPixelRatio`). The near plane is 1 m, for depth
+  precision at a 14 km view distance.
+
+## Performance
+
+Measured with `npm run perf` at 1280×720 on an AMD Radeon RX 580 (Edge, ANGLE/D3D11), December
+2026, Hengill with land cover, haze, detail and roads:
+
+| Metric | Typical |
+| --- | --- |
+| Frame time | vsync-locked at 16.7 ms, 99th percentile 16.8 ms, no streaming hitches |
+| Main-thread CPU per frame | 1.05–1.25 ms |
+| GPU per frame | 1.8–2.5 ms (land cover 1.4–1.7, + haze and sky ≈ 0.2, + detail ≈ 0.4, + roads up to ≈ 0.3) |
+| Triangles / draw calls | 1.0–1.2 M / 53–63 (one extra draw per tile with roads) |
+| Tiles displayed | 50–90 |
+| All tiles loaded and meshed after a cold teleport | 0.3–0.5 s (the floor is the 3 mesh uploads per frame) |
+| Download for the first view | about 1.8 MB of tiles |
+| Initial JS | about 200 kB gzipped (+1.7 MB lazily loaded Rapier) |
+
+GPU time barely changes with resolution or triangle count in this range, so the frame is
+dominated by fixed per-frame costs. Integrated GPUs typically have 3–15× less throughput than
+this card, which suggests 5–20 ms of GPU time. This has **not yet been measured on integrated
+graphics**, so verify it with the developer overlay (F3 shows CPU and GPU ms). The first knobs
+to turn are `?lod=0.8`, `?view=8000`, `?dpr=1` and `?detail=0` (removes the detail shader code).
+
+## Dependency choices
+
+| Need | Choice | Rationale | Alternatives considered |
+| --- | --- | --- | --- |
+| Road profile fitting (pipeline) | **scipy** (`solveh_banded`) | Mature banded solver for the Whittaker smoother | A hand-written pentadiagonal solver |
+| Rendering | **three** | Mature, small API surface for our needs, MIT | Babylon.js (heavier, more engine-like than needed) |
+| Physics, vehicle | **@dimforge/rapier3d-compat** | Actively maintained, fast (WebAssembly), heightfield colliders, built-in ray-cast vehicle controller, Apache-2.0 | cannon-es (has a RaycastVehicle and heightfields, but no release since 2022 and slower); the non-compat Rapier build (separate .wasm, smaller, but needs a bundler WebAssembly plugin) |
+| Coordinate transforms | **proj4** | Standard, MIT, about 30 kB gzipped; uses the CRS definition from the manifest, so any region and CRS works | Hand-written Lambert formulas (smaller, but specific to one CRS) |
+| Free camera | **three/addons MapControls** | Part of Three.js, well suited to inspecting terrain | camera-controls (good, but an extra dependency for a debug camera) |
+| Driving cameras | own (about 250 lines) | Exponential smoothing plus terrain clearance is simpler than adapting a general controller | camera-controls |
+| Terrain LOD and streaming | own (quadtree over a pyramid) | Needs exact control over tile data, colliders, real-world geo-referencing and seabed-ready elevations | geo-three, three-tile (map-tile services and Web Mercator oriented, imagery-first, not suited to physics colliders or a local projected CRS); three-geo (unmaintained); CDLOD/geomipmapping libraries (more complex than needed now) |
+| Performance overlay | own (renderer.info + GPU timer queries) | Needs terrain-specific figures (tiles, LOD, cache, colliders) next to FPS | stats.js (unmaintained), stats-gl (good GPU graphs; a possible later addition) |
+| DEM processing | **rasterio / GDAL, NumPy, pyproj** | Industry standard; reads remote, tiled GeoTIFFs over HTTP range requests | — |
+| Tests | Node's built-in test runner with type stripping, **playwright-core** for browser checks | No test framework dependency; playwright-core drives an installed Edge or Chrome without downloading browsers | Vitest, full Playwright |
+
+No frontend framework is used, because the UI is a few DOM text nodes.

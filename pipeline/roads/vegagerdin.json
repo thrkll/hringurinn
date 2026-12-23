@@ -1,0 +1,238 @@
+{
+  "$comment": "Roads from Vegagerðin (Icelandic Road and Coastal Administration): the public road network (ÍST 120) and the register of roads in nature (vegir í náttúru Íslands). Rules are matched in order; the first match sets the class (null = skip). Codes: VEGFLOKKUN 1 stofnvegur, 2 tengivegur, 3 héraðsvegur, 4 landsvegur, 8 stofnvegur um hálendi; VEGTEGUND (Veghönnunarreglur cross-section) A divided 4+ lanes, B 2+1 with median, C two lanes (C7/C8), D one lane (4 m), F0-F3 tracks (Reg. 260/2018); SLITLAG 10 bound, 13 chip seal, 14 asphalt, 15 concrete, 17 paving, 18 timber, 20 unbound, 21 gravel, 22 earth, 23 crushed stone, 24 grass. The data carries no widths (BREIDD is empty), so widths are per-class defaults from the design standards (driven surface in metres). Class corridor settings (see pipeline/demtiles/roads.py): shoulder and cover (flat zone beyond the edge, metres and sample spacings), blend and slope (transition back to the DEM), wavelength (profile smoothing, metres), max_change (metres), roadside (gravel verge width in the land cover, metres).",
+  "dataset": "Vegagerðin: vegakerfi_ist120_2024_1 (road network) and vegirinatturuislands_2022_1 (roads in nature)",
+  "attribution": "Road data © Vegagerðin (Icelandic Road and Coastal Administration)",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "url": "https://www.vegagerdin.is/vegagerdin/gagnasafn/vefthjonustur/terms-and-conditions",
+  "wfs": {
+    "url": "https://gagnaveita.vegagerdin.is/geoserver/gis/ows",
+    "crs": "EPSG:3057",
+    "page_size": 5000
+  },
+  "simplify_m": 0.3,
+  "join_tolerance_m": 0.5,
+  "roadside": {
+    "material": "gravel",
+    "keep": [
+      "none",
+      "water",
+      "urban"
+    ],
+    "cut_fill_m": 1.5
+  },
+  "classes": [
+    {
+      "name": "motorway",
+      "surface": "paved",
+      "width": 15.0,
+      "shoulder": 2.0,
+      "blend": 16,
+      "wavelength": 500,
+      "roadside": 4.0
+    },
+    {
+      "name": "trunk_wide",
+      "surface": "paved",
+      "width": 12.0,
+      "shoulder": 1.5,
+      "blend": 15,
+      "wavelength": 450,
+      "roadside": 3.5
+    },
+    {
+      "name": "trunk",
+      "surface": "paved",
+      "width": 8.0,
+      "shoulder": 1.0,
+      "blend": 14,
+      "wavelength": 400,
+      "roadside": 3.0
+    },
+    {
+      "name": "paved",
+      "surface": "paved",
+      "width": 7.0,
+      "shoulder": 1.0,
+      "blend": 12,
+      "wavelength": 300,
+      "roadside": 2.5
+    },
+    {
+      "name": "paved_narrow",
+      "surface": "paved",
+      "width": 4.0,
+      "shoulder": 0.5,
+      "blend": 10,
+      "wavelength": 200,
+      "roadside": 2.0
+    },
+    {
+      "name": "gravel",
+      "surface": "gravel",
+      "width": 6.0,
+      "shoulder": 0.5,
+      "blend": 10,
+      "wavelength": 220,
+      "roadside": 2.0
+    },
+    {
+      "name": "gravel_narrow",
+      "surface": "gravel",
+      "width": 4.0,
+      "shoulder": 0.5,
+      "blend": 8,
+      "wavelength": 160,
+      "roadside": 1.5
+    },
+    {
+      "name": "track",
+      "surface": "track",
+      "width": 3.5,
+      "shoulder": 0.3,
+      "cover": 1.0,
+      "blend": 6,
+      "wavelength": 100,
+      "max_change": 2.5
+    },
+    {
+      "name": "track_rough",
+      "surface": "track",
+      "width": 3.0,
+      "shoulder": 0.2,
+      "cover": 1.0,
+      "blend": 5,
+      "wavelength": 70,
+      "max_change": 2.0
+    }
+  ],
+  "layers": [
+    {
+      "typeName": "gis:vegakerfi_ist120_2024_1",
+      "nameField": "NAFNFITJU",
+      "rules": [
+        {
+          "match": {
+            "VEGTEGUND": [
+              "A"
+            ],
+            "SLITLAG": [
+              10,
+              13,
+              14,
+              15,
+              17,
+              18
+            ]
+          },
+          "class": "motorway"
+        },
+        {
+          "match": {
+            "VEGTEGUND": [
+              "B"
+            ],
+            "SLITLAG": [
+              10,
+              13,
+              14,
+              15,
+              17,
+              18
+            ]
+          },
+          "class": "trunk_wide"
+        },
+        {
+          "match": {
+            "VEGTEGUND": [
+              "D"
+            ],
+            "SLITLAG": [
+              10,
+              13,
+              14,
+              15,
+              17,
+              18
+            ]
+          },
+          "class": "paved_narrow"
+        },
+        {
+          "match": {
+            "VEGFLOKKUN": [
+              1,
+              8
+            ],
+            "SLITLAG": [
+              10,
+              13,
+              14,
+              15,
+              17,
+              18
+            ]
+          },
+          "class": "trunk"
+        },
+        {
+          "match": {
+            "SLITLAG": [
+              10,
+              13,
+              14,
+              15,
+              17,
+              18
+            ]
+          },
+          "class": "paved"
+        },
+        {
+          "match": {
+            "VEGTEGUND": [
+              "D"
+            ]
+          },
+          "class": "gravel_narrow"
+        },
+        {
+          "match": {
+            "VEGTEGUND": [
+              "F0",
+              "F1",
+              "F2",
+              "F3",
+              "F"
+            ]
+          },
+          "class": "track"
+        },
+        {
+          "match": {},
+          "class": "gravel"
+        }
+      ]
+    },
+    {
+      "typeName": "gis:vegirinatturuislands_2022_1",
+      "nameField": "NAFNFITJU",
+      "rules": [
+        {
+          "match": {
+            "VEGTEGUND": [
+              "F2",
+              "F3"
+            ]
+          },
+          "class": "track_rough"
+        },
+        {
+          "match": {},
+          "class": "track"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,473 @@
+/**
+ * Streams terrain tiles around a focus point and keeps the right meshes in the scene.
+ *
+ * Level of detail: a quadtree over the tile pyramid. Starting from the root tiles, a tile is
+ * replaced by its four children while the focus point is closer than `splitFactor × tile size`.
+ * Every tile has the same number of samples, so all tile meshes share one index buffer and
+ * nearby terrain is drawn at 10 m resolution while distant terrain uses 20–160 m samples.
+ * Cracks between neighbouring tiles of different levels are hidden by skirts.
+ *
+ * A tile is only swapped for its children (or vice versa) once the replacement meshes exist,
+ * so streaming never opens holes. Meshes that are no longer displayed are disposed at once;
+ * decoded heights (and land-cover materials) are kept in a bounded LRU cache for height queries
+ * and colliders.
+ *
+ * Roads: tiles up to config.roads.maxLevel also get a ribbon mesh of the roads crossing them,
+ * built in the worker from the same heights (roads.ts) and attached as a child of the tile mesh.
+ */
+import * as THREE from 'three';
+import { config } from '../config.ts';
+import type { GeoReference } from '../geo/GeoReference.ts';
+import { buildTileIndices, type MeshParams, type TileMeshArrays } from './heightGrid.ts';
+import { HeightSampler } from './HeightSampler.ts';
+import type { RootManifest, TileIndex, TileInfo } from './manifest.ts';
+import type { RoadMeshArrays, RoadMeshParams } from './roads.ts';
+import { TileLoader } from './TileLoader.ts';
+
+interface CachedTile {
+  heights: Float32Array;
+  materials: Uint8Array | null;
+  lastUsed: number;
+}
+
+interface TileMesh {
+  mesh: THREE.Mesh;
+  roads: THREE.Mesh | null;
+  gpuBytes: number;
+}
+
+export interface TerrainStats {
+  cachedTiles: number;
+  cachedBytes: number;
+  meshes: number;
+  gpuBytes: number;
+  displayed: number;
+  displayedPerLevel: number[];
+  queued: number;
+  loading: number;
+  downloadedBytes: number;
+  errors: number;
+}
+
+const PRIORITY_REQUIRED = -1e9; // collider tiles: always first
+
+export class TerrainManager {
+  readonly group = new THREE.Group();
+  readonly sampler: HeightSampler;
+  readonly index: TileIndex;
+  private readonly geo: GeoReference;
+  private readonly loader: TileLoader;
+  private readonly material: THREE.Material;
+  private readonly roadMaterial: THREE.Material | null;
+  /** Ribbon half width per road class (driven half width + soft edge). */
+  private readonly roadHalfWidths: number[];
+  private readonly sharedIndex: THREE.BufferAttribute;
+  private readonly cache = new Map<string, CachedTile>();
+  /** Material colours in the manifest's material order (see ColourParams.palette). */
+  private readonly palette: number[];
+  private readonly meshes = new Map<string, TileMesh>();
+  private readonly uploads: { info: TileInfo; arrays: TileMeshArrays; roads: RoadMeshArrays | null }[] = [];
+  private displayed = new Map<string, TileInfo>();
+  private wantedMeshes = new Set<string>();
+  private wantedJobs = new Set<string>();
+  private required = new Set<string>();
+  private readonly focus = new THREE.Vector3();
+  private frame = 0;
+  private timer = 0;
+  private dirty = true;
+  private errors = 0;
+  /** Failed tiles: time (ms) before which they are not retried, and the attempt count. */
+  private readonly failures = new Map<string, { retryAt: number; attempts: number }>();
+  /** Root manifests being fetched (by URL). */
+  private readonly rootRequests = new Set<string>();
+  renderDistance: number = config.render.renderDistance;
+
+  constructor(index: TileIndex, geo: GeoReference, material: THREE.Material, roadMaterial: THREE.Material | null = null) {
+    this.index = index;
+    this.geo = geo;
+    this.material = material;
+    const m = index.manifest;
+    this.roadMaterial = m.roads ? roadMaterial : null;
+    this.roadHalfWidths = (m.roads?.classes ?? []).map(
+      (c) => c.width / 2 + (config.roads.shoulder[c.surface] ?? 0) + (config.roads.softEdge[c.surface] ?? 0.5),
+    );
+    this.loader = new TileLoader(config.terrain.workers, config.terrain.maxConcurrentLoads, m.tiling.tileCells + 1 + 2 * m.tiling.apron, {
+      scale: m.encoding.scale,
+      offset: m.encoding.offset,
+      noData: m.encoding.noData,
+      fallback: m.fallbackElevation,
+    });
+    this.sharedIndex = new THREE.BufferAttribute(buildTileIndices(m.tiling.tileCells), 1);
+    this.palette = buildPalette(m.landcover?.materials ?? []);
+    this.sampler = new HeightSampler(index, geo, (key) => this.heights(key));
+    this.group.name = 'terrain';
+    geo.onShift((dx, dz) => this.shift(dx, dz));
+  }
+
+  /** Floating origin: every scene position moved by (-dx, -dz) (see GeoReference.shiftOrigin). */
+  private shift(dx: number, dz: number): void {
+    for (const tm of this.meshes.values()) {
+      tm.mesh.position.x -= dx;
+      tm.mesh.position.z -= dz;
+      tm.mesh.updateMatrix();
+    }
+    this.focus.x -= dx;
+    this.focus.z -= dz;
+  }
+
+  /** Decoded heights of a tile, if cached. */
+  heights(key: string): Float32Array | undefined {
+    const c = this.cache.get(key);
+    if (c) c.lastUsed = this.frame;
+    return c?.heights;
+  }
+
+  /** Land-cover material ids of a tile, if cached and the region has land cover. */
+  materials(key: string): Uint8Array | null | undefined {
+    return this.cache.get(key)?.materials;
+  }
+
+  /** Base-level tiles (e.g. for physics colliders) that must be loaded with top priority. */
+  setRequiredTiles(keys: Iterable<string>): void {
+    const next = new Set(keys);
+    if (next.size !== this.required.size || [...next].some((k) => !this.required.has(k))) {
+      this.required = next;
+      this.dirty = true;
+    }
+  }
+
+  update(dt: number, focus: THREE.Vector3): void {
+    this.frame++;
+    this.timer += dt;
+    this.uploadMeshes();
+    // Re-select after moving 20 m (or on the timer / when new meshes arrive).
+    if (this.focus.distanceToSquared(focus) > 400) this.dirty = true;
+    if (this.dirty || this.timer >= config.terrain.lodUpdateInterval) {
+      this.timer = 0;
+      this.dirty = false;
+      this.focus.copy(focus);
+      this.selectTiles();
+    }
+    this.loader.pump();
+  }
+
+  stats(): TerrainStats {
+    let cachedBytes = 0;
+    for (const c of this.cache.values()) cachedBytes += c.heights.byteLength + (c.materials?.byteLength ?? 0);
+    let gpuBytes = this.sharedIndex.array.byteLength; // road meshes are included in each tile's figure
+    for (const m of this.meshes.values()) gpuBytes += m.gpuBytes;
+    const perLevel = new Array(this.index.manifest.tiling.levels).fill(0);
+    for (const info of this.displayed.values()) perLevel[info.level]++;
+    return {
+      cachedTiles: this.cache.size,
+      cachedBytes,
+      meshes: this.meshes.size,
+      gpuBytes,
+      displayed: this.displayed.size,
+      displayedPerLevel: perLevel,
+      queued: this.loader.queued,
+      loading: this.loader.running,
+      downloadedBytes: this.loader.bytesDownloaded,
+      errors: this.errors,
+    };
+  }
+
+  // ---- selection -------------------------------------------------------------------------
+
+  private selectTiles(): void {
+    const out: TileInfo[] = [];
+    this.wantedMeshes = new Set();
+    this.wantedJobs = new Set();
+
+    for (const key of this.required) {
+      const [l, x, y] = key.split('/').map(Number);
+      const info = this.index.get(l, x, y);
+      if (info) this.wantData(info, PRIORITY_REQUIRED + this.distanceTo(info));
+    }
+    for (const info of this.index.roots) {
+      // Root manifests are small: load them a little before the root tile comes into view.
+      if (!this.index.rootLoaded(info) && this.distanceTo(info) < this.renderDistance + 2000) this.loadRoot(info);
+      this.select(info, out);
+    }
+    this.loader.retain(this.wantedJobs);
+
+    const next = new Map<string, TileInfo>();
+    for (const info of out) {
+      next.set(info.key, info);
+      const tm = this.meshes.get(info.key);
+      if (tm && !tm.mesh.parent) this.group.add(tm.mesh);
+    }
+    for (const [key, tm] of this.meshes) {
+      if (next.has(key)) continue;
+      if (tm.mesh.parent) this.group.remove(tm.mesh);
+      if (!this.wantedMeshes.has(key)) this.disposeMesh(key, tm);
+    }
+    this.displayed = next;
+    this.evictHeights();
+  }
+
+  /** Adds the tiles to draw for `info`'s area to `out`. Returns false if the area has gaps. */
+  private select(info: TileInfo, out: TileInfo[]): boolean {
+    const d = this.distanceTo(info);
+    if (d > this.renderDistance) return true; // beyond view distance: nothing to draw
+    // Finer tiles are known once the root manifest is loaded; until then the tile is drawn as is.
+    if (info.level > 0 && d < config.terrain.splitFactor * info.size && this.index.rootLoaded(info)) {
+      this.wantData(info, this.priority(info, d));
+      const mark = out.length;
+      let covered = true;
+      for (let dy = 0; dy < 2; dy++) {
+        for (let dx = 0; dx < 2; dx++) {
+          const child = this.index.get(info.level - 1, info.x * 2 + dx, info.y * 2 + dy);
+          if (child) covered = this.select(child, out) && covered;
+        }
+      }
+      if (covered) return true;
+      // Children still loading: keep drawing this tile if it is ready.
+      if (this.meshes.has(info.key)) {
+        out.length = mark;
+        out.push(info);
+        this.wantedMeshes.add(info.key);
+        return true;
+      }
+      return false;
+    }
+    this.wantedMeshes.add(info.key);
+    if (this.meshes.has(info.key)) {
+      out.push(info);
+      return true;
+    }
+    this.wantMesh(info, this.priority(info, d));
+    // Not ready yet: keep any finer tiles that were covering this area.
+    for (const shown of this.displayed.values()) {
+      if (shown.level < info.level && shown.x >> (info.level - shown.level) === info.x && shown.y >> (info.level - shown.level) === info.y) {
+        out.push(shown);
+        this.wantedMeshes.add(shown.key);
+      }
+    }
+    return false;
+  }
+
+  /** Coarse tiles first (they cover the most area), then by distance. */
+  private priority(info: TileInfo, distance: number): number {
+    return -info.level * 1e6 + distance;
+  }
+
+  /** Distance from the focus point to the tile's bounding box (metres). */
+  private distanceTo(info: TileInfo): number {
+    const x0 = this.geo.localX(info.west);
+    const z0 = this.geo.localZ(info.north);
+    const f = this.focus;
+    const dx = Math.max(x0 - f.x, 0, f.x - (x0 + info.size));
+    const dz = Math.max(z0 - f.z, 0, f.z - (z0 + info.size));
+    const dy = Math.max(info.minHeight - f.y, 0, f.y - info.maxHeight);
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+  }
+
+  // ---- loading ---------------------------------------------------------------------------
+
+  private loadRoot(info: TileInfo): void {
+    const [rx, ry] = this.index.rootOf(info);
+    const url = this.index.rootManifestUrl(rx, ry);
+    if (this.rootRequests.has(url) || this.backingOff(url)) return;
+    this.rootRequests.add(url);
+    fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<RootManifest>;
+      })
+      .then((root) => {
+        this.index.addRoot(root);
+        this.failures.delete(url);
+        this.dirty = true;
+      })
+      .catch((err) => this.fail(url, String(err)))
+      .finally(() => this.rootRequests.delete(url));
+  }
+
+  private meshParams(info: TileInfo): MeshParams {
+    const { tiling, seaLevel } = this.index.manifest;
+    return {
+      tileCells: tiling.tileCells,
+      apron: tiling.apron,
+      cellSize: info.cellSize,
+      skirtDepth: config.terrain.skirtBase + config.terrain.skirtPerMetre * info.cellSize,
+      originX: info.west,
+      originY: info.north,
+      colours: { ...config.colours, seaLevel, palette: this.palette, defaultDetail: config.detail.default, rockDetail: config.detail.rock },
+    };
+  }
+
+  private roadParams(info: TileInfo): { url: string; params: RoadMeshParams } | null {
+    if (!this.roadMaterial || info.level > config.roads.maxLevel) return null;
+    const url = this.index.roadFileUrl(info);
+    if (!url) return null;
+    const { grid, tiling } = this.index.manifest;
+    const r = config.roads;
+    const lift = r.lift + r.liftPerCell * info.cellSize;
+    return {
+      url,
+      params: {
+        tileCells: tiling.tileCells,
+        apron: tiling.apron,
+        cellSize: info.cellSize,
+        offsetX: info.west - grid.originX,
+        offsetZ: grid.originY - info.north,
+        halfWidths: this.roadHalfWidths,
+        lifts: this.roadHalfWidths.map(() => lift),
+        spacing: Math.max(r.minSpacing, r.spacingPerCell * info.cellSize),
+      },
+    };
+  }
+
+  private wantData(info: TileInfo, priority: number): void {
+    const cached = this.cache.get(info.key);
+    if (cached) {
+      cached.lastUsed = this.frame;
+      return;
+    }
+    if (this.backingOff(info.key)) return;
+    // A mesh job for the same tile also delivers its heights.
+    if (this.wantedJobs.has('m:' + info.key)) return;
+    const job = 'd:' + info.key;
+    this.wantedJobs.add(job);
+    this.loader.submit({
+      key: job,
+      priority,
+      url: info.url,
+      mesh: null,
+      onDone: (res) => this.store(info, res.heights!, res.materials ?? null),
+      onError: (msg) => this.fail(info.key, msg),
+    });
+  }
+
+  private wantMesh(info: TileInfo, priority: number): void {
+    if (this.backingOff(info.key)) return;
+    const job = 'm:' + info.key;
+    this.wantedJobs.add(job);
+    if (this.uploads.some((u) => u.info.key === info.key)) return;
+    const cached = this.cache.get(info.key);
+    if (cached) cached.lastUsed = this.frame;
+    this.loader.submit({
+      key: job,
+      priority,
+      url: cached ? undefined : info.url,
+      heights: cached ? cached.heights.slice() : undefined,
+      materials: cached?.materials ? cached.materials.slice() : undefined,
+      mesh: this.meshParams(info),
+      roads: this.roadParams(info),
+      onDone: (res) => {
+        if (!cached) this.store(info, res.heights!, res.materials ?? null);
+        if (res.mesh) this.uploads.push({ info, arrays: res.mesh, roads: res.roads ?? null });
+      },
+      onError: (msg) => this.fail(info.key, msg),
+    });
+  }
+
+  private store(info: TileInfo, heights: Float32Array, materials: Uint8Array | null): void {
+    this.failures.delete(info.key);
+    if (!this.cache.has(info.key)) this.cache.set(info.key, { heights, materials, lastUsed: this.frame });
+    this.dirty = true;
+  }
+
+  private fail(key: string, message: string): void {
+    this.errors++;
+    const attempts = (this.failures.get(key)?.attempts ?? 0) + 1;
+    const delay = Math.min(60000, 1000 * 2 ** attempts); // exponential backoff, max 1 min
+    this.failures.set(key, { retryAt: performance.now() + delay, attempts });
+    console.warn(`Terrain ${key} failed (attempt ${attempts}, retry in ${delay / 1000} s): ${message}`);
+  }
+
+  private backingOff(key: string): boolean {
+    const f = this.failures.get(key);
+    return f !== undefined && performance.now() < f.retryAt;
+  }
+
+  private evictHeights(): void {
+    const max = config.terrain.heightCacheTiles;
+    if (this.cache.size <= max) return;
+    const candidates = [...this.cache.entries()]
+      .filter(([key]) => !this.required.has(key) && !this.displayed.has(key))
+      .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+    for (let k = 0; k < candidates.length && this.cache.size > max; k++) this.cache.delete(candidates[k][0]);
+  }
+
+  // ---- meshes ----------------------------------------------------------------------------
+
+  private uploadMeshes(): void {
+    let budget = config.terrain.maxMeshUploadsPerFrame;
+    while (budget > 0 && this.uploads.length > 0) {
+      const { info, arrays, roads } = this.uploads.shift()!;
+      if (this.meshes.has(info.key) || !this.wantedMeshes.has(info.key)) continue;
+      this.meshes.set(info.key, this.createMesh(info, arrays, roads));
+      this.dirty = true;
+      budget--;
+    }
+  }
+
+  private createMesh(info: TileInfo, a: TileMeshArrays, r: RoadMeshArrays | null): TileMesh {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(this.sharedIndex);
+    // The CPU copies are released once uploaded to the GPU.
+    const release = function (this: THREE.BufferAttribute) {
+      (this as unknown as { array: null }).array = null;
+    };
+    geometry.setAttribute('position', new THREE.BufferAttribute(a.positions, 3).onUpload(release));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3, true).onUpload(release));
+    geometry.setAttribute('color', new THREE.BufferAttribute(a.colours, 3, true).onUpload(release));
+    geometry.setAttribute('detail', new THREE.BufferAttribute(a.detail, 4, true).onUpload(release));
+    const skirt = config.terrain.skirtBase + config.terrain.skirtPerMetre * info.cellSize;
+    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(0, info.minHeight - skirt, 0), new THREE.Vector3(info.size, info.maxHeight, info.size));
+    geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(geometry, this.material);
+    mesh.name = `tile ${info.key}`;
+    mesh.position.set(this.geo.localX(info.west), 0, this.geo.localZ(info.north));
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    mesh.userData.level = info.level;
+    let gpuBytes = a.positions.byteLength + a.normals.byteLength + a.colours.byteLength + a.detail.byteLength;
+
+    let roads: THREE.Mesh | null = null;
+    if (r && this.roadMaterial) {
+      const g = new THREE.BufferGeometry();
+      g.setIndex(new THREE.BufferAttribute(r.indices, 1).onUpload(release));
+      g.setAttribute('position', new THREE.BufferAttribute(r.positions, 3).onUpload(release));
+      g.setAttribute('normal', new THREE.BufferAttribute(r.normals, 3).onUpload(release));
+      g.setAttribute('road', new THREE.BufferAttribute(r.road, 4).onUpload(release));
+      g.boundingBox = geometry.boundingBox;
+      g.boundingSphere = geometry.boundingSphere;
+      roads = new THREE.Mesh(g, this.roadMaterial);
+      roads.name = `roads ${info.key}`;
+      roads.matrixAutoUpdate = false; // identity: same frame as the tile mesh
+      roads.renderOrder = 1; // after the terrain
+      mesh.add(roads);
+      gpuBytes += r.positions.byteLength + r.normals.byteLength + r.road.byteLength + r.indices.byteLength;
+    }
+    return { mesh, roads, gpuBytes };
+  }
+
+  private disposeMesh(key: string, tm: TileMesh): void {
+    // Detach the shared index first: disposing a geometry would otherwise free it on the GPU.
+    tm.mesh.geometry.setIndex(null);
+    tm.mesh.geometry.dispose();
+    tm.roads?.geometry.dispose();
+    this.meshes.delete(key);
+  }
+
+  dispose(): void {
+    for (const [key, tm] of this.meshes) this.disposeMesh(key, tm);
+    this.loader.dispose();
+  }
+}
+
+/** Flattens the configured material colours and detail weights into the manifest's material order. */
+function buildPalette(materials: string[]): number[] {
+  const colours = config.materialColours as Record<string, readonly (readonly number[])[] | undefined>;
+  const detail = config.detail.materials as Record<string, readonly number[] | undefined>;
+  const out: number[] = [];
+  for (const name of materials) {
+    const c = colours[name];
+    // No colour (e.g. "none"): the worker uses the elevation bands and the default detail.
+    out.push(...(c ? [...c[0], ...c[1]] : [-1, 0, 0, 0, 0, 0]), ...(detail[name] ?? config.detail.default));
+  }
+  return out;
+}

@@ -1,0 +1,75 @@
+# Roadmap and current limitations
+
+## Current limitations
+
+- **Region size.** Each region is a separate 20 × 20 km dataset, and the vehicle is kept inside
+  it by invisible walls. There is no switching or blending between regions.
+- **Manifest scaling.** The manifest lists every tile with its height range. At national scale
+  (about 120 000 base tiles at 10 m) it would be several MB, so it should be split per root tile
+  or the height ranges should move into the tile data.
+- **Land-cover boundaries are soft.** Colours are blended per vertex (10 m apart at best), so
+  boundaries between materials blur over about 10–20 m; the detail texture adds texture but not
+  sharper edges. The detail mapping is planar, so patterns stretch on cliffs.
+- **Not measured on integrated graphics.** The design targets them, and the GPU cost on a mid-range
+  discrete card is about 2 ms per frame, but this needs measuring on real laptops (F3 overlay,
+  `npm run perf`).
+- **Rapier bundle.** The compat build embeds its WebAssembly as base64 (1.7 MB gzipped, loaded
+  lazily). The plain build with a separate `.wasm` file would be smaller and compile while
+  streaming.
+- **No floating origin yet.** It is not needed within 20 km. The architecture is ready for it (see
+  [architecture.md](architecture.md#coordinate-systems)).
+- **Lakes** are drawn as water-coloured flat ground at their DEM surface height. Only the sea gets a
+  water surface.
+- **Roads have no bridges or tunnels.** Ribbons follow the terrain, so at a bridge the road dips
+  into the gorge or river below. Vegagerðin publishes bridge data that could fix this later.
+- **Road gaps:**
+  - Town streets are missing: Vegagerðin covers only public roads, so OSM is needed for streets.
+  - Ribbons are drawn only up to about 3–5 km away (`?roadlod=`).
+  - Junctions are plain overlaps, with no junction geometry.
+  - Bends tighter than half the road width get a small gap on their inside.
+- **Simple vehicle.** There is one arcade car with no damage, sound or gears. The chassis can still
+  catch on very steep, rough slopes; press F to right it.
+- **Nodata.** Large nodata areas (the sea) are filled with a flat −20 m surface until bathymetry is
+  added.
+- **Headless test runs** report vsync-capped FPS, so judge headroom from the CPU and GPU ms
+  figures.
+
+## Next steps (roughly in order)
+
+The current focus is a **Hengill vertical slice** of a good-looking, still light game with land
+cover and roads, following [research/land-cover-roads-and-look.md](research/land-cover-roads-and-look.md):
+
+- [x] Land-cover layer in the pipeline (habitat map → materials) and compressed format-2 tiles.
+- [x] Material colouring in the tile worker (summer palette).
+- [x] Atmosphere: height fog, sun-tinted fog, sky with a sun glow, tone mapping.
+- [x] Detail textures: one small procedural texture with four patterns, two layers with
+      anti-tiling, faded with distance.
+- [x] Roads from Vegagerðin (public roads and the register of roads in nature): corridors
+      flattened into the DEM, ribbon meshes with procedural markings, surface-dependent grip.
+- [ ] OpenStreetMap town streets as a supplement (ODbL accepted).
+- [ ] Lakes and rivers as water surfaces, from the habitat classes.
+
+After the slice (a detailed, researched plan with milestones and open questions is in
+[research/next-steps-plan.md](research/next-steps-plan.md)):
+
+1. **Measure on target hardware.** Profile on laptops with integrated GPUs, then tune the defaults
+   (`lod`, `view`, `dpr`). Consider automatic quality scaling driven by the GPU timer.
+2. **Seasons.** Further palettes alongside the summer one.
+3. **Larger areas.** Run the pipeline over a block of regions, or over the whole country, with a
+   manifest per root tile and lazy loading of root manifests. Then add a floating origin
+   (re-centre every few km).
+4. **Bathymetry.** Merge a seabed DEM (for example EMODnet or Icelandic survey data) with ÍslandsDEM
+   in the pipeline. The tile format and renderer already accept negative elevations. Then add
+   underwater colouring and a water surface with depth-based tinting.
+5. **Exploration features.** Place names (Náttúrufræðistofnun publishes open place-name data), a
+   minimap, a compass, and teleporting by clicking on a map.
+6. **Higher resolution near the player.** The 2 m ÍslandsDEM as an extra pyramid level, loaded only
+   for the area around the vehicle.
+7. **Gameplay polish.** Low-poly instanced trees in woodland areas, more vehicles, engine sound,
+   tyre marks, and gamepad and touch input.
+
+## Out of scope for now
+
+Boats and submarines, traffic, multiplayer, accounts, missions, detailed vehicle models,
+realistic vehicle physics, buildings, weather, mobile controls, satellite imagery, real-time
+shadows, post-processing passes and national high-resolution processing.

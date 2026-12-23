@@ -1,0 +1,149 @@
+/**
+ * The shared terrain material: Lambert with vertex colours (land cover, computed in the tile
+ * worker), the atmosphere's haze, and ground detail near the camera.
+ *
+ * Detail: one small tileable texture whose four channels are greyscale patterns (clumps, grain,
+ * crags, streaks; see pipeline/build_detail_textures.py). Each vertex carries a weight per
+ * channel (the `detail` attribute, blended from the land-cover materials in the worker). The
+ * fragment shader samples the texture twice, at two sizes and rotated against each other so the
+ * repetition is hard to see, and modulates the brightness of the vertex colour. The patterns
+ * average to 0.5, so their mipmaps fade to "no change" at a distance; each layer also fades out
+ * explicitly (the small one within ~150 m, the large one by detail.fadeEnd).
+ */
+import * as THREE from 'three';
+import { config } from '../config.ts';
+import { patchChunks, type Atmosphere } from './Atmosphere.ts';
+
+export function createTerrainMaterial(atmosphere: Atmosphere, renderer: THREE.WebGLRenderer): THREE.MeshLambertMaterial {
+  const d = config.detail;
+  // Neutral placeholder until the texture has loaded (0.5 in every channel = no change).
+  const placeholder = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1);
+  placeholder.needsUpdate = true;
+  const uniforms = {
+    uDetail: { value: placeholder as THREE.Texture },
+    uDetailScales: { value: new THREE.Vector2(1 / d.scales[0], 1 / d.scales[1]) },
+    uDetailStrength: { value: d.strength },
+    uDetailFade: { value: new THREE.Vector4(d.smallFade[0], d.smallFade[1], d.fadeStart, d.fadeEnd) },
+    // Pattern phases of the scene origin (see setDetailOrigin), so the floating origin does not
+    // move the patterns: small layer (xy), large layer (zw), anti-tiling lookup (uDetailPhase2).
+    uDetailPhase: { value: new THREE.Vector4() },
+    uDetailPhase2: { value: new THREE.Vector2() },
+  };
+  if (d.strength > 0) {
+    loadDetailTexture(new URL(d.url, document.baseURI).href, d.size, renderer)
+      .then((tex) => (uniforms.uDetail.value = tex))
+      .catch((err) => console.warn(`Ground detail texture unavailable: ${err}`));
+  }
+
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    atmosphere.patchShader(shader); // declares vHazeWorld (world position)
+    if (d.strength <= 0) return; // detail off (low quality): no extra shader work
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = patchChunks(shader.vertexShader, [
+      ['#include <common>', '#include <common>\nattribute vec4 detail;\ncentroid varying vec4 vDetail;'],
+      ['#include <color_vertex>', '#include <color_vertex>\nvDetail = detail;'],
+    ]);
+    shader.fragmentShader = patchChunks(shader.fragmentShader, [
+      [
+        '#include <common>',
+        /* glsl */ `#include <common>
+        centroid varying vec4 vDetail;
+        uniform sampler2D uDetail;
+        uniform vec2 uDetailScales;
+        uniform float uDetailStrength;
+        uniform vec4 uDetailFade; // small layer: x..y, large layer: z..w
+        uniform vec4 uDetailPhase;
+        uniform vec2 uDetailPhase2;`,
+      ],
+      [
+        '#include <color_fragment>',
+        /* glsl */ `#include <color_fragment>
+        {
+          vec2 p = vHazeWorld.xz;
+          float dist = length(vHazeWorld - cameraPosition);
+          // Gradients are taken outside the branch (they are undefined in divergent control flow).
+          vec2 uvS = p * uDetailScales.x + uDetailPhase.xy;
+          vec2 sx = dFdx(uvS);
+          vec2 sy = dFdy(uvS);
+          vec2 uv = mat2(0.8, -0.6, 0.6, 0.8) * p * uDetailScales.y + uDetailPhase.zw;
+          vec2 gx = dFdx(uv);
+          vec2 gy = dFdy(uv);
+          vec4 t = vec4(0.0);
+          if (dist < uDetailFade.w) { // distant pixels skip the texture reads
+            // Large layer, rotated, with anti-tiling (Quilez, "texture repetition", technique 3):
+            // a smooth low-frequency value (a coarse mip of the same texture) selects random
+            // offsets, and neighbouring offsets are blended, so no two areas repeat exactly.
+            float k = textureLod(uDetail, p * (1.0 / 260.0) + uDetailPhase2, 4.0).r * 16.0;
+            float ki = floor(k);
+            vec4 ca = textureGrad(uDetail, uv + sin(vec2(3.0, 7.0) * ki), gx, gy);
+            vec4 cb = textureGrad(uDetail, uv + sin(vec2(3.0, 7.0) * (ki + 1.0)), gx, gy);
+            vec4 large = mix(ca, cb, smoothstep(0.2, 0.8, fract(k) - 0.1 * dot(ca - cb, vec4(1.0))));
+            t = (large - 0.5) * (1.0 - smoothstep(uDetailFade.z, uDetailFade.w, dist));
+            // Small layer: fades out early, beyond ~100 m its repetition would show as a grid.
+            if (dist < uDetailFade.y) {
+              t += (textureGrad(uDetail, uvS, sx, sy) - 0.5) * (1.0 - smoothstep(uDetailFade.x, uDetailFade.y, dist));
+            }
+          }
+          diffuseColor.rgb *= 1.0 + 2.0 * uDetailStrength * dot(t, vDetail);
+        }`,
+      ],
+    ]);
+  };
+  material.fog = false;
+  // Shared with other materials that use the detail texture (roads): same uniform object.
+  material.userData.detail = uniforms.uDetail;
+  material.userData.detailUniforms = uniforms;
+  return material;
+}
+
+/**
+ * Changes the ground detail strength at run time (settings). 0 also skips the texture reads.
+ * Has no effect if the shader was compiled without detail (config.detail.strength 0 at start).
+ */
+export function setDetailStrength(material: THREE.Material, strength: number): void {
+  const u = material.userData.detailUniforms as { uDetailStrength: { value: number }; uDetailFade: { value: THREE.Vector4 } } | undefined;
+  if (!u) return;
+  u.uDetailStrength.value = strength;
+  u.uDetailFade.value.w = strength > 0 ? config.detail.fadeEnd : 0; // the shader skips detail beyond w
+}
+
+/**
+ * Keeps the ground patterns fixed to the ground under a floating origin: the shader works in
+ * scene coordinates (small numbers, float32), and the origin's phase in each pattern, computed
+ * here in double precision, is added. (originX, originY) = projected coordinates of the origin.
+ */
+export function setDetailOrigin(material: THREE.Material, originX: number, originY: number): void {
+  const u = material.userData.detailUniforms as { uDetailPhase: { value: THREE.Vector4 }; uDetailPhase2: { value: THREE.Vector2 } } | undefined;
+  if (!u) return;
+  const fract = (v: number) => v - Math.floor(v);
+  // Ground coordinates of the origin along the scene axes (x east, z south).
+  const gx = originX;
+  const gz = -originY;
+  const s = 1 / config.detail.scales[0];
+  const l = 1 / config.detail.scales[1];
+  // The large layer is rotated: mat2(0.8, -0.6, 0.6, 0.8) in GLSL (column-major).
+  u.uDetailPhase.value.set(fract(gx * s), fract(gz * s), fract((0.8 * gx + 0.6 * gz) * l), fract((-0.6 * gx + 0.8 * gz) * l));
+  u.uDetailPhase2.value.set(fract(gx / 260), fract(gz / 260));
+}
+
+/** Fetches the gzip-compressed RGBA detail texture and uploads it with mipmaps. */
+async function loadDetailTexture(url: string, size: number, renderer: THREE.WebGLRenderer): Promise<THREE.DataTexture> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  let bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  if (bytes.length !== size * size * 4) throw new Error(`unexpected size ${bytes.length}`);
+  const tex = new THREE.DataTexture(bytes, size, size, THREE.RGBAFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); // sharp at grazing angles, cheap enough
+  tex.colorSpace = THREE.NoColorSpace; // data, not colour
+  tex.needsUpdate = true;
+  return tex;
+}

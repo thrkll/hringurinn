@@ -1,0 +1,231 @@
+/**
+ * Road lines around the vehicle for gameplay queries (which road am I on, how far from its
+ * centreline). No Three.js or DOM APIs: also used by the Node tests.
+ *
+ * Road files (one per root tile, see roads.ts) are loaded lazily for root tiles near the vehicle
+ * and kept for the session (they are small). A road crossing several root tiles appears in each
+ * of their files; it is added once, by id. Segments go into a spatial hash of square cells, so a
+ * query only looks at the segments near the point. Queries do not allocate: results are stored
+ * in the instance fields.
+ *
+ * Positions are scene coordinates; `offsetX` / `offsetZ` convert them to the grid coordinates of
+ * the road files (gridX = sceneX + offsetX, gridZ = sceneZ + offsetZ, see GeoReference).
+ */
+import { config } from '../config.ts';
+import type { TileIndex } from './manifest.ts';
+import { parseRoadFile, type RoadClassInfo, type RoadFile } from './roads.ts';
+
+export type RoadFileFetcher = (url: string) => Promise<RoadFile>;
+
+/** Fetches a road file: gzip JSON served as binary (a server that already decoded it is fine too). */
+export async function fetchRoadFile(url: string): Promise<RoadFile> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  let buf = new Uint8Array(await res.arrayBuffer());
+  if (buf[0] === 0x1f && buf[1] === 0x8b) {
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+    buf = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return parseRoadFile(JSON.parse(new TextDecoder().decode(buf)));
+}
+
+const cellKey = (cx: number, cz: number): number => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
+
+export class RoadNetwork {
+  readonly classes: RoadClassInfo[];
+  /** Driven half width per class (metres). */
+  readonly halfWidths: number[];
+  readonly maxHalfWidth: number;
+  /** Scene → grid coordinates. */
+  offsetX: number;
+  offsetZ: number;
+
+  // ---- result of the last query ----
+  found = false;
+  roadId = -1;
+  roadClass = -1;
+  /** Road name, or '' if it has none. */
+  roadName = '';
+  /** Lateral distance of the point from the centreline (metres). */
+  distance = Infinity;
+
+  private readonly index: TileIndex;
+  private readonly fetchFile: RoadFileFetcher;
+  private readonly cell: number;
+  private readonly files = new Map<number, Promise<void> | null>(); // null = loaded
+  private readonly ids = new Set<number>();
+  private readonly roadCls: number[] = [];
+  private readonly roadNames: string[] = [];
+  private readonly roadIds: number[] = [];
+  // Segments: endpoints in grid coordinates and the road they belong to.
+  private readonly ax: number[] = [];
+  private readonly az: number[] = [];
+  private readonly bx: number[] = [];
+  private readonly bz: number[] = [];
+  private readonly segRoad: number[] = [];
+  private readonly hash = new Map<number, number[]>();
+
+  constructor(index: TileIndex, offsetX: number, offsetZ: number, fetchFile: RoadFileFetcher = fetchRoadFile, cellSize = config.surfaces.roadHashCell) {
+    this.index = index;
+    this.offsetX = offsetX;
+    this.offsetZ = offsetZ;
+    this.fetchFile = fetchFile;
+    this.cell = cellSize;
+    this.classes = index.manifest.roads?.classes ?? [];
+    this.halfWidths = this.classes.map((c) => c.width / 2);
+    this.maxHalfWidth = Math.max(0, ...this.halfWidths);
+  }
+
+  /** Number of distinct roads loaded. */
+  get roadCount(): number {
+    return this.roadIds.length;
+  }
+
+  /** Starts loading the road files of root tiles within `radius` metres of scene (x, z). */
+  update(x: number, z: number, radius = config.surfaces.roadLoadRadius): void {
+    const roads = this.index.manifest.roads;
+    if (!roads) return;
+    const { grid, tiling } = this.index.manifest;
+    const level = this.index.rootLevel;
+    const size = grid.resolution * tiling.tileCells * 2 ** level;
+    const gx = x + this.offsetX;
+    const gz = z + this.offsetZ;
+    const x0 = Math.max(0, Math.floor((gx - radius) / size));
+    const x1 = Math.min(tiling.rootTilesX - 1, Math.floor((gx + radius) / size));
+    const z0 = Math.max(0, Math.floor((gz - radius) / size));
+    const z1 = Math.min(tiling.rootTilesY - 1, Math.floor((gz + radius) / size));
+    for (let ry = z0; ry <= z1; ry++) {
+      for (let rx = x0; rx <= x1; rx++) {
+        const key = rx * 0x10000 + ry;
+        if (this.files.has(key)) continue;
+        const info = this.index.get(level, rx, ry);
+        const url = info ? this.index.roadFileUrl(info) : null;
+        if (!url) {
+          this.files.set(key, null);
+          continue;
+        }
+        const pending = this.fetchFile(url).then(
+          (file) => {
+            this.addFile(file);
+            this.files.set(key, null);
+          },
+          (err) => {
+            console.warn(`Road file ${url} failed:`, err);
+            this.files.delete(key); // retried with a later update
+          },
+        );
+        this.files.set(key, pending);
+      }
+    }
+  }
+
+  /** Resolves when every road file requested so far has been loaded (or failed). */
+  async idle(): Promise<void> {
+    await Promise.all([...this.files.values()]);
+  }
+
+  /** Adds the roads of a parsed road file (roads already present, by id, are skipped). */
+  addFile(file: RoadFile): void {
+    const c = this.cell;
+    const reach = c * Math.SQRT1_2; // cell centre to corner
+    for (const road of file.roads) {
+      if (this.ids.has(road.id)) continue;
+      this.ids.add(road.id);
+      const r = this.roadIds.length;
+      this.roadIds.push(road.id);
+      this.roadCls.push(road.cls);
+      this.roadNames.push(road.name >= 0 ? (file.names[road.name] ?? '') : '');
+      for (let k = 0; k + 1 < road.xs.length; k++) {
+        const ax = road.xs[k];
+        const az = road.zs[k];
+        const bx = road.xs[k + 1];
+        const bz = road.zs[k + 1];
+        const s = this.segRoad.length;
+        this.ax.push(ax);
+        this.az.push(az);
+        this.bx.push(bx);
+        this.bz.push(bz);
+        this.segRoad.push(r);
+        // Every cell the segment passes through (cells of its bounding box whose centre is
+        // within half a cell diagonal of the segment).
+        const cx0 = Math.floor(Math.min(ax, bx) / c);
+        const cx1 = Math.floor(Math.max(ax, bx) / c);
+        const cz0 = Math.floor(Math.min(az, bz) / c);
+        const cz1 = Math.floor(Math.max(az, bz) / c);
+        for (let cz = cz0; cz <= cz1; cz++) {
+          for (let cx = cx0; cx <= cx1; cx++) {
+            if (segmentDistance((cx + 0.5) * c, (cz + 0.5) * c, ax, az, bx, bz) > reach) continue;
+            const key = cellKey(cx, cz);
+            let list = this.hash.get(key);
+            if (!list) this.hash.set(key, (list = []));
+            list.push(s);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Finds the road nearest to scene (x, z) within `radius` metres of its centreline. Roads are
+   * ranked by the distance beyond their driven half width, so a point on a wide road next to a
+   * narrow one belongs to the road it is on. Returns `found`; details are in the result fields.
+   */
+  query(x: number, z: number, radius: number): boolean {
+    const gx = x + this.offsetX;
+    const gz = z + this.offsetZ;
+    const c = this.cell;
+    const cx0 = Math.floor((gx - radius) / c);
+    const cx1 = Math.floor((gx + radius) / c);
+    const cz0 = Math.floor((gz - radius) / c);
+    const cz1 = Math.floor((gz + radius) / c);
+    let best = -1;
+    let bestScore = Infinity;
+    let bestDist = Infinity;
+    for (let cz = cz0; cz <= cz1; cz++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const list = this.hash.get(cellKey(cx, cz));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const s = list[k];
+          const d = segmentDistance(gx, gz, this.ax[s], this.az[s], this.bx[s], this.bz[s]);
+          if (d > radius) continue;
+          const r = this.segRoad[s];
+          const score = d - this.halfWidths[this.roadCls[r]];
+          if (score < bestScore) {
+            bestScore = score;
+            bestDist = d;
+            best = r;
+          }
+        }
+      }
+    }
+    this.found = best >= 0;
+    this.roadId = best >= 0 ? this.roadIds[best] : -1;
+    this.roadClass = best >= 0 ? this.roadCls[best] : -1;
+    this.roadName = best >= 0 ? this.roadNames[best] : '';
+    this.distance = bestDist;
+    return this.found;
+  }
+
+  /** Whether scene (x, z) lies on a road's driven surface (half width + margin); fills the result fields. */
+  onRoad(x: number, z: number, margin: number): boolean {
+    if (this.query(x, z, this.maxHalfWidth + margin) && this.distance <= this.halfWidths[this.roadClass] + margin) return true;
+    this.found = false;
+    this.roadId = -1;
+    this.roadClass = -1;
+    this.roadName = '';
+    return false;
+  }
+}
+
+/** Distance from (px, pz) to the segment (ax, az)–(bx, bz). */
+function segmentDistance(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  let t = len2 > 0 ? ((px - ax) * dx + (pz - az) * dz) / len2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const ex = px - (ax + dx * t);
+  const ez = pz - (az + dz * t);
+  return Math.sqrt(ex * ex + ez * ez);
+}

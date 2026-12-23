@@ -1,0 +1,220 @@
+# Iceland Terrain Explorer (Hringurinn)
+
+A lightweight browser game for driving and exploring real Icelandic terrain. The landscape is
+built from the official **ÍslandsDEM** elevation model at its true scale: 1 scene unit is 1 metre,
+and positions keep their real geographical coordinates.
+
+This repository is a proof of concept and the foundation for a larger project. The long-term aim
+is to make the whole of Iceland explorable, including the seabed.
+
+![Driving towards Hengill](docs/screenshot.png)
+
+## Features
+
+- 20 × 20 km regions of real terrain at 10 m resolution (included: **Hengill & Hellisheiði** and
+  **Reykjanes · Fagradalsfjall**).
+- The ground is coloured by real land cover from the national habitat map (moss-covered lava,
+  heath, wetland, woodland, lakes, towns …) in a stylised summer palette, with procedural
+  ground detail near the camera, height-dependent haze and a sky with the sun, all without
+  post-processing passes.
+- Real roads from Vegagerðin, from the Ring Road to F-road tracks. Asphalt carries Icelandic
+  markings; gravel roads and tracks have their own look. The road corridors are smoothed into
+  the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
+  glacier …), and the HUD shows the road you are on.
+- Terrain is streamed from an LOD tile pyramid. A quadtree picks the tile levels (10–160 m
+  samples), mesh skirts hide cracks between levels, and tile meshes are built in web workers.
+- A Volkswagen Polo GTI, Suzuki Grand Vitara and Volvo 850 Estate on Rapier's ray-cast vehicle
+  controller, driving on heightfield colliders built from the same elevation data as the visible terrain.
+- Chase (mouse orbit and zoom), hood and drone cameras, a photo mode, an optional free camera, a minimal HUD (speed, elevation, latitude/longitude, road and surface)
+  and a developer overlay with performance figures.
+- An offline Python pipeline (Rasterio/GDAL) that turns any GeoTIFF DEM, plus an optional
+  land-cover raster, into compressed terrain tiles.
+- A static web application: no backend, so it can be hosted on any web server.
+
+## Quick start
+
+Requirements: Node.js 20+ (Node 23.6+ to run the tests, which rely on built-in TypeScript type stripping).
+
+```bash
+npm install
+npm run dev          # http://localhost:5173/
+```
+
+The processed terrain for both regions is already in `public/terrain/`, so no Python is needed to
+run the game. To load the second region, open `http://localhost:5173/?region=reykjanes`.
+Other URL parameters: `view` (metres), `lod`, `dpr`, `vmax` (km/h), `detail` (0 = off), `haze`
+(density), `tone` (`neutral`, `aces`, `agx`, `none`) and `roadlod` (coarsest tile level that
+draws roads; −1 = no roads), `volume` (master volume, 0–1) and `mute=1`.
+
+### Menu and settings
+
+Choose **Cars** at the start or while paused to switch vehicles. The game remembers your choice
+in this browser. Switching preserves position and velocity. Each car has its own wheel placement,
+tyre size and collision box. All three share the same engine and suspension tuning.
+
+The game opens on a start menu while the terrain streams in behind it: **Drive** (or W / ↑)
+starts, **Esc** pauses (the simulation stops; also when the tab is hidden). **Settings** are saved in
+the browser (`localStorage`) and apply without a reload: quality preset (Low, Medium, High, or
+**Auto**, which steps between them from the measured GPU time), view distance, terrain detail (LOD),
+maximum pixel ratio, ground texture, road distance (new tiles only), km/h or mph, HUD on/off,
+mouse sensitivity, inverted mouse look, and master, effects and radio volume. Turning the ground texture on after starting with it off needs a reload.
+
+### Controls
+
+The in-game Controls screen is built from [src/ui/controls.ts](src/ui/controls.ts); keep this table
+in step with it.
+
+| Key | Action |
+| --- | --- |
+| W / ↑ | Accelerate |
+| S / ↓ | Brake, then reverse |
+| A D / ← → | Steer |
+| Space | Handbrake |
+| Backspace | Back to the spawn point |
+| F | Put the vehicle back upright where it is |
+| R | Radio: on, next station, off after the last (Shift+R: off) |
+| N | Sound on/off |
+| Mouse / wheel | Click Drive or the view once to look around freely. Scroll to zoom. Drag if pointer lock is unavailable. |
+| V | Next camera: chase, hood, drone |
+| P | Photo mode (hides the HUD); K or Enter saves a PNG |
+| C | Toggle the free camera (drag to pan, right-drag to rotate, wheel to zoom) |
+| F3 or ` | Developer overlay |
+| F4 | Wireframe (shows the LOD tiles) |
+| [ / ] | Decrease / increase the view distance |
+| Esc | Pause menu (in menus: back) |
+
+Gamepad (standard mapping, e.g. Xbox): left stick steers, RT accelerates, LT brakes and reverses,
+A handbrake, Y puts the car upright, Start opens the pause menu. In menus the d-pad or stick moves
+between items and changes values, A selects, B goes back.
+
+### URL parameters
+
+| Parameter | Effect | Default |
+| --- | --- | --- |
+| `region` | Terrain folder under `public/terrain/` | `hengill` |
+| `quality` | Quality preset: `low`, `medium`, `high`, `auto` | saved setting, else `auto` |
+| `menu` | `0` skips the start menu (the browser scripts use it) | `1` |
+| `view` | View distance in metres | from the preset (Medium: `12000`) |
+| `lod` | LOD split factor (lower is faster and coarser) | from the preset (Medium: `1.0`) |
+| `dpr` | Maximum device pixel ratio | from the preset (Medium: `1.25`) |
+| `vmax` | Maximum vehicle speed in km/h | `220` |
+| `roadlod` | Coarsest tile level that draws roads (−1 = none) | from the preset (Medium: `2`) |
+
+URL parameters override the saved settings for that visit without changing them.
+
+All other tunable values are in [src/config.ts](src/config.ts).
+
+## Building and hosting
+
+```bash
+npm run build        # type-checks, then writes dist/
+node scripts/check-cars.mjs  # test switching and driving all three cars in dist/
+npm run preview      # serves dist/ locally
+```
+
+`dist/` is a self-contained static site with relative paths, so it can be served from any
+directory of any ordinary web server (for example nginx, GitHub Pages, S3, or
+`python -m http.server`). Each region adds about 6–7 MB of tiles. The initial JavaScript bundle is
+about 200 kB gzipped. The physics engine (about 1.7 MB gzipped, mostly WebAssembly) loads in
+parallel while the terrain is already rendering.
+
+## Terrain data and the pipeline
+
+The terrain comes from **ÍslandsDEM v1.0** (10 m, ISN2016 / Lambert 2016, EPSG:8088) by
+Náttúrufræðistofnun Íslands (the Natural Science Institute of Iceland, formerly Landmælingar
+Íslands). The pipeline reads only the required window directly from the official server, so the
+3 GB national file does not need to be downloaded. Land cover comes from **Vistgerðakort
+Íslands** (habitat types, 5 m), also by Náttúrufræðistofnun Íslands, fetched from its WCS
+service. Roads come from **Vegagerðin** (the Icelandic Road and Coastal Administration): the
+public road network and the register of roads in nature, fetched from its WFS service.
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -r pipeline/requirements.txt        # Windows (Linux/macOS: .venv/bin/pip)
+.venv/Scripts/python pipeline/build_terrain.py pipeline/regions/hengill.json
+```
+
+To add a region, copy a file in `pipeline/regions/`, change the centre, spawn point and output
+folder, and run the pipeline. The game code does not change. See
+[docs/terrain-pipeline.md](docs/terrain-pipeline.md) for details, the tile format, and how to
+download the data manually.
+
+### Attribution and licence
+
+> Elevation data: **ÍslandsDEM v1.0 © Náttúrufræðistofnun Íslands** (formerly Landmælingar
+> Íslands), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+> Source: <https://dem.gis.is/>.
+>
+> Land cover: **Vistgerðakort Íslands © Náttúrufræðistofnun Íslands**, licensed under
+> [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://www.natt.is/is/grodur/vistgerdir>.
+>
+> Roads: **Road data © Vegagerðin** (Icelandic Road and Coastal Administration), datasets
+> `vegakerfi_ist120_2024_1` and `vegirinatturuislands_2022_1`, downloaded December 2026, licensed
+> under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://gagnaveita.vegagerdin.is/>.
+
+The processed tiles in `public/terrain/` are derived from ÍslandsDEM, Vistgerðakort Íslands and
+Vegagerðin's road data:
+- the elevations are cropped, tiled, resampled into an LOD pyramid and quantised to 16 bits;
+- road corridors are rebuilt as smooth road beds in the elevations (by 0.7 m on average), with gravel verges in the land cover;
+- the habitat classes are grouped into materials;
+- the road lines are classified and simplified.
+
+The game shows all three attributions on screen. Anyone who
+redistributes the tiles must keep them.
+
+Vehicle model: [Volkswagen Polo GTI Mk5 Typ 6R 2012](https://sketchfab.com/3d-models/volkswagen-polo-gti-mk5-typ-6r-2012-021de920b682415c9de3737154cddedb)
+by [giuffrida.rosario](https://sketchfab.com/giuffrida.rosario), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The game uses a compressed exterior with white paint, tinted glass and animated wheel assemblies.
+To regenerate it from the original Sketchfab download, run
+`node scripts/prepare-polo.mjs volkswagen-_polo-gti-_mk5-_typ-6r-2012.glb`.
+
+[Suzuki Grand Vitara MK2](https://sketchfab.com/3d-models/suzuki-grand-vitara-mk2-2005-2014-4cc735d517124205be5721e42b315443)
+by DEMON_SCARY1235, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The exterior is simplified and painted burgundy, with four animated wheels derived from one.
+Regenerate with `node scripts/prepare-suzuki.mjs suzuki_grand_vitara_mk2_2005-2014.glb`.
+
+[1996 Volvo 850 Estate](https://sketchfab.com/3d-models/1996-volvo-850-estate-465b48cfb4724f2282129a0be1ea4722)
+by ActsOfDoge, [Sketchfab Standard](https://sketchfab.com/licenses).
+The steel-blue exterior and animated wheels are integrated into the game. Keep the licensed
+source private and do not distribute the model separately. Rebuild the game geometry with
+`node scripts/prepare-volvo.mjs 1996_volvo_850_estate.glb` from your licensed copy.
+
+Third-party libraries: [Three.js](https://threejs.org/) (MIT), [Rapier](https://rapier.rs/)
+(Apache-2.0), [proj4js](https://github.com/proj4js/proj4js) (MIT), and for the pipeline
+[Rasterio](https://rasterio.readthedocs.io/)/GDAL (BSD/MIT), NumPy (BSD), SciPy (BSD) and pyproj (MIT).
+
+## Testing
+
+```bash
+npm test             # Node tests: terrain decoding, mesh/sampler/physics agreement, vehicle behaviour
+npm run typecheck
+npm run dev          # then, in another terminal:
+npm run smoke        # drives in a real browser (installed Edge or Chrome), saves screenshots to test-results/
+npm run perf         # teleports across the region and reports frame-time percentiles plus CPU and GPU ms
+```
+
+## Project layout
+
+```
+src/
+  app/        game loop (App.ts), keyboard input
+  terrain/    manifest, tile worker, loader queue, LOD manager, height sampling, mesh building,
+              road ribbons and road lookup
+  physics/    Rapier world and streamed heightfield colliders
+  vehicle/    vehicle physics (Rapier ray-cast vehicle), surface grip and the visual model
+  camera/     chase, drone and hood cameras with mouse orbit, photo mode, free camera
+  render/     renderer, lights, haze, sky, water, terrain and road materials
+  geo/        scene ↔ projected ↔ WGS84 coordinates (proj4)
+  ui/         HUD, developer overlay, attribution
+  perf/       frame, CPU and GPU timing
+  config.ts   all tunable parameters
+pipeline/     offline DEM, land-cover and road processing (Python)
+public/terrain/<region>/   generated tiles, road files and manifest.json
+tests/        Node tests
+scripts/      browser smoke and performance tests
+docs/         architecture, terrain pipeline, roadmap
+```
+
+More reading: [docs/architecture.md](docs/architecture.md) ·
+[docs/terrain-pipeline.md](docs/terrain-pipeline.md) · [docs/roadmap.md](docs/roadmap.md) ·
+[AGENTS.md](AGENTS.md)

@@ -1,0 +1,402 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #b9c8d3;
+  font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #f4f6f7;
+}
+
+#view {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+
+.panel {
+  position: absolute;
+  background: rgba(20, 28, 34, 0.55);
+  border-radius: 6px;
+  padding: 8px 12px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.small {
+  font-size: 12px;
+}
+
+.hidden {
+  display: none;
+}
+
+#hud {
+  top: 12px;
+  left: 12px;
+  min-width: 210px;
+}
+
+.hud-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.label {
+  opacity: 0.7;
+}
+
+.value {
+  font-variant-numeric: tabular-nums;
+}
+
+#hud-speed {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+/* Bottom bar (index.html): hint on the left, attribution on the right; when the row is too
+   narrow the attribution wraps onto its own line instead of overlapping the hint. */
+#footer {
+  position: absolute;
+  left: 12px;
+  right: 8px;
+  bottom: 6px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4px 16px;
+  pointer-events: none;
+}
+
+#controls {
+  position: static;
+  margin-bottom: 6px;
+  opacity: 0.85;
+}
+
+#dev {
+  top: 12px;
+  right: 12px;
+  margin: 0;
+  font: 12px/1.35 ui-monospace, Consolas, monospace;
+  white-space: pre;
+}
+
+#status {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 15px;
+}
+
+#attribution {
+  flex: 1 1 360px;
+  pointer-events: auto;
+  color: rgba(20, 28, 34, 0.85);
+  text-shadow: 0 0 3px rgba(255, 255, 255, 0.6);
+}
+
+#attribution a {
+  color: inherit;
+}
+
+/* ---- Overlay visibility ------------------------------------------------------------------ */
+
+/* While a menu is open the HUD steps back; the attribution stays visible (CC BY). */
+body.menu-open #hud,
+body.menu-open #controls,
+body.menu-open #status,
+body.hud-off #hud,
+body.hud-off #controls {
+  display: none;
+}
+
+/* Photo mode (src/camera/PhotoMode.ts) hides every overlay. */
+body.photo-mode .panel,
+body.photo-mode #attribution,
+body.photo-mode .menu {
+  display: none !important;
+}
+
+/* ---- Start and pause menu (src/ui/Menu.ts) ---------------------------------------------- */
+
+.menu {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  /* A soft shade on the left keeps the text readable; the landscape stays visible on the right.
+     No backdrop-filter: a full-screen blur would cost GPU time every frame. */
+  background: linear-gradient(90deg, rgba(14, 22, 28, 0.78) 0%, rgba(14, 22, 28, 0.6) 30%, rgba(14, 22, 28, 0.12) 62%, rgba(14, 22, 28, 0) 80%);
+  animation: menu-fade 0.35s ease-out;
+}
+
+.menu.hidden {
+  display: none;
+}
+
+.menu-col {
+  width: min(380px, 86vw);
+  margin-left: clamp(24px, 8vw, 120px);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.menu.wide .menu-col {
+  width: min(500px, 90vw);
+}
+
+.menu-title {
+  margin: 0;
+  font-size: clamp(40px, 6vw, 60px);
+  font-weight: 300;
+  letter-spacing: 0.03em;
+  line-height: 1.05;
+}
+
+.menu-sub {
+  margin: 8px 0 28px;
+  font-size: 15px;
+  opacity: 0.8;
+}
+
+.menu-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  animation: menu-fade 0.2s ease-out;
+}
+
+.menu-btn {
+  align-self: flex-start;
+  min-width: 200px;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 17px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.menu-btn:hover,
+.menu-btn:focus-visible {
+  background: rgba(244, 246, 247, 0.14);
+  outline: none;
+}
+
+.menu-btn.primary {
+  margin-bottom: 8px;
+  background: rgba(244, 246, 247, 0.92);
+  color: #16212a;
+  font-weight: 600;
+}
+
+.menu-btn.primary:hover,
+.menu-btn.primary:focus-visible {
+  background: #fff;
+}
+
+.menu-btn:focus-visible,
+.menu-row :focus-visible {
+  box-shadow: 0 0 0 2px rgba(244, 246, 247, 0.7);
+}
+
+.menu-heading {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.menu-section {
+  margin: 14px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.menu-section:first-child {
+  margin-top: 0;
+}
+
+.menu-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  max-height: 62vh;
+  margin-bottom: 10px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: rgba(14, 22, 28, 0.45);
+}
+
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 0;
+}
+
+.menu-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu-value {
+  min-width: 56px;
+  font-size: 12px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-row select,
+.menu-row input {
+  accent-color: #dfe8ee;
+  font: inherit;
+}
+
+.menu-row select {
+  min-width: 150px;
+  padding: 3px 6px;
+  border: 1px solid rgba(244, 246, 247, 0.3);
+  border-radius: 4px;
+  background: rgba(14, 22, 28, 0.7);
+  color: inherit;
+}
+
+.menu-row input[type='range'] {
+  width: 150px;
+}
+
+.menu-row input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.menu-hint,
+.menu-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.menu-note {
+  margin-top: 22px;
+}
+
+.menu-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 10px;
+}
+
+.menu-table th {
+  padding: 10px 0 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: left;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.menu-table td {
+  padding: 3px 0;
+  vertical-align: top;
+}
+
+.menu-keys {
+  width: 38%;
+  padding-right: 12px !important;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.menu-credit {
+  margin: 4px 0;
+}
+
+.menu-credit .menu-label {
+  display: inline-block;
+  min-width: 84px;
+}
+
+.menu a {
+  color: inherit;
+}
+
+@keyframes menu-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu,
+  .menu-screen {
+    animation: none;
+  }
+}
+
+.menu-credit .menu-label {
+  opacity: 0.7;
+}
+
+/* The attribution stays readable and clickable above the menu. */
+#attribution {
+  margin-left: auto;
+  max-width: 900px;
+  text-align: right;
+}
+
+body.menu-open #attribution {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(14, 22, 28, 0.4);
+  color: rgba(244, 246, 247, 0.85);
+  text-shadow: none;
+}
+
+/* Sub-screens need the height: a smaller title, no status line. */
+.menu.wide .menu-title {
+  font-size: 36px;
+}
+
+.menu.wide .menu-sub {
+  margin-bottom: 16px;
+}
+
+.menu.wide .menu-note {
+  display: none;
+}
+
+.car-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  width: 100%;
+  font-size: 16px;
+}
+.car-choice img { width: 30%; aspect-ratio: 2 / 1; }
+.car-choice small { display: block; opacity: 0.7; margin-top: 4px; }
+.car-choice[aria-pressed="true"] { background: rgba(130, 207, 194, 0.16); }
+.car-selected { margin-left: auto; font-size: 13px; color: #b8f2df; }
+.car-status:not(:empty) { margin-top: 8px; font-size: 14px; }
+@media (max-width: 480px) {
+  .car-choice { gap: 6px; font-size: 14px; }
+  .car-selected { font-size: 11px; }
+}

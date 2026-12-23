@@ -1,0 +1,529 @@
+/**
+ * Application and game loop.
+ *
+ * Physics runs at a fixed timestep (config.physics.timestep); the vehicle is drawn at a pose
+ * interpolated between the last two physics states, so motion is smooth at any frame rate.
+ * Terrain streaming and rendering run once per frame.
+ */
+import * as THREE from 'three';
+import { AudioEngine } from '../audio/AudioEngine.ts';
+import { CameraRig } from '../camera/CameraRig.ts';
+import { PhotoMode } from '../camera/PhotoMode.ts';
+import { FreeCamera } from '../camera/FreeCamera.ts';
+import { cars, config, type CarId } from '../config.ts';
+import { GeoReference } from '../geo/GeoReference.ts';
+import { gpuName, PerfMonitor } from '../perf/PerfMonitor.ts';
+import { loadRapier, PhysicsWorld } from '../physics/PhysicsWorld.ts';
+import { Environment } from '../render/Environment.ts';
+import { createRoadMaterial } from '../render/RoadMaterial.ts';
+import { setDetailOrigin, setDetailStrength } from '../render/TerrainMaterial.ts';
+import { loadManifest, TileIndex } from '../terrain/manifest.ts';
+import { RoadNetwork } from '../terrain/RoadNetwork.ts';
+import { TerrainManager } from '../terrain/TerrainManager.ts';
+import { Hud } from '../ui/Hud.ts';
+import type { Menu } from '../ui/Menu.ts';
+import { AutoQuality, type SettingsStore } from '../ui/settings.ts';
+import { SurfaceModel } from '../vehicle/Surfaces.ts';
+import { VehiclePhysics, type DriveInput } from '../vehicle/VehiclePhysics.ts';
+import { VehicleView } from '../vehicle/VehicleView.ts';
+import { Input, PAD } from './Input.ts';
+
+type State = 'loading' | 'driving';
+
+export class App {
+  private readonly env: Environment;
+  private readonly geo: GeoReference;
+  private readonly terrain: TerrainManager;
+  private readonly hud: Hud;
+  private readonly input = new Input();
+  private readonly perf = new PerfMonitor();
+  private readonly chase: CameraRig;
+  private readonly free: FreeCamera;
+  private readonly photo = new PhotoMode();
+  private view = new VehicleView();
+  private readonly garage = new Map<CarId, VehicleView>();
+  private physics: PhysicsWorld | null = null;
+  private vehicle: VehiclePhysics | null = null;
+  private state: State = 'loading';
+  private paused = false;
+  private accumulator = 0;
+  private last = 0;
+  private readonly spawn: { x: number; z: number; heading: number };
+  private readonly drive: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+  // Interpolation state (previous and current physics poses).
+  private readonly prevPos = new THREE.Vector3();
+  private readonly currPos = new THREE.Vector3();
+  private readonly prevRot = new THREE.Quaternion();
+  private readonly currRot = new THREE.Quaternion();
+  private readonly vehiclePos = new THREE.Vector3();
+  // Driving surfaces: per-wheel surface index and the blended grip and rolling resistance.
+  private readonly roads: RoadNetwork | null;
+  private readonly surfaces: SurfaceModel;
+  private readonly wheelSurface = new Int32Array(4);
+  private readonly audio = new AudioEngine();
+  private readonly wheelGrip = new Float64Array(4).fill(1);
+  private readonly wheelResist = new Float64Array(4);
+  private readonly wheelPoint = { x: 0, y: 0, z: 0 };
+  private surfaceTimer = Infinity; // sample on the first step
+  // Last position on a road (scene x, z, heading): where a vehicle that sinks in the sea is put back.
+  private readonly lastRoad = { x: 0, z: 0, heading: 0, valid: false };
+  private underwater = 0;
+  private gpu = '';
+  // Start and pause menu, settings (src/ui/). The pause menu freezes the simulation.
+  private readonly menu: Menu;
+  private readonly settings: SettingsStore;
+  private readonly autoQuality = new AutoQuality();
+
+  static async start(canvas: HTMLCanvasElement, menu: Menu, settings: SettingsStore): Promise<App> {
+    // Absolute URL: tile requests are made from a worker, which resolves relative URLs
+    // against its own script location rather than the page.
+    const baseUrl = new URL(`${config.terrainBaseUrl}${config.region}/`, document.baseURI).href;
+    const rapier = loadRapier(); // in parallel with the manifest
+    const manifest = await loadManifest(baseUrl);
+    const app = new App(canvas, new TileIndex(manifest, baseUrl), menu, settings);
+    const initial = settings.values.car;
+    const ready = Promise.all([rapier, app.view.load(initial)]).then(([R]) => {
+      app.garage.set(initial, app.view);
+      app.initPhysics(R);
+    });
+    ready.catch((err) => app.fatal(err));
+    menu.onCar = async (id) => {
+      await ready;
+      await app.switchCar(id);
+    };
+    return app;
+  }
+
+  private constructor(canvas: HTMLCanvasElement, index: TileIndex, menu: Menu, settings: SettingsStore) {
+    const m = index.manifest;
+    this.env = new Environment(canvas);
+    this.geo = new GeoReference(m);
+    const roadMaterial = m.roads ? createRoadMaterial(this.env.atmosphere, m.roads.classes, this.env.terrainMaterial.userData.detail) : null;
+    this.terrain = new TerrainManager(index, this.geo, this.env.terrainMaterial, roadMaterial);
+    this.env.scene.add(this.terrain.group);
+    if (m.elevation.min <= m.seaLevel) this.env.addWater(m.seaLevel);
+    this.hud = new Hud(m);
+    this.menu = menu;
+    this.settings = settings;
+    menu.setCredits(m);
+    menu.onSettings = () => this.applySettings();
+    menu.onDrive = () => {
+      this.autoQuality.reset();
+      if (!this.free.enabled) this.chase.input.requestLock(); // mouse look; the click is the user gesture
+    };
+    this.applySettings();
+    // Pause when the tab is hidden (not with ?menu=0: the browser scripts must keep driving).
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && config.ui.menu && !menu.isOpen && this.state === 'driving' && !this.photo.active) menu.open('pause');
+    });
+    // Scene → grid coordinates, for the road files and the land-cover grid.
+    const offsetX = this.geo.projectedX(0) - m.grid.originX;
+    const offsetZ = m.grid.originY - this.geo.projectedY(0);
+    this.roads = m.roads ? new RoadNetwork(index, offsetX, offsetZ) : null;
+    this.surfaces = new SurfaceModel(index, offsetX, offsetZ, this.roads, (key) => this.terrain.materials(key));
+    this.audio.setSurfaceKeys(this.surfaces.keys);
+    this.audio.onMessage = (text) => this.hud.notice(text, config.audio.radio.messageSeconds);
+    this.hud.setStatus('Loading terrain…');
+
+    const heightAt = (x: number, z: number) => this.terrain.sampler.heightAt(x, z);
+    this.chase = new CameraRig(this.env.camera, canvas, heightAt);
+    // Esc while the pointer is locked only releases the lock (the page gets no keydown): pause.
+    this.chase.input.onLockLost = () => {
+      if (config.ui.menu && !menu.isOpen && this.state === 'driving' && !this.photo.active && !this.free.enabled) menu.open('pause');
+    };
+    this.free = new FreeCamera(this.env.camera, canvas, heightAt);
+    this.spawn = { x: this.geo.localX(m.spawn.x), z: this.geo.localZ(m.spawn.y), heading: (m.spawn.headingDeg * Math.PI) / 180 };
+    // Floating origin: everything the app keeps in scene coordinates moves with the origin (the
+    // terrain and physics register their own listeners).
+    setDetailOrigin(this.env.terrainMaterial, this.geo.originX, this.geo.originY);
+    this.geo.onShift((dx, dz) => {
+      for (const v of [this.prevPos, this.currPos, this.vehiclePos, this.env.camera.position]) {
+        v.x -= dx;
+        v.z -= dz;
+      }
+      this.view.root.position.copy(this.vehiclePos);
+      this.free.shift(dx, dz);
+      for (const o of [this.spawn, this.lastRoad]) {
+        o.x -= dx;
+        o.z -= dz;
+      }
+      for (const o of [this.roads, this.surfaces]) {
+        if (!o) continue;
+        o.offsetX += dx;
+        o.offsetZ += dz;
+      }
+      setDetailOrigin(this.env.terrainMaterial, this.geo.originX, this.geo.originY);
+    });
+
+    // Overview position while the first tiles stream in.
+    this.vehiclePos.set(this.spawn.x, m.spawn.elevation, this.spawn.z);
+    this.env.camera.position.set(this.spawn.x, m.spawn.elevation + 400, this.spawn.z + 900);
+    this.env.camera.lookAt(this.vehiclePos);
+    this.view.root.visible = false;
+    this.env.scene.add(this.view.root);
+
+    document.title = `${m.title} · Iceland Terrain Explorer`;
+    (window as unknown as { app: App }).app = this; // handy for debugging and smoke tests
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  private async switchCar(id: CarId): Promise<void> {
+    let next = this.garage.get(id);
+    if (!next) {
+      next = new VehicleView();
+      await next.load(id);
+      this.garage.set(id, next);
+    }
+    if (next === this.view) return;
+    next.root.position.copy(this.view.root.position);
+    next.root.quaternion.copy(this.view.root.quaternion);
+    next.root.visible = this.view.root.visible;
+    this.vehicle!.fitCar(cars[id]);
+    next.updateWheels(this.vehicle!);
+    this.env.scene.remove(this.view.root);
+    this.env.scene.add(next.root);
+    this.view = next;
+    this.settings.set('car', id);
+  }
+
+  private initPhysics(R: Awaited<ReturnType<typeof loadRapier>>): void {
+    this.physics = new PhysicsWorld(R, this.terrain.index, this.geo, (key) => this.terrain.heights(key));
+    this.vehicle = new VehiclePhysics(R, this.physics.world);
+    this.vehicle.fitCar(cars[this.settings.values.car]);
+  }
+
+  private fatal(err: unknown): void {
+    console.error(err);
+    this.hud.setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // ---- loop ------------------------------------------------------------------------------
+
+  private frame(now: number): void {
+    requestAnimationFrame((t) => this.frame(t));
+    const dt = this.last ? Math.min((now - this.last) / 1000, 0.1) : 1 / 60;
+    this.last = now;
+    this.perf.frame(dt);
+    this.perf.beginCpu();
+    this.input.pollGamepad();
+    this.handleKeys();
+    // Floating origin: re-centre on the vehicle (or the free camera) when it is far from the origin.
+    const focus = this.state === 'driving' && !this.free.enabled ? this.currPos : this.env.camera.position;
+    this.geo.recentre(focus.x, focus.z, config.terrain.recentreDistance, config.terrain.recentreStep);
+
+    if (this.physics && this.vehicle) this.updateVehicle(dt);
+    this.audio.setPaused(this.menu.mode === 'pause'); // vehicle sound stops, the radio ducks
+    this.audio.update(dt, this.state === 'driving' && !this.paused && this.menu.mode !== 'pause' ? this.vehicle : null, this.drive, this.wheelSurface);
+
+    if (this.free.enabled) this.free.update();
+    else if (this.state === 'driving') this.chase.update(dt, this.vehiclePos, this.view.root.quaternion, this.vehicle!.heading, this.vehicle!.forwardSpeed, this.drive.steer);
+
+    this.terrain.update(dt, this.env.camera.position);
+    this.env.render();
+    this.photo.afterRender(this.env.renderer.domElement); // same frame as the render
+    this.perf.afterRender(this.env.renderer);
+    this.updateAutoQuality(dt);
+    this.updateHud(dt);
+    this.input.endFrame();
+    this.perf.endCpu();
+  }
+
+  private updateVehicle(dt: number): void {
+    const physics = this.physics!;
+    const vehicle = this.vehicle!;
+    const step = config.physics.timestep;
+
+    if (this.state === 'loading') {
+      // Wait until the colliders around the spawn point exist, then drop the vehicle in.
+      physics.updateColliders(this.spawn.x, this.spawn.z);
+      this.terrain.setRequiredTiles(physics.requiredTiles);
+      const ground = this.terrain.sampler.heightAt(this.spawn.x, this.spawn.z);
+      if (ground === null || !physics.groundReady(this.spawn.x, this.spawn.z) || this.terrain.stats().displayed === 0) return;
+      this.placeVehicle(this.spawn.x, this.spawn.z, this.spawn.heading);
+      this.state = 'driving';
+      this.view.root.visible = true;
+      this.hud.setStatus(null);
+      this.hud.show();
+      return;
+    }
+
+    const p = vehicle.body.translation();
+    physics.updateColliders(p.x, p.z);
+    this.terrain.setRequiredTiles(physics.requiredTiles);
+
+    // Pause the simulation if the ground under the vehicle has not streamed in yet.
+    const ready = physics.groundReady(p.x, p.z);
+    if (ready !== !this.paused) {
+      this.paused = !ready;
+      this.hud.setStatus(this.paused ? 'Loading terrain…' : null);
+    }
+    if (!this.paused && this.menu.mode !== 'pause') {
+      if (this.menu.isOpen) {
+        // Start menu: the car settles on the ground with the handbrake on.
+        const d = this.drive;
+        d.throttle = d.brake = d.steer = 0;
+        d.handbrake = true;
+      } else this.input.drive(this.drive);
+      this.accumulator += dt;
+      let steps = 0;
+      while (this.accumulator >= step && steps < config.physics.maxSubSteps) {
+        this.prevPos.copy(this.currPos);
+        this.prevRot.copy(this.currRot);
+        this.updateSurfaces(step);
+        vehicle.update(this.drive, step);
+        physics.step();
+        this.readPose();
+        this.accumulator -= step;
+        steps++;
+      }
+      if (steps === config.physics.maxSubSteps) this.accumulator = 0; // too slow: drop time rather than spiral
+      this.recoverIfBelowGround();
+      this.recoverFromSea(dt);
+    }
+
+    const alpha = this.accumulator / step;
+    this.vehiclePos.lerpVectors(this.prevPos, this.currPos, alpha);
+    this.view.root.position.copy(this.vehiclePos);
+    this.view.root.quaternion.slerpQuaternions(this.prevRot, this.currRot, alpha);
+    this.view.updateWheels(vehicle);
+  }
+
+  /**
+   * Looks up the surface under each wheel's contact point a few times per second and eases each
+   * wheel's grip and rolling resistance towards it, so surface changes do not jolt the car.
+   */
+  private updateSurfaces(step: number): void {
+    const vehicle = this.vehicle!;
+    const cfg = config.surfaces;
+    const s = this.surfaces;
+    this.surfaceTimer += step;
+    if (this.surfaceTimer >= cfg.updateInterval) {
+      this.surfaceTimer = 0;
+      this.roads?.update(this.currPos.x, this.currPos.z);
+      let onRoad = 0;
+      for (let i = 0; i < vehicle.wheelCount; i++) {
+        // In the air a wheel keeps its last surface.
+        if (vehicle.wheelContact(i, this.wheelPoint)) {
+          this.wheelSurface[i] = s.sample(this.wheelPoint.x, this.wheelPoint.z);
+          if (s.onRoad) onRoad++;
+        }
+      }
+      if (onRoad === vehicle.wheelCount) {
+        this.lastRoad.x = this.currPos.x;
+        this.lastRoad.z = this.currPos.z;
+        this.lastRoad.heading = vehicle.heading;
+        this.lastRoad.valid = true;
+      }
+    }
+    const k = 1 - Math.exp(-step / cfg.blendTime);
+    for (let i = 0; i < vehicle.wheelCount; i++) {
+      const surface = this.wheelSurface[i];
+      this.wheelGrip[i] += (s.grip[surface] - this.wheelGrip[i]) * k;
+      this.wheelResist[i] += (s.resist[surface] - this.wheelResist[i]) * k;
+      vehicle.setWheelSurface(i, this.wheelGrip[i], this.wheelResist[i], cfg.resistSpeed);
+    }
+  }
+
+  private readPose(): void {
+    const b = this.vehicle!.body;
+    const t = b.translation();
+    const r = b.rotation();
+    this.currPos.set(t.x, t.y, t.z);
+    this.currRot.set(r.x, r.y, r.z, r.w);
+  }
+
+  private placeVehicle(x: number, z: number, heading: number): void {
+    const ground = this.terrain.sampler.heightAt(x, z) ?? 0;
+    this.vehicle!.placeAt(x, ground + config.vehicle.spawnHeightAboveGround, z, heading);
+    this.readPose();
+    this.prevPos.copy(this.currPos);
+    this.prevRot.copy(this.currRot);
+    this.accumulator = 0;
+    this.chase.reset();
+  }
+
+  /** Safety net: if the chassis ever ends up below the terrain, put it back on top. */
+  private recoverIfBelowGround(): void {
+    const p = this.currPos;
+    const ground = this.terrain.sampler.heightAt(p.x, p.z);
+    if (ground !== null && p.y < ground - 3) {
+      console.warn('Vehicle below terrain; recovering');
+      this.placeVehicle(p.x, p.z, this.vehicle!.heading);
+    }
+  }
+
+  /** A vehicle that has sunk below sea level for a moment is put back on the last road it was on. */
+  private recoverFromSea(dt: number): void {
+    const seaLevel = this.terrain.index.manifest.seaLevel;
+    this.underwater = this.currPos.y < seaLevel - 1.2 ? this.underwater + dt : 0;
+    if (this.underwater < config.physics.seaResetSeconds) return;
+    this.underwater = 0;
+    const r = this.lastRoad.valid ? this.lastRoad : this.spawn;
+    this.placeVehicle(r.x, r.z, r.heading);
+    this.hud.notice('Back on the road');
+  }
+
+  private handleKeys(): void {
+    const i = this.input;
+    if (i.wasPressed('F3') || i.wasPressed('Backquote')) this.hud.toggleDev();
+    if (i.wasPressed('F4')) this.env.terrainMaterial.wireframe = !this.env.terrainMaterial.wireframe;
+    if (i.wasPressed('BracketLeft') || i.wasPressed('BracketRight')) {
+      const d = this.terrain.renderDistance * (i.wasPressed('BracketLeft') ? 0.8 : 1.25);
+      this.terrain.renderDistance = Math.min(60000, Math.max(2000, d));
+      this.env.setRenderDistance(this.terrain.renderDistance);
+    }
+    if (i.wasPressed('KeyN')) this.audio.toggleMute();
+    if (i.wasPressed('KeyR')) {
+      if (i.isDown('ShiftLeft') || i.isDown('ShiftRight')) this.audio.radioOff();
+      else this.audio.radioNext();
+    }
+    if (this.menuKeys()) {
+      this.chase.input.releaseLock(); // the cursor is needed in the menu
+      return; // driving keys do nothing while the menu is open
+    }
+    if (this.state !== 'driving') return;
+    if (i.wasPressed('Backspace')) this.placeVehicle(this.spawn.x, this.spawn.z, this.spawn.heading);
+    if (i.wasPressed('KeyF') || i.padPressed(PAD.Y)) this.placeVehicle(this.currPos.x, this.currPos.z, this.vehicle!.heading);
+    if (i.wasPressed('KeyC')) {
+      if (this.free.enabled) {
+        this.free.disable();
+        this.chase.reset();
+        this.chase.input.requestLock();
+      } else {
+        this.chase.input.releaseLock(); // the free camera's map controls drag with the cursor
+        this.free.enable(this.vehiclePos);
+        this.chase.applyLens(true);
+      }
+      this.chase.input.enabled = !this.free.enabled;
+    }
+    // Driving cameras (V), photo mode (P; K or Enter saves a PNG).
+    if (i.wasPressed('KeyV')) {
+      if (this.free.enabled) {
+        this.free.disable();
+        this.chase.input.enabled = true;
+        this.chase.input.requestLock();
+      }
+      this.hud.notice(this.chase.cycle());
+    }
+    if (i.wasPressed('KeyP')) this.chase.hold = this.photo.toggle();
+    if (this.photo.active && (i.wasPressed('KeyK') || i.wasPressed('Enter') || i.wasPressed('NumpadEnter'))) this.photo.requestCapture();
+  }
+
+  /** Esc and gamepad Start open the pause menu; in the menu the gamepad navigates. Returns true while it is open. */
+  private menuKeys(): boolean {
+    const i = this.input;
+    const menu = this.menu;
+    // Ignore an Esc right after the menu opened: a browser that delivers the keydown which also
+    // released the pointer lock (and so opened the pause menu) must not resume at once.
+    const esc = i.wasPressed('Escape') && !(menu.isOpen && performance.now() - menu.openedAt < 300);
+    const start = i.padPressed(PAD.START);
+    if (!menu.isOpen) {
+      if ((esc || start) && !this.photo.active) menu.open('pause');
+      return menu.isOpen;
+    }
+    if (menu.atTitle && (i.wasPressed('KeyW') || i.wasPressed('ArrowUp') || i.padPressed(PAD.RT))) {
+      menu.startPressed(); // accelerating on the start menu starts driving
+      return false;
+    }
+    if (start) menu.startPressed();
+    else if (esc || i.padPressed(PAD.B)) menu.back();
+    else if (i.padPressed(PAD.A)) menu.activate();
+    const v = i.padVertical();
+    if (v) menu.move(v);
+    const h = i.padHorizontal();
+    if (h) menu.adjust(h);
+    return true;
+  }
+
+  // ---- settings ----------------------------------------------------------------------------
+
+  /** Applies the player settings without a reload (at start, from the menu and from Auto). */
+  private applySettings(): void {
+    const v = this.settings.values;
+    this.terrain.renderDistance = config.render.renderDistance = v.view;
+    this.env.setRenderDistance(v.view);
+    config.terrain.splitFactor = v.lod;
+    config.render.maxPixelRatio = v.dpr;
+    const dpr = Math.min(window.devicePixelRatio, v.dpr);
+    if (this.env.renderer.getPixelRatio() !== dpr) this.env.renderer.setPixelRatio(dpr);
+    config.roads.maxLevel = v.roadlod; // applies to tiles built from now on
+    setDetailStrength(this.env.terrainMaterial, this.settings.detailStrength);
+    this.settings.applyCameraAndSound(); // orbit inversion, mouse sensitivity, volumes (config)
+    this.audio.applyVolumes();
+    this.hud.units = v.units;
+    document.body.classList.toggle('hud-off', !v.showHud);
+    this.menu.refresh();
+  }
+
+  /** Auto quality: measures while driving and steps the preset level up or down. */
+  private updateAutoQuality(dt: number): void {
+    const s = this.settings;
+    if (s.values.quality !== 'auto' || this.menu.isOpen || this.state !== 'driving' || this.paused || this.photo.active) return;
+    const level = this.autoQuality.update(dt, this.env.gpuTimer.ms, s.values.autoLevel);
+    if (!level) return;
+    console.info(`Auto quality: ${s.values.autoLevel} → ${level}`);
+    s.setAutoLevel(level);
+    this.applySettings();
+  }
+
+  // ---- HUD ---------------------------------------------------------------------------------
+
+  private updateHud(dt: number): void {
+    if (!this.hud.tick(dt)) return;
+    const p = this.vehiclePos;
+    if (this.menu.isOpen) {
+      const m = this.terrain.index.manifest;
+      this.menu.setNote(this.state !== 'driving' ? `Loading terrain… ${this.terrain.stats().displayed} tiles` : this.menu.mode === 'title' ? `${m.title} · ready` : m.title);
+    }
+    if (this.state === 'driving') {
+      const [lon, lat] = this.geo.toLonLat(p.x, p.z);
+      const s = this.surfaces;
+      const surface = s.sample(p.x, p.z);
+      this.hud.update({
+        speedKmh: this.vehicle!.forwardSpeed * 3.6,
+        elevation: this.terrain.sampler.heightAt(p.x, p.z),
+        lon,
+        lat,
+        road: s.onRoad ? s.roadName : null,
+        surface: s.onRoad ? s.keys[surface] : this.materialName(s.material),
+      });
+    }
+    if (this.hud.devVisible) this.hud.updateDev(this.devLines());
+  }
+
+  /** Land-cover material name for the HUD ('–' where unknown or unclassified). */
+  private materialName(id: number): string {
+    return id > 0 ? (this.terrain.index.manifest.landcover?.materials[id] ?? '–') : '–';
+  }
+
+  private devLines(): string[] {
+    const s = this.terrain.stats();
+    const pf = this.perf;
+    const mb = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
+    const p = this.vehiclePos;
+    this.terrain.sampler.heightAt(p.x, p.z);
+    const lod = this.terrain.sampler.lastLevel;
+    const res = this.terrain.index.manifest.grid.resolution;
+    const levels = s.displayedPerLevel.map((n, l) => `L${l}:${n}`).join(' ');
+    return [
+      `FPS          ${pf.fps.toFixed(1)}`,
+      `Frame time   ${pf.averageMs.toFixed(2)} ms (worst ${pf.worstMs.toFixed(1)})`,
+      `CPU (main)   ${pf.cpuAverageMs.toFixed(2)} ms (worst ${pf.cpuWorstMs.toFixed(1)})`,
+      `GPU          ${this.env.gpuTimer.ms === null ? (this.env.gpuTimer.supported ? '…' : 'n/a (no timer query)') : `${this.env.gpuTimer.ms.toFixed(2)} ms`}`,
+      `Draw calls   ${pf.drawCalls}`,
+      `Triangles    ${(pf.triangles / 1e6).toFixed(2)} M`,
+      `Tiles drawn  ${s.displayed}  ${levels}`,
+      `Meshes       ${s.meshes}  (~${mb(s.gpuBytes)} GPU)`,
+      `Height cache ${s.cachedTiles} tiles  ${mb(s.cachedBytes)}`,
+      `Streaming    ${s.loading} loading, ${s.queued} queued, ${mb(s.downloadedBytes)} downloaded${s.errors ? `, ${s.errors} errors` : ''}`,
+      `Colliders    ${this.physics?.colliderCount ?? 0}${this.paused ? '  (paused: loading ground)' : ''}`,
+      `LOD here     L${lod} (${lod >= 0 ? res * 2 ** lod : '–'} m samples)`,
+      `View dist.   ${(this.terrain.renderDistance / 1000).toFixed(1)} km  ([ ] to change)`,
+      `Pixel ratio  ${this.env.renderer.getPixelRatio().toFixed(2)}`,
+      `GPU name     ${(this.gpu ||= gpuName(this.env.renderer)).slice(0, 48)}`,
+      `${this.geo.crsName}  E ${this.geo.projectedX(p.x).toFixed(0)}  N ${this.geo.projectedY(p.z).toFixed(0)}`,
+      this.audio.devLine(),
+      `F4 wireframe · F flip upright`,
+    ];
+  }
+}

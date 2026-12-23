@@ -1,0 +1,85 @@
+/// <reference lib="webworker" />
+/**
+ * Tile worker: fetches, decompresses and decodes tiles and builds mesh arrays off the main
+ * thread. Results are returned as transferable typed arrays (no copying).
+ */
+import { buildTileMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays } from './heightGrid.ts';
+import { buildRoadMesh, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshParams } from './roads.ts';
+
+export interface TileWorkerRequest {
+  id: number;
+  /** Fetch and decode this URL, or ... */
+  url?: string;
+  /** ... use these already decoded layers (copies; they are transferred back). */
+  heights?: Float32Array;
+  materials?: Uint8Array | null;
+  /** Samples per tile edge, including the apron. */
+  samples: number;
+  decode: DecodeParams;
+  /** Build mesh arrays as well (null = data only). */
+  mesh: MeshParams | null;
+  /** Also build the road ribbons on this tile from this road file (with a mesh only). */
+  roads?: { url: string; params: RoadMeshParams } | null;
+}
+
+export interface TileWorkerResponse {
+  id: number;
+  heights?: Float32Array;
+  materials?: Uint8Array | null;
+  mesh?: TileMeshArrays | null;
+  roads?: RoadMeshArrays | null;
+  /** Bytes downloaded (0 when the data was supplied). */
+  bytes?: number;
+  error?: string;
+}
+
+const scope = self as unknown as DedicatedWorkerGlobalScope;
+
+/** Tiles are gzip files served as plain binary; a server that already decoded them is fine too. */
+async function readTile(url: string): Promise<{ data: Uint8Array; bytes: number }> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf[0] !== 0x1f || buf[1] !== 0x8b) return { data: buf, bytes: buf.length };
+  const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return { data: new Uint8Array(await new Response(stream).arrayBuffer()), bytes: buf.length };
+}
+
+/** Parsed road files, shared by every tile of their root tile (small; kept for the session). */
+const roadFiles = new Map<string, Promise<RoadFile>>();
+
+function roadFile(url: string): Promise<RoadFile> {
+  let file = roadFiles.get(url);
+  if (!file) {
+    file = readTile(url).then((r) => parseRoadFile(JSON.parse(new TextDecoder().decode(r.data))));
+    file.catch(() => roadFiles.delete(url)); // retried with the next tile
+    roadFiles.set(url, file);
+  }
+  return file;
+}
+
+scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
+  const req = event.data;
+  try {
+    let heights = req.heights;
+    let materials = req.materials ?? null;
+    let bytes = 0;
+    if (!heights) {
+      const tile = await readTile(req.url!);
+      bytes = tile.bytes;
+      ({ heights, materials } = decodeTile(tile.data, req.samples, req.decode));
+    }
+    const mesh = req.mesh ? buildTileMesh(heights, materials, req.mesh) : null;
+    let roads: RoadMeshArrays | null = null;
+    if (mesh && req.roads) roads = buildRoadMesh((await roadFile(req.roads.url)).roads, heights, req.roads.params);
+    const transfer: Transferable[] = [heights.buffer];
+    if (materials) transfer.push(materials.buffer);
+    if (mesh) transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colours.buffer, mesh.detail.buffer);
+    if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.indices.buffer);
+    const msg: TileWorkerResponse = { id: req.id, heights, materials, mesh, roads, bytes };
+    scope.postMessage(msg, transfer);
+  } catch (err) {
+    const msg: TileWorkerResponse = { id: req.id, error: err instanceof Error ? err.message : String(err) };
+    scope.postMessage(msg);
+  }
+};

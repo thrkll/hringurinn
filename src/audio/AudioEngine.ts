@@ -1,0 +1,194 @@
+/**
+ * Sound: owns the AudioContext, the mixer (master → limiter → speakers, with buses for engine,
+ * tyres, wind and radio), the vehicle sound and the radio.
+ *
+ * Browsers only allow audio after a user gesture, so the context is created on the first key
+ * press or click. It is suspended while the tab is hidden or the sound is muted. update() runs
+ * every frame but only does work every config.audio.updateInterval seconds, and never allocates.
+ */
+import { config } from '../config.ts';
+import type { DriveInput, VehiclePhysics } from '../vehicle/VehiclePhysics.ts';
+import { crunchNoise, rumbleNoise, whiteNoise } from './buffers.ts';
+import { Gearbox } from './Gearbox.ts';
+import { Radio } from './Radio.ts';
+import { VehicleSound } from './VehicleSound.ts';
+
+export class AudioEngine {
+  ctx: AudioContext | null = null;
+  radio: Radio | null = null;
+  muted = config.audio.muted;
+  /** Receives short messages for the HUD (radio station, mute). */
+  onMessage: (text: string) => void = () => {};
+  private master: GainNode | null = null;
+  private effects: GainNode | null = null;
+  private radioBus: GainNode | null = null;
+  private vehicleSound: VehicleSound | null = null;
+  private readonly gearbox = new Gearbox();
+  private surfaceKeys: readonly string[] = [];
+  private timer = 0;
+  private vehicleActive = false;
+  private paused = false;
+  private suspendTimer = 0;
+  private readonly unlock = () => this.start();
+
+  constructor() {
+    window.addEventListener('keydown', this.unlock, true);
+    window.addEventListener('pointerdown', this.unlock, true);
+    document.addEventListener('visibilitychange', () => this.applyRunning());
+  }
+
+  /** Surface names by index (SurfaceModel.keys), to pick the tyre sound for each wheel. */
+  setSurfaceKeys(keys: readonly string[]): void {
+    this.surfaceKeys = keys;
+    this.vehicleSound?.setSurfaceKeys(keys);
+  }
+
+  /**
+   * Once per frame. `vehicle` is null when there is no car to hear (loading).
+   */
+  update(dt: number, vehicle: VehiclePhysics | null, drive: DriveInput, wheelSurface: Int32Array): void {
+    const vs = this.vehicleSound;
+    if (!vs || this.ctx!.state !== 'running') return;
+    this.timer += dt;
+    if (this.timer < config.audio.updateInterval) return;
+    const step = this.timer;
+    this.timer = 0;
+    if (this.paused) return;
+    if (!vehicle) {
+      if (this.vehicleActive) vs.silence();
+      this.vehicleActive = false;
+      return;
+    }
+    this.vehicleActive = true;
+    const speed = vehicle.forwardSpeed;
+    // The brake pedal reverses once (nearly) stopped: then it is the throttle.
+    const load = speed < 0.5 && drive.brake > 0 && drive.throttle === 0 ? drive.brake : drive.throttle;
+    const rpm = this.gearbox.update(speed, load, step);
+    const e = config.audio.engine;
+    let grounded = 0;
+    for (let i = 0; i < vehicle.wheelCount; i++) if (vehicle.controller.wheelIsInContact(i)) grounded |= 1 << i;
+    vs.update(speed, load, this.gearbox.firingHz, (rpm - e.idleRpm) / (e.redlineRpm - e.idleRpm), wheelSurface, grounded, step);
+  }
+
+  /** Mute key (N). */
+  toggleMute(): void {
+    this.muted = !this.muted;
+    this.applyRunning();
+    this.onMessage(this.muted ? 'Sound off (N)' : 'Sound on');
+  }
+
+  /** R: radio on, next station, off after the last. */
+  radioNext(): void {
+    if (this.radio) this.radio.next();
+    else this.onMessage('Sound is not available in this browser');
+  }
+
+  /** Shift+R. */
+  radioOff(): void {
+    this.radio?.off();
+  }
+
+  /** While the game is paused or a menu is open: vehicle sound stops and the radio is ducked. */
+  setPaused(paused: boolean): void {
+    if (paused === this.paused) return;
+    this.paused = paused;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (paused) {
+      this.vehicleSound?.silence();
+      this.vehicleActive = false;
+    }
+    this.radioBus?.gain.setTargetAtTime(config.audio.volume.radio * (paused ? 0.4 : 1), t, 0.2);
+  }
+
+  applyVolumes(): void {
+    if (!this.ctx) return;
+    const v = config.audio.volume;
+    const t = this.ctx.currentTime;
+    this.effects?.gain.setTargetAtTime(v.effects, t, 0.03);
+    this.radioBus?.gain.setTargetAtTime(v.radio * (this.paused ? 0.4 : 1), t, 0.03);
+    this.applyRunning();
+  }
+
+  /** One line for the developer overlay. */
+  devLine(): string {
+    const c = this.ctx;
+    if (!c) return 'Audio        not started (press a key)';
+    const radio = this.radio && this.radio.station >= 0 ? this.radio.name(this.radio.station) : 'off';
+    const g = this.gearbox;
+    return `Audio        ${this.muted ? 'muted' : c.state} · gear ${g.gear < 0 ? 'R' : g.gear} ${Math.round(g.rpm)} rpm · radio ${radio}`;
+  }
+
+  // ---- context lifecycle -----------------------------------------------------------------
+
+  private start(): void {
+    if (this.ctx) {
+      this.applyRunning(); // the browser may have created it suspended
+      return;
+    }
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioContext({ latencyHint: 'interactive' });
+    } catch (err) {
+      console.warn('Web Audio is not available:', err);
+      this.removeUnlock();
+      return;
+    }
+    this.ctx = ctx;
+    const v = config.audio.volume;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 8;
+    limiter.attack.value = 0.005;
+    limiter.release.value = 0.2;
+    limiter.connect(ctx.destination);
+    const master = ctx.createGain();
+    master.gain.value = this.muted ? 0 : v.master;
+    master.connect(limiter);
+    this.master = master;
+    const effects = ctx.createGain();
+    effects.gain.value = v.effects;
+    effects.connect(master);
+    this.effects = effects;
+    const bus = (volume: number, target = effects) => {
+      const g = ctx.createGain();
+      g.gain.value = volume;
+      g.connect(target);
+      return g;
+    };
+    const white = whiteNoise(ctx, 4, 1);
+    this.vehicleSound = new VehicleSound(
+      ctx,
+      { engine: bus(v.engine), tyres: bus(v.tyres), wind: bus(v.wind) },
+      { white, crunch: crunchNoise(ctx, 3, 2), rumble: rumbleNoise(ctx, 3, 3) },
+    );
+    this.vehicleSound.setSurfaceKeys(this.surfaceKeys);
+    this.radioBus = bus(v.radio * (this.paused ? 0.4 : 1), master);
+    this.radio = new Radio(ctx, this.radioBus, (text) => this.onMessage(this.muted ? `${text} · sound off (N)` : text));
+    ctx.addEventListener('statechange', () => {
+      if (ctx.state === 'running') this.removeUnlock();
+    });
+    this.applyRunning();
+  }
+
+  private removeUnlock(): void {
+    window.removeEventListener('keydown', this.unlock, true);
+    window.removeEventListener('pointerdown', this.unlock, true);
+  }
+
+  /** Runs the context only while the tab is visible and the sound is on (saves CPU otherwise). */
+  private applyRunning(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed') return;
+    const run = !document.hidden && !this.muted;
+    window.clearTimeout(this.suspendTimer);
+    this.master!.gain.setTargetAtTime(run ? config.audio.volume.master : 0, ctx.currentTime, 0.03);
+    if (run) {
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    } else {
+      // Fade out first, then suspend.
+      this.suspendTimer = window.setTimeout(() => ctx.suspend().catch(() => {}), 200);
+    }
+  }
+}

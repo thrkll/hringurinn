@@ -1,0 +1,444 @@
+/**
+ * Central configuration for rendering, terrain streaming, physics, vehicle and camera.
+ * Values here are deliberately plain data so they can be tweaked in one place.
+ */
+
+// Guarded so the module can also be imported by Node-based tests.
+const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+const num = (key: string, fallback: number): number => {
+  const v = Number(params.get(key));
+  return params.has(key) && Number.isFinite(v) ? v : fallback;
+};
+
+export const config = {
+  /** Terrain region to load: a folder under public/terrain/ (override with ?region=name). */
+  region: params.get('region') ?? 'hengill',
+  terrainBaseUrl: `${import.meta.env?.BASE_URL ?? '/'}terrain/`,
+
+  render: {
+    /** Caps devicePixelRatio: high-DPI screens otherwise multiply the fragment cost. */
+    maxPixelRatio: num('dpr', 1.5),
+    antialias: true,
+    fov: 60,
+    near: 1.0, // larger near plane = better depth precision far away
+    /** Terrain further away than this (metres) is neither loaded nor drawn (?view=metres). */
+    renderDistance: num('view', 14000),
+    /** Tone mapping inside the material shaders (?tone=neutral|aces|agx|none), and exposure. */
+    toneMapping: (['none', 'neutral', 'aces', 'agx'] as const).find((t) => t === params.get('tone')) ?? 'neutral',
+    exposure: num('exposure', 1.0),
+    sunDirection: [-0.6, 0.42, 0.68] as const, // towards the sun: low, from the south-west
+    sunColor: 0xfff0d8,
+    sunIntensity: 2.9,
+    skyLightColor: 0xa9c2dc, // soft and pale: shaded slopes stay readable, not black
+    groundLightColor: 0x6e6352,
+    skyLightIntensity: 2.1,
+    waterColor: 0x355a6c,
+    /** Haze and sky (see src/render/Atmosphere.ts). Colours are sRGB display values. */
+    atmosphere: {
+      haze: [0.76, 0.82, 0.87], // distant air, away from the sun
+      sunHaze: [0.98, 0.9, 0.76], // distant air towards the sun
+      zenith: [0.35, 0.56, 0.82],
+      sunDisc: [1.0, 0.96, 0.86],
+      /** Extinction per metre at sea level: 1 / density is the visibility scale (here ~17 km). */
+      density: num('haze', 6e-5),
+      /** Height over which the air thins by a factor e (metres): valleys are hazier than summits. */
+      heightScale: 900,
+    },
+  },
+
+  terrain: {
+    /** A tile is split into its four children when the camera is closer than splitFactor × tile size. */
+    splitFactor: num('lod', 1.2),
+    /** Seconds between level-of-detail re-evaluations. */
+    lodUpdateInterval: 0.1,
+    /** Tile workers: 2–4 depending on the CPU, leaving cores for the main thread and the browser. */
+    workers: Math.min(4, Math.max(2, (typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency || 4) - 2)),
+    maxConcurrentLoads: 6,
+    /** Max new tile meshes uploaded to the GPU per frame (spreads the upload cost). */
+    maxMeshUploadsPerFrame: 3,
+    /** Number of decoded height tiles kept in memory (meshes are separate and only kept while visible). */
+    heightCacheTiles: 500,
+    /** Skirt depth = skirtBase + skirtPerMetre × sample spacing. Hides cracks between LODs. */
+    skirtBase: 4,
+    skirtPerMetre: 1.0,
+    /** Floating origin: re-centre when the vehicle (or free camera) is this far (metres, on an
+     *  axis) from the scene origin, onto its position rounded to recentreStep metres. */
+    recentreDistance: 4000,
+    recentreStep: 1000,
+  },
+
+  colours: {
+    // Restrained, natural palette (sRGB). Blended by elevation and slope in the tile worker.
+    lowland: [0.43, 0.53, 0.32], // grass and moss
+    upland: [0.52, 0.54, 0.42], // grey-green moss on lava
+    highland: [0.52, 0.46, 0.38], // brownish hyaloclastite
+    rock: [0.3, 0.27, 0.25], // steep scree and cliffs
+    shore: [0.56, 0.53, 0.46],
+    snow: [0.93, 0.94, 0.96],
+    uplandStart: 120,
+    highlandStart: 450,
+    snowStart: 1100,
+    /** Darkens gullies and lightens ridges (0 = off). */
+    curvatureShading: 0.35,
+    /** Subtle large-scale brightness variation; also gives a sense of speed on flat ground. */
+    variation: 0.16,
+  },
+
+  /**
+   * Land-cover colours: the summer palette (sRGB), keyed by the material names in the manifest
+   * (pipeline/landcover/*.json). Each entry is [base, alternate]; large-scale noise mixes the two.
+   * Stylised rather than photographic. Materials without an entry use the elevation bands above.
+   * Further seasons can be added as alternative tables.
+   */
+  materialColours: {
+    water: [[0.25, 0.39, 0.46], [0.29, 0.43, 0.5]],
+    glacier: [[0.9, 0.93, 0.96], [0.82, 0.87, 0.92]],
+    gravel: [[0.6, 0.57, 0.5], [0.52, 0.49, 0.43]],
+    sand: [[0.34, 0.33, 0.31], [0.42, 0.4, 0.36]], // dark volcanic sand and pumice
+    riverbed: [[0.53, 0.53, 0.5], [0.45, 0.45, 0.43]],
+    rock: [[0.36, 0.33, 0.3], [0.43, 0.38, 0.33]],
+    lava: [[0.29, 0.28, 0.27], [0.36, 0.34, 0.31]],
+    moss: [[0.64, 0.66, 0.52], [0.56, 0.63, 0.4]], // grey-green woolly moss on lava
+    heath: [[0.42, 0.45, 0.27], [0.49, 0.42, 0.3]], // olive heath with brownish heather
+    grass: [[0.43, 0.57, 0.27], [0.5, 0.62, 0.31]],
+    farmland: [[0.45, 0.65, 0.26], [0.52, 0.7, 0.3]],
+    wetland: [[0.55, 0.57, 0.31], [0.46, 0.5, 0.28]], // yellow-green sedge
+    woodland: [[0.24, 0.38, 0.18], [0.29, 0.42, 0.2]],
+    lupine: [[0.37, 0.46, 0.31], [0.46, 0.41, 0.58]],
+    geothermal: [[0.72, 0.6, 0.42], [0.8, 0.74, 0.64]],
+    urban: [[0.56, 0.56, 0.54], [0.49, 0.5, 0.49]],
+    shore: [[0.34, 0.33, 0.29], [0.41, 0.39, 0.33]],
+  },
+
+  /**
+   * Ground detail: one small procedural texture (pipeline/build_detail_textures.py) whose four
+   * channels are patterns: [clumps, grain, crags, streaks]. Each material weights the channels;
+   * the result modulates the brightness of the ground colour near the camera (?detail=0 = off).
+   */
+  detail: {
+    url: 'textures/detail.bin',
+    size: 256,
+    /** Metres per texture repeat for the two rotated layers (different sizes hide repetition). */
+    scales: [3.1, 17.3] as const,
+    /** Maximum brightness change (fraction). */
+    strength: num('detail', 0.75),
+    /** Distances (metres) over which the small layer fades out, then the large layer. */
+    smallFade: [20, 75] as const,
+    fadeStart: 200,
+    fadeEnd: 1000,
+    default: [0.4, 0.3, 0.15, 0.15],
+    rock: [0.1, 0.3, 0.9, 0.0],
+    materials: {
+      water: [0.0, 0.0, 0.0, 0.12],
+      glacier: [0.1, 0.15, 0.0, 0.05],
+      gravel: [0.1, 0.8, 0.15, 0.0],
+      sand: [0.0, 0.35, 0.0, 0.6],
+      riverbed: [0.1, 0.7, 0.2, 0.2],
+      rock: [0.1, 0.3, 0.9, 0.0],
+      lava: [0.3, 0.35, 0.8, 0.0],
+      moss: [0.9, 0.15, 0.1, 0.0],
+      heath: [0.6, 0.3, 0.0, 0.25],
+      grass: [0.3, 0.1, 0.0, 0.7],
+      farmland: [0.1, 0.0, 0.0, 0.55],
+      wetland: [0.45, 0.1, 0.0, 0.55],
+      woodland: [0.9, 0.1, 0.0, 0.1],
+      lupine: [0.7, 0.1, 0.0, 0.3],
+      geothermal: [0.2, 0.5, 0.35, 0.0],
+      urban: [0.0, 0.3, 0.0, 0.0],
+      shore: [0.1, 0.6, 0.3, 0.0],
+    },
+  },
+
+  /**
+   * Road ribbons (classes, widths and surfaces come from the manifest's `roads` block). Markings
+   * follow Icelandic practice (Reg. 250/2024): white, dashed centre line (3 m line, 9 m gap) on
+   * sealed roads at least 5.5 m wide, dashed edge lines (3 m / 3 m) or solid ones on busy main
+   * roads; narrow sealed roads have dashed edge lines only; gravel roads are not marked.
+   */
+  roads: {
+    /** Circular bends in metres. Limit displacement from the surveyed corner and chord error. */
+    bends: { maxTrim: 35, maxOffset: 2.5, chordError: 0.035, maxStepDegrees: 6 },
+    /** Ribbons are built for tiles up to this level (0 = 10 m samples); coarser tiles show none (?roadlod=). */
+    maxLevel: num('roadlod', 2),
+    /** Cross-section spacing = max(minSpacing, spacingPerCell × sample spacing). */
+    spacingPerCell: 0.35,
+    minSpacing: 2,
+    /** Height above the terrain surface = lift + liftPerCell × sample spacing (metres). */
+    lift: 0.05,
+    liftPerCell: 0.006,
+    /** Width (metres) beyond the driven surface over which a ribbon fades into the terrain. */
+    softEdge: { paved: 0.35, gravel: 0.9, track: 1.0 } as Record<string, number>,
+    /** Gravel shoulder drawn beyond the driven edge (metres); the land cover beside roads is
+     *  gravel as well (pipeline/roads/*.json, `roadside`). */
+    shoulder: { paved: 1.1, gravel: 0.5, track: 0 } as Record<string, number>,
+    /** sRGB colours. */
+    colours: {
+      paved: [0.37, 0.375, 0.38],
+      gravel: [0.56, 0.51, 0.44],
+      track: [0.48, 0.42, 0.34],
+      /** Close to the land-cover gravel (materialColours.gravel), so the shoulder runs into the verge. */
+      shoulder: [0.55, 0.535, 0.495],
+      marking: [0.9, 0.9, 0.86],
+    },
+    /** Markings per class: full = dashed centre + solid edges, centre = dashed centre + dashed
+     *  edges, edges = dashed edges only, wide = double centre + lane lines + solid edges. */
+    markings: { motorway: 'wide', trunk_wide: 'wide', trunk: 'full', paved: 'centre', paved_narrow: 'edges' } as Record<string, string>,
+  },
+
+  /**
+   * Driving surfaces (src/vehicle/Surfaces.ts). A wheel is on a road when its contact point lies
+   * within the road's driven half width plus roadMargin; otherwise the land-cover material under
+   * it decides. Keys are road surfaces (paved, gravel, track) and land-cover material names; a
+   * key used by both (gravel) shares one entry. grip multiplies vehicle.frictionSlip; resist is an
+   * extra rolling-resistance coefficient (force = resist · m·g per wheel share, growing with speed
+   * as 1 + speed / resistSpeed), so rough ground slows the car down.
+   */
+  surfaces: {
+    /** Seconds between surface queries under the wheels. */
+    updateInterval: 0.05,
+    /** Seconds over which grip and resistance follow a change of surface (avoids jolts). */
+    blendTime: 0.2,
+    roadMargin: 0.4,
+    /** Speed (m/s) at which the rolling resistance has doubled. */
+    resistSpeed: 10,
+    /** Road files of root tiles within this distance (metres) of the vehicle are loaded. */
+    roadLoadRadius: 2000,
+    /** Spatial hash cell size for road segments (metres). */
+    roadHashCell: 48,
+    /** Used where no land cover is known (none, not loaded, unknown name). */
+    default: { grip: 0.65, resist: 0.06 },
+    table: {
+      paved: { grip: 1.0, resist: 0 },
+      urban: { grip: 0.95, resist: 0 },
+      gravel: { grip: 0.72, resist: 0.02 },
+      track: { grip: 0.68, resist: 0.035 },
+      rock: { grip: 0.85, resist: 0.05 },
+      lava: { grip: 0.8, resist: 0.08 },
+      geothermal: { grip: 0.7, resist: 0.05 },
+      shore: { grip: 0.62, resist: 0.07 },
+      moss: { grip: 0.62, resist: 0.08 },
+      heath: { grip: 0.62, resist: 0.06 },
+      lupine: { grip: 0.6, resist: 0.07 },
+      woodland: { grip: 0.6, resist: 0.1 },
+      grass: { grip: 0.58, resist: 0.05 },
+      farmland: { grip: 0.58, resist: 0.06 },
+      riverbed: { grip: 0.6, resist: 0.07 },
+      sand: { grip: 0.5, resist: 0.15 },
+      wetland: { grip: 0.45, resist: 0.15 },
+      water: { grip: 0.35, resist: 0.25 },
+      glacier: { grip: 0.3, resist: 0.02 },
+    } as Record<string, { grip: number; resist: number }>,
+  },
+
+  /**
+   * Start menu, settings and quality presets (src/ui/). Saved settings override the defaults
+   * above; URL parameters (view, lod, dpr, detail, roadlod, quality) override saved settings.
+   */
+  ui: {
+    /** Open on the start menu (?menu=0 drives straight away, as the browser scripts do). */
+    menu: params.get('menu') !== '0',
+    /** Quality preset for this session (?quality=low|medium|high|auto). */
+    quality: params.get('quality'),
+    storageKey: 'hringurinn.settings.v1',
+    /** View distance (m), LOD split factor, max pixel ratio, ground detail, road level. */
+    presets: {
+      low: { view: 8000, lod: 0.8, dpr: 1.0, detail: false, roadlod: 1 },
+      medium: { view: 12000, lod: 1.0, dpr: 1.25, detail: true, roadlod: 2 },
+      high: { view: 16000, lod: 1.2, dpr: 1.5, detail: true, roadlod: 2 },
+    },
+    /**
+     * Auto quality: averages the GPU time over `window` seconds of driving and steps down above
+     * downMs, up below upMs (never back up to a level it stepped down from). Without a GPU timer,
+     * an average frame time above frameMsDown steps down.
+     */
+    auto: { start: 'medium' as 'low' | 'medium' | 'high', downMs: 12, upMs: 5, frameMsDown: 24, window: 10 },
+    /** Gamepad stick dead zone and steering response exponent (> 1 = finer near the centre). */
+    gamepad: { deadzone: 0.12, steerExponent: 1.4 },
+  },
+
+  physics: {
+    timestep: 1 / 60,
+    maxSubSteps: 5,
+    gravity: -9.81,
+    /** Terrain colliders exist for base-level tiles within this distance (metres) of the vehicle. */
+    colliderRadius: 900,
+    /** Colliders are removed only beyond colliderRadius + this margin (avoids add/remove churn). */
+    colliderHysteresis: 500,
+    /** Seconds a vehicle may stay sunk below sea level before it is put back on the last road. */
+    seaResetSeconds: 1.5,
+  },
+
+  /** Shared vehicle physics and default dimensions for the Polo. See cars below. */
+  vehicle: {
+    mass: 1250,
+    halfExtents: [0.86, 0.42, 1.98] as const, // chassis collider half width, height, length (m)
+    centreOfMassY: -0.45, // below the chassis centre: keeps the car upright
+    wheelRadius: 0.32,
+    wheelWidth: 0.22,
+    wheelX: 0.75,
+    wheelFrontZ: 1.27,
+    wheelRearZ: -1.28,
+    wheelY: -0.12,
+    suspensionRestLength: 0.36,
+    maxSuspensionTravel: 0.3,
+    suspensionStiffness: 28,
+    suspensionCompression: 4.5,
+    suspensionRelaxation: 3.0,
+    maxSuspensionForce: 60000,
+    frictionSlip: 2.0,
+    sideFrictionStiffness: 1.0,
+    engineForce: 1700, // per wheel at low speed, all-wheel drive
+    /** Total drive power (W): above enginePower / (4 × engineForce) the force falls as 1/speed. */
+    enginePower: 165000,
+    bodyLift: 0,
+    paint: 0xf2f3f1,
+    windows: 0x253647,
+    lenses: 0xc3d2de,
+    lensOpacity: 0.32,
+    tailLenses: 0xb00915,
+    tailOpacity: 0.68,
+    reverseForce: 1500,
+    brakeForce: 45,
+    handbrakeForce: 80,
+    rollingBrakeForce: 2,
+    holdBrakeForce: 40,
+    maxSpeedKmh: num('vmax', 220),
+    maxReverseKmh: 25,
+    maxSteer: 0.55, // radians at standstill
+    steerAtSpeed: 0.12, // radians at steerFadeKmh and above
+    steerFadeKmh: 140, // steering narrows from maxSteer to steerAtSpeed up to this speed
+    steerRate: 2.6, // rad/s towards the target steering angle
+    linearDamping: 0.03, // simple air drag (Rapier damping is linear in speed)
+    angularDamping: 0.6,
+    spawnHeightAboveGround: 1.5,
+  },
+
+  camera: {
+    distance: 9,
+    height: 3.2,
+    lookAtHeight: 1.2,
+    positionSharpness: 5, // higher = tighter follow (1/s)
+    yawSharpness: 3.5,
+    terrainClearance: 1.2,
+    lookAhead: 0, // metres past the car that the camera looks at
+    /** Zoom range (distance from the pivot, metres). */
+    minDistance: 4,
+    maxDistance: 40,
+    /** Mouse look and zoom (chase and drone orbit the car; the hood view looks around). */
+    orbit: {
+      /** Look speed with the pointer locked (mouse look) and when dragging without a lock. */
+      lockedRadiansPerPixel: 0.0025,
+      radiansPerPixel: 0.005,
+      /** Multiplies both (a player setting, src/ui/settings.ts). */
+      sensitivity: 1,
+      /** Invert the vertical orbit direction (a player setting, src/ui/settings.ts). */
+      invertY: false,
+      /** Total pitch range of the chase and drone cameras (radians above the horizontal). */
+      minPitch: -0.05,
+      maxPitch: 1.35,
+      /** Zoom factor = exp(wheel pixels × zoomPerPixel); one wheel notch is ~100 px. */
+      zoomPerPixel: 0.0015,
+      zoomSharpness: 10,
+      /** Position follow sharpness while the mouse moves (tight, so dragging feels direct). */
+      dragSharpness: 25,
+      /** Seconds without input before the view eases back behind the car, and how fast (1/s).
+       *  Only while driving faster than returnMinSpeed (m/s): when stopped the view stays put. */
+      returnDelay: 2,
+      returnSharpness: 1.5,
+      returnMinSpeed: 1.5,
+      /** Look into turns: yaw (radians) at full steering, reached from turnLookSpeed (m/s) up,
+       *  and how fast it follows the steering (1/s). */
+      turnLook: 0.22,
+      turnLookSpeed: 12,
+      turnLookSharpness: 2.5,
+    },
+    /** Drone: high, slow and smooth, looking down the road ahead. */
+    drone: {
+      distance: 22,
+      height: 12,
+      lookAtHeight: 0,
+      lookAhead: 20,
+      positionSharpness: 2.5,
+      yawSharpness: 1.2,
+      minDistance: 10,
+      maxDistance: 160,
+      fov: 50,
+    },
+    /** Hood: fixed to the chassis (offset in the chassis frame: +x left, +y up, +z forward).
+     *  On the bonnet: car parts closer than the near plane (render.near) are not drawn. */
+    hood: {
+      offset: [0, 0.75, 1.25] as const,
+      pitch: -0.05, // radians; slightly down
+      rotationSharpness: 12, // smoothing of the orientation (1/s)
+      maxLookPitch: 0.7,
+      fov: 70,
+      near: 1.0, // near plane in this view only (render.near elsewhere)
+    },
+  },
+
+  /**
+   * Sound (src/audio/): procedural Web Audio, started by the first key press or click (browser
+   * autoplay policy). Volumes are linear gains, 0–1 (?volume= sets the master, ?mute=1 starts
+   * muted).
+   */
+  audio: {
+    volume: { master: num('volume', 0.6), effects: 1, engine: 0.32, tyres: 0.28, wind: 0.15, radio: 0.55 },
+    muted: params.get('mute') === '1',
+    /** Seconds between sound parameter updates; AudioParam automation smooths in between. */
+    updateInterval: 0.05,
+    /** Virtual engine and automatic gearbox: the engine pitch follows rpm. */
+    engine: {
+      idleRpm: 850,
+      loopRpm: [850, 1250, 1850, 2700, 4000, 6200],
+      redlineRpm: 6200,
+      /** Extra rpm from full throttle while the clutch slips (first gear, pulling away). */
+      launchRpm: 1700,
+      /** Top speed of each forward gear (km/h). Shifts up at upshift × the gear's top speed and
+       *  down below downshift × the lower gear's top speed. */
+      gearTopKmh: [45, 80, 118, 158, 198, 240],
+      reverseTopKmh: 32,
+      upshift: 0.88,
+      downshift: 0.68,
+      /** Seconds for rpm to follow a change (smooths shifts). */
+      rpmTime: 0.12,
+      /** Firing pulses per revolution (a four-cylinder four-stroke fires twice per revolution). */
+      firingPerRev: 2,
+    },
+    /** Tyre sound per driving surface (config.surfaces keys); other surfaces use 'offroad'. */
+    surfaceSound: {
+      paved: 'asphalt',
+      urban: 'asphalt',
+      gravel: 'gravel',
+      track: 'gravel',
+      riverbed: 'gravel',
+      shore: 'gravel',
+      geothermal: 'gravel',
+      glacier: 'gravel',
+    } as Record<string, 'asphalt' | 'gravel' | 'offroad'>,
+    radio: {
+      /** The built-in generative station (src/audio/AmbientStation.ts, loaded when first tuned). */
+      ambientName: 'Hringurinn FM',
+      /** Seconds the station name stays on screen. */
+      messageSeconds: 2.5,
+      /** Extra stations after the built-in one. 'audio' = a plain MP3/AAC/Ogg stream (e.g. Icecast)
+       *  that sends CORS headers (Access-Control-Allow-Origin), mixed through the radio volume.
+       *  'hls' plays only where the browser plays HLS natively (Safari); hls.js is future work.
+       *  Empty by default: third-party streams (e.g. RÚV) wait for the owner's decision on rights. */
+      stations: [] as { name: string; url: string; type: 'hls' | 'audio'; credit?: string }[],
+    },
+  },
+};
+
+export type Config = typeof config;
+
+/** Axle and collider dimensions in metres. All three use the same arcade drivetrain. */
+export const cars = {
+  polo: { name: 'Volkswagen Polo GTI', year: '2012', ...config.vehicle },
+  suzuki: { name: 'Suzuki Grand Vitara', year: '2005\u20132014', ...config.vehicle, paint: 0x78152f, bodyLift: 0.105,
+    wheelRadius: 0.36, wheelWidth: 0.235, wheelX: 0.78, wheelFrontZ: 1.32, wheelRearZ: -1.32,
+    halfExtents: [0.9, 0.48, 2.15] as const },
+  volvo: { name: 'Volvo 850 Estate', year: '1996', ...config.vehicle, paint: 0x44647d,
+    wheelRadius: 0.31, wheelWidth: 0.21, wheelX: 0.75, wheelFrontZ: 1.34, wheelRearZ: -1.34,
+    halfExtents: [0.87, 0.42, 2.29] as const },
+};
+export type CarId = keyof typeof cars;

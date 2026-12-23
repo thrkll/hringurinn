@@ -1,0 +1,163 @@
+/**
+ * Atmosphere without post-processing: height-dependent haze that is tinted towards the sun, and
+ * a sky dome that uses the same colour function, so distant terrain dissolves seamlessly into
+ * the sky in every direction.
+ *
+ * The haze replaces Three.js fog in the materials it is applied to (terrain, water). It is mixed
+ * in after tone mapping, in display (sRGB) space, like Three.js fog; the sky writes display
+ * colours directly. Colours in config.render.atmosphere are therefore sRGB values.
+ *
+ * Haze amount: the optical depth along the view ray through air whose density falls off
+ * exponentially with height (thicker in valleys and over the sea, thinner on mountain tops),
+ * forced to 1 just before the view distance so that tiles never pop in at the horizon.
+ */
+import * as THREE from 'three';
+import { config } from '../config.ts';
+
+const GLSL_UNIFORMS = /* glsl */ `
+uniform vec3 uHaze;
+uniform vec3 uSunHaze;
+uniform vec3 uSunDir;
+uniform float uHazeDensity;
+uniform float uHazeFalloff;
+uniform float uViewDistance;
+`;
+
+const GLSL_FUNCTIONS = /* glsl */ `
+vec3 hazeColour(vec3 dir) {
+  float s = max(dot(dir, uSunDir), 0.0);
+  return mix(uHaze, uSunHaze, 0.75 * pow(s, 5.0));
+}
+
+float hazeAmount(float cameraY, vec3 dir, float dist) {
+  // Integral of density(h) = uHazeDensity * exp(-uHazeFalloff * h) along the ray.
+  float b = uHazeFalloff;
+  float start = uHazeDensity * exp(-b * clamp(cameraY, -200.0, 8000.0));
+  float dy = dir.y * dist;
+  float optical = abs(b * dy) > 1e-3 ? start * (1.0 - exp(-b * dy)) / (b * dir.y) : start * dist;
+  float haze = 1.0 - exp(-optical);
+  return max(haze, smoothstep(0.72 * uViewDistance, uViewDistance, dist));
+}
+`;
+
+/**
+ * Replaces Three.js shader chunk includes. Throws if one is missing, so that a Three.js upgrade
+ * that renames a chunk fails loudly instead of silently dropping the haze or the detail.
+ */
+export function patchChunks(source: string, patches: [include: string, replacement: string][]): string {
+  for (const [include, replacement] of patches) {
+    if (!source.includes(include)) throw new Error(`Shader patch failed: ${include} not found`);
+    source = source.replace(include, () => replacement);
+  }
+  return source;
+}
+
+const srgb = (c: readonly number[]) => new THREE.Vector3(c[0], c[1], c[2]);
+
+export class Atmosphere {
+  /** Shared by every material the haze is applied to (and the sky). */
+  readonly uniforms = {
+    uHaze: { value: srgb(config.render.atmosphere.haze) },
+    uSunHaze: { value: srgb(config.render.atmosphere.sunHaze) },
+    uSunDir: { value: new THREE.Vector3(...config.render.sunDirection).normalize() },
+    uHazeDensity: { value: config.render.atmosphere.density },
+    uHazeFalloff: { value: 1 / config.render.atmosphere.heightScale },
+    uViewDistance: { value: config.render.renderDistance },
+  };
+  readonly sky: THREE.Mesh;
+
+  constructor() {
+    this.sky = this.createSky();
+  }
+
+  setViewDistance(distance: number): void {
+    this.uniforms.uViewDistance.value = distance;
+    this.sky.scale.setScalar(distance * 1.1);
+  }
+
+  /**
+   * Replaces the fog of a built-in material (Lambert) with the haze. The material's own fog is
+   * switched off: the haze does not depend on scene.fog.
+   */
+  applyTo(material: THREE.MeshLambertMaterial): void {
+    material.onBeforeCompile = (shader) => this.patchShader(shader);
+    material.fog = false;
+    material.needsUpdate = true;
+  }
+
+  /**
+   * The shader patch behind applyTo(), for materials that add patches of their own. Declares
+   * `vHazeWorld` (world position) in both shader stages.
+   *
+   * The new varying and the vertex colours use centroid interpolation: with MSAA, a pixel that a
+   * thin triangle only partly covers is shaded at the pixel centre, which can lie outside the
+   * triangle, and plain varyings are then extrapolated. On distant, nearly edge-on terrain
+   * triangles that leaves single unhazed (dark) pixels along ridges.
+   */
+  patchShader(shader: THREE.WebGLProgramParametersWithUniforms): void {
+    const centroid = (chunk: string) => chunk.replace(/\bvarying /g, 'centroid varying ');
+    Object.assign(shader.uniforms, this.uniforms);
+    shader.vertexShader = patchChunks(shader.vertexShader, [
+      ['#include <color_pars_vertex>', centroid(THREE.ShaderChunk.color_pars_vertex)],
+      ['#include <fog_pars_vertex>', 'centroid varying vec3 vHazeWorld;'],
+      ['#include <fog_vertex>', 'vHazeWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;'],
+    ]);
+    shader.fragmentShader = patchChunks(shader.fragmentShader, [
+      ['#include <color_pars_fragment>', centroid(THREE.ShaderChunk.color_pars_fragment)],
+      ['#include <fog_pars_fragment>', `centroid varying vec3 vHazeWorld;\n${GLSL_UNIFORMS}\n${GLSL_FUNCTIONS}`],
+      [
+        '#include <fog_fragment>',
+        /* glsl */ `{
+          vec3 ray = vHazeWorld - cameraPosition;
+          float dist = length(ray);
+          vec3 dir = ray / max(dist, 1e-3);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, hazeColour(dir), hazeAmount(cameraPosition.y, dir, dist));
+        }`,
+      ],
+    ]);
+  }
+
+  /** Sky dome centred on the camera: zenith gradient over the horizon haze, sun disc and glow. */
+  private createSky(): THREE.Mesh {
+    const a = config.render.atmosphere;
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        ...this.uniforms,
+        uZenith: { value: srgb(a.zenith) },
+        uSunColour: { value: srgb(a.sunDisc) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = position; // unit sphere, centred on the camera
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec3 vDir;
+        uniform vec3 uZenith;
+        uniform vec3 uSunColour;
+        ${GLSL_UNIFORMS}
+        ${GLSL_FUNCTIONS}
+        void main() {
+          vec3 dir = normalize(vDir);
+          // Smooth from the horizon (no kink where the haze below meets the gradient above).
+          vec3 colour = mix(hazeColour(dir), uZenith, smoothstep(-0.02, 0.55, dir.y));
+          float s = dot(dir, uSunDir);
+          float disc = smoothstep(0.99955, 0.99975, s);
+          float glow = pow(max(s, 0.0), 300.0) * 0.5 + pow(max(s, 0.0), 24.0) * 0.12;
+          colour += uSunColour * (disc + glow);
+          gl_FragColor = vec4(min(colour, vec3(1.0)), 1.0);
+        }`,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), material);
+    sky.scale.setScalar(config.render.renderDistance * 1.1);
+    sky.renderOrder = -1;
+    sky.frustumCulled = false;
+    sky.name = 'sky';
+    return sky;
+  }
+}

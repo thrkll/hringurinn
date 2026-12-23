@@ -1,0 +1,26 @@
+{
+  "$comment": "Reykjanes peninsula: Fagradalsfjall, Keilir, Grindavík and the south coast (sea areas are nodata in ÍslandsDEM).",
+  "name": "reykjanes",
+  "title": "Reykjanes · Fagradalsfjall",
+  "source": {
+    "path": "/vsicurl/https://ftp.lmi.is/gisdata/raster/IslandsDEMv1.0_10x10m_isn2016_zmasl.tif",
+    "crs": "EPSG:8088",
+    "dataset": "ÍslandsDEM v1.0, 10 m, ISN2016 / Lambert 2016, heights in metres above sea level",
+    "attribution": "ÍslandsDEM v1.0 © Náttúrufræðistofnun Íslands (formerly Landmælingar Íslands)",
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "url": "https://dem.gis.is/"
+  },
+  "target_crs": "EPSG:8088",
+  "center_lonlat": [-22.25, 63.895],
+  "size_m": [20480, 20480],
+  "resolution_m": 10,
+  "tile_cells": 128,
+  "levels": 5,
+  "spawn_lonlat": [-22.33, 63.875],
+  "spawn_heading_deg": 60,
+  "landcover": "landcover/vistgerdir.json",
+  "roads": "roads/vegagerdin.json",
+  "nodata": { "max_search_px": 4, "fallback_elevation_m": -20.0 },
+  "output": "public/terrain/reykjanes"
+}

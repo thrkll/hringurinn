@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+# Source DEM windows and any manually downloaded DEM files (large, not for Git)
+data/
+*.tif
+*.tiff
+test-results/
+
+# Original Sketchfab downloads stay local.
+/1996_volvo_850_estate.glb
+/suzuki_grand_vitara_mk2_2005-2014.glb
+/volkswagen-_polo-gti-_mk5-_typ-6r-2012.glb
+/2023_tesla_model_s_plaid.glb
+/dacia_duster_low_poly.glb
+/mitsubishi_pajero_mk4_2006-2021.glb

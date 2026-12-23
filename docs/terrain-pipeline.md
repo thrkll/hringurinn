@@ -1,0 +1,315 @@
+# Terrain pipeline
+
+`pipeline/build_terrain.py` converts a DEM raster, and optionally a land-cover raster, into the
+tile pyramid and manifest that the game loads. It runs offline, does not depend on the browser
+code, and takes one JSON file per region.
+
+## 1. Source data: ÍslandsDEM
+
+| | |
+| --- | --- |
+| Dataset | **ÍslandsDEM v1.0**, the national digital elevation model of Iceland |
+| Publisher | Náttúrufræðistofnun Íslands (Natural Science Institute of Iceland; formerly Landmælingar Íslands, the National Land Survey) |
+| Viewer | <https://dem.gis.is/> |
+| Files | <https://ftp.lmi.is/gisdata/raster/> (HTTPS, supports HTTP range requests) |
+| File used | `IslandsDEMv1.0_10x10m_isn2016_zmasl.tif`, about 2.7 GB |
+| Format | GeoTIFF, float32, internally tiled 512×512, zstd-compressed, 52000 × 37000 px |
+| Resolution | 10 m (2 m, 20 m and 50 m versions also exist) |
+| Horizontal CRS | ISN2016 / Lambert 2016, **EPSG:8088** (an ISN93 / EPSG:3057 version also exists) |
+| Heights | Metres above mean sea level (`zmasl`), Icelandic height system. Sea areas are nodata (`-3.4028235e38`). |
+| Licence | **CC BY 4.0**: attribution required (see below) |
+
+The file embeds its CRS as an unnamed Lambert Conformal Conic definition with the same
+parameters as EPSG:8088. The region files therefore set `"source": {"crs": "EPSG:8088"}`, so the
+pipeline recognises that the source is already on the target grid. The base level is then an
+**exact copy** of the official samples, with no resampling.
+
+**Attribution:** the open-data policy of Náttúrufræðistofnun publishes its data under CC BY 4.0,
+which requires crediting the author, naming the dataset and stating the licence, for example:
+
+> ÍslandsDEM v1.0 © Náttúrufræðistofnun Íslands (formerly Landmælingar Íslands), CC BY 4.0
+
+The manifest carries this text (`source.attribution`, `license`, `licenseUrl`) and the game
+displays it.
+
+### Remote reads (default)
+
+The region files point at `/vsicurl/https://ftp.lmi.is/gisdata/raster/IslandsDEMv1.0_10x10m_isn2016_zmasl.tif`.
+Because the GeoTIFF is internally tiled, GDAL fetches only the blocks that intersect the region.
+A 20 km region needs a few MB and about 10 seconds. The window that was read is cached in
+`data/cache/` (ignored by Git), so reruns work offline.
+
+### Manual download (if remote access is blocked)
+
+1. Download `IslandsDEMv1.0_10x10m_isn2016_zmasl.tif` from <https://ftp.lmi.is/gisdata/raster/>.
+   If that server has moved, look for "ÍslandsDEM" on <https://dem.gis.is/> or in the metadata
+   catalogue <https://gatt.lmi.is/geonetwork/>.
+2. Store it outside Git, for example in `data/IslandsDEMv1.0_10x10m_isn2016_zmasl.tif`. The
+   `data/` folder and `*.tif` files are ignored.
+3. Run the pipeline with `--source data/IslandsDEMv1.0_10x10m_isn2016_zmasl.tif`.
+
+Never commit original DEM files. Only the processed tiles in `public/terrain/` are part of the
+repository.
+
+## 1b. Land cover: Vistgerðakort Íslands
+
+| | |
+| --- | --- |
+| Dataset | **Vistgerðakort Íslands, 3rd edition** (habitat types of Iceland), 73 classes |
+| Publisher | Náttúrufræðistofnun Íslands |
+| Access | WCS 2.0 at `https://gis.natt.is/geoserver/wcs`, coverage `vistgerdir__ni_vg25r_3utg_lzw` |
+| Format | 5 m raster, uint8 class values (0 = no data, e.g. open sea), ISN93 / Lambert 1993 (EPSG:3057) |
+| Licence | **CC BY 4.0** |
+| Metadata | [Habitat types of Iceland: terrestrial 1:25,000](https://gatt.gis.is/geonetwork/srv/ice/catalog.search#/metadata/5c5138ae-b21c-4288-832f-e1c1d0733f3e) |
+
+`pipeline/landcover/vistgerdir.json` holds the service details, the attribution and the full
+legend: each class value with its official code, name and colour, and the **material** we group
+it into. The 17 materials (`water`, `glacier`, `gravel`, `sand`, `riverbed`, `rock`, `lava`,
+`moss`, `heath`, `grass`, `farmland`, `wetland`, `woodland`, `lupine`, `geothermal`, `urban`,
+`shore`, plus `none`) are visual groups for the game; edit the `material` column to regroup.
+The game colours each material from `materialColours` in `src/config.ts`.
+
+The pipeline fetches the raster in blocks of at most 4096 × 4096 pixels and caches them in
+`data/cache/lc-*.tif`. Background research on this and the other candidate sources is in
+[research/land-cover-roads-and-look.md](research/land-cover-roads-and-look.md).
+
+> Land cover: **Vistgerðakort Íslands © Náttúrufræðistofnun Íslands**, CC BY 4.0
+
+### Ground detail texture
+
+`pipeline/build_detail_textures.py` generates the game's only texture: four tileable greyscale
+patterns (clumps, grain, crags, streaks) in one 256×256 RGBA image, written gzip-compressed to
+`public/textures/detail.bin` (240 kB). It is procedural and deterministic (NumPy only), so it
+needs no external assets or licences. Rerun it after changing the patterns.
+
+## 1c. Roads: Vegagerðin
+
+| | |
+| --- | --- |
+| Datasets | **Vegakerfi** (the public road network, ÍST 120 data standard), WFS layer `gis:vegakerfi_ist120_2024_1`, about 13,000 km; **Vegir í náttúru Íslands** (the register of roads in nature, from the municipalities), `gis:vegirinatturuislands_2022_1` |
+| Publisher | Vegagerðin (Icelandic Road and Coastal Administration) |
+| Access | WFS 2.0 at `https://gagnaveita.vegagerdin.is/geoserver/gis/ows`, GeoJSON in ISN93 (EPSG:3057) |
+| Licence | **CC BY 4.0** ([terms](https://www.vegagerdin.is/vegagerdin/gagnasafn/vefthjonustur/terms-and-conditions)); the attribution names the datasets and the download date |
+
+`pipeline/roads/vegagerdin.json` holds:
+- the service details and the attribution;
+- the road **classes**: surface, width and corridor settings (`shoulder`, `cover`, `blend`,
+  `slope`, `wavelength`, `max_change`, `roadside`; see step 4);
+- the verge material (`roadside`);
+- ordered **rules** that map attributes to a class. The attributes used (confirmed against Vegagerðin's road register and design rules):
+
+- `VEGFLOKKUN`: 1 stofnvegur (main road), 2 tengivegur, 3 héraðsvegur, 4 landsvegur, 8 highland main road.
+- `VEGTEGUND`: the cross-section standard. A = divided, four or more lanes; B = 2+1 with a median;
+  C = two lanes (C7 and C8, 7–8 m); D = one lane (4 m); F0–F3 = tracks, from easy to very rough
+  (Regulation 260/2018).
+- `SLITLAG`: 10 bound (sealed), 13 chip seal, 14 asphalt, 15 concrete, 20 unbound, 21 gravel, 22 earth.
+- Widths (`BREIDD`) and speed limits are empty in the data, so the classes use design-standard
+  widths.
+
+The data's Z values are not usable as road heights: they are off by road-specific constants of
+up to hundreds of metres. Road heights therefore come from the DEM (step 4 below). Features are
+cached in `data/cache/roads-*.json`; delete these files to download fresh data.
+
+> Roads: **Road data © Vegagerðin (Icelandic Road and Coastal Administration)**, CC BY 4.0
+
+## 2. Running the pipeline
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -r pipeline/requirements.txt      # rasterio (bundles GDAL), numpy, pyproj, scipy
+.venv/Scripts/python pipeline/build_terrain.py pipeline/regions/hengill.json [--source PATH] [--cache DIR]
+```
+
+(On Linux and macOS, use `.venv/bin/...`.) The run replaces the region's output folder, prints
+the encoding and the tile counts, and checks that all neighbouring tiles share identical edge
+samples. Then run `npm test`, which checks that the mesh, the height sampler and the Rapier
+collider agree on the Hengill tiles.
+
+## 3. Region configuration
+
+```jsonc
+{
+  "name": "hengill",                       // output folder name, used by ?region=
+  "title": "Hengill & Hellisheiði",       // shown in the game
+  "source": {
+    "path": "/vsicurl/https://ftp.lmi.is/gisdata/raster/IslandsDEMv1.0_10x10m_isn2016_zmasl.tif",
+    "crs": "EPSG:8088",                    // optional override of the file's embedded CRS
+    "dataset": "...", "attribution": "...", "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/", "url": "https://dem.gis.is/"
+  },
+  "target_crs": "EPSG:8088",               // metric projected CRS used by the game
+  "center_lonlat": [-21.27, 64.055],       // or "bounds_lonlat": [west, south, east, north]
+  "size_m": [20480, 20480],                // rounded up to whole root tiles
+  "resolution_m": 10,                      // base-level sample spacing
+  "tile_cells": 128,                       // cells per tile edge (power of two)
+  "levels": 5,                             // pyramid levels: 10, 20, 40, 80, 160 m
+  "spawn_lonlat": [-21.42, 64.035],
+  "spawn_heading_deg": 40,                 // clockwise from north
+  "landcover": "landcover/vistgerdir.json", // optional, relative to pipeline/
+  "roads": "roads/vegagerdin.json",       // optional, relative to pipeline/
+  "flatten_roads": true,                  // default: rebuild road corridors (step 4)
+  "nodata": { "max_search_px": 4, "fallback_elevation_m": -20.0 },
+  "output": "public/terrain/hengill"
+}
+```
+
+**Adding a region:** copy a region file and change `name`, `title`, `center_lonlat` (or
+`bounds_lonlat`), `spawn_lonlat` and `output`. Run the pipeline and open
+`/?region=<name>`. No game code changes are needed. Choose a spawn point on gentle ground: a
+quick slope check with NumPy on the cached grid works well. A region of `tile_cells × 2^(levels-1)
+× resolution` metres (20.48 km by default) has exactly one root tile. Larger or non-square
+regions have several root tiles, which the game handles as a quadtree forest.
+
+## 4. Processing steps
+
+1. **Grid.** The region centre (or the bounds) is projected to `target_crs` and snapped to the
+   source pixel-centre lattice when the source is already in that CRS and resolution. The extent
+   is rounded up to whole root tiles. Samples are *points*: sample (i, j) lies at
+   `X = originX + i·res`, `Y = originY − j·res`.
+2. **Read and reproject** with `rasterio.warp.reproject` onto the base grid, plus a padding of
+   2^levels samples so that every pyramid level has an apron. The resampling is nearest when the
+   source and target lattices match exactly, otherwise bilinear (or average when coarsening).
+   Remote sources go through GDAL `/vsicurl/`.
+3. **Missing data.** Small gaps (≤ `max_search_px`) are interpolated with
+   `rasterio.fill.fillnodata`. Anything larger (open sea in ÍslandsDEM) is set to
+   `fallback_elevation_m`, which is −20 m by default: below the sea plane at 0 m, and deep enough
+   to avoid depth-buffer fighting with the water at long distances. Each tile records its
+   filled fraction in the manifest.
+4. **Roads** (if configured). The lines are fetched for the region, classified by the rules,
+   reprojected, joined where two sections of one class and name meet end to end, and simplified
+   (0.3 m). The DEM is often off around roads: embankments, ditches and cuttings are blurred
+   into the 10 m samples. So the **road corridors are rebuilt** in the base grid, one class at a
+   time, major roads first:
+   - **Profile.** Heights are sampled every 2.5 m along the centreline from the current grid,
+     which already holds the more major roads, so minor roads meet them at junctions. They are
+     fitted with a robust **Whittaker smoother**: least squares with a penalty on the second
+     difference.
+     - The class's `wavelength` sets the strength: bumps shorter than about 500 m are removed on
+       motorways, 300 m on paved roads and 70–100 m on tracks.
+     - The fit is reweighted iteratively. DEM points below the profile (ditches, gullies) count
+       less than points above it.
+     - Line ends are pinned to the grid.
+   - **Flat zone.** Every sample within half the width + `shoulder` + `cover` × sample spacing
+     takes the profile height. With cover = 1, every 10 m grid triangle the car can touch is
+     level across the road and follows the smooth profile.
+   - **Transition.** The corridor then blends back to the DEM over `blend` metres. For deep cuts
+     and high fills the blend widens to `slope` × the height change (an embankment slope of
+     1:2).
+   - **Overlaps.**
+     - Where corridors of one class overlap (switchbacks, parallel carriageways), the nearest
+       road decides.
+     - Samples in the flat zone of a more major road keep that road's surface.
+   - **Limit.** Where the profile is more than `max_change` (8 m; 2–2.5 m for tracks) from the
+     DEM at the centreline (bridges, gorges), the correction fades out, so the surface never
+     moves far from the official data.
+
+   On Hengill this changes about 68,000 samples, by 0.7 m on average.
+
+   Smoothness of the drivable level-0 surface along the roads, before and after, as the 95th
+   percentile of vertical curvature in 1/km (1000 ÷ vertical curve radius in m):
+
+   | Class | Before | After |
+   | --- | --- | --- |
+   | Trunk roads | 5.0 | 0.9 |
+   | 2+1 road | 5.3 | 1.3 |
+   | Paved roads | 13.7 | 2.0 |
+   | Tracks | 16–20 | 4–8 |
+
+   The cross slope is under 0.3 % on paved roads. Measure a region with `python pipeline/check_roads.py <region>`.
+
+   **Verges.** The step also returns a "roadside" field: negative within each class's `roadside`
+   width beyond the road edge (1.5–4 m) and on cut and fill slopes that changed by more than
+   1.5 m. In the land-cover step it turns those 5 m pixels into the `roadside.material`
+   (`gravel`), except for water, sea and urban areas, so main roads get gravel verges.
+
+   Every pyramid level is built from the rebuilt grid.
+5. **LOD pyramid.** Each level is the previous one filtered with a separable [1 2 1]/4 tent
+   filter and decimated by two. Level-L samples sit exactly on base-lattice points, so tile
+   corners line up across levels.
+6. **Encoding.** All levels share one encoding: `height = offset + value × scale`, where `offset`
+   is just below the minimum elevation and `scale` is the smallest of 0.01, 0.02, 0.05, 0.1 … 1 m
+   that fits the range in 0…65534. 65535 is reserved for nodata (the pipeline currently always
+   fills, so it is not used). Hengill gets 0.02 m steps; Reykjanes gets 0.01 m.
+7. **Land cover** (if configured; road verges from step 4 become gravel). The class raster is reprojected with nearest-neighbour onto a
+   lattice at half the base spacing (5 m) whose pixel centres include every base sample, and
+   mapped to material ids. Each level-*L* sample takes the **most common material in its
+   footprint** (a window of 2^(L+1)+1 fine pixels), so coarse levels show the dominant cover
+   instead of an aliased point sample. Boundary blending is left to the game.
+8. **Tiles.** See the format below. Edge samples are duplicated in both neighbours. The apron is
+   the neighbour's next sample (or edge-replicated at the region boundary).
+9. **Manifest and verification.** `manifest.json` is written, every tile is decoded again, and
+   the shared edges and aprons of all neighbouring tiles are compared for every layer.
+
+Negative elevations are supported throughout (in the encoding offset, the sea plane and the game
+logic). A future bathymetry raster, or a merged land and sea DEM, goes through the same steps.
+
+## 5. Output format (`public/terrain/<region>/`)
+
+```
+manifest.json
+roots/0_0.json              finer tile index for root (0, 0)
+0/0_0.bin … 0/15_15.bin     level 0 (10 m), 16 × 16 tiles
+1/…                         level 1 (20 m),  8 × 8
+…
+4/0_0.bin                   level 4 (160 m), 1 tile
+roads/0_0.bin               road lines of root tile (0, 0), if the region has roads
+```
+
+Tile files are `<level>/<x>_<y>.bin`. Here x counts tiles eastwards and y southwards from the
+region's north-west corner. A tile covers `n = tile_cells + 3` samples per edge (131 by default:
+the tile samples plus a one-sample apron on every side), row-major from north to south.
+
+**Tile file, format version 3 (unchanged binary layout):** a gzip stream (decoded in the browser with
+`DecompressionStream`; served as plain binary, so no server configuration is needed) containing:
+
+1. `n²` bytes: the low bytes of the predicted heights;
+2. `n²` bytes: their high bytes;
+3. `n²` bytes: material ids, only if `tiling.layers` includes `"material"`.
+
+The heights are `uint16` values passed through a 2D predictor before splitting into byte planes:
+each value is stored as `value − (left + up − upleft)` modulo 2^16 (row 0 uses its left
+neighbour, column 0 its upper neighbour). Splitting the bytes and predicting halves the
+compressed size. Decoding: `decodeTile()` in `src/terrain/heightGrid.ts`; encoding:
+`encode_tile()` in `pipeline/demtiles/writer.py`.
+
+A 20 km region is 341 tiles, about 6–7 MB with land cover (20 kB per tile; the format-1 tiles
+were 34 kB each without land cover).
+
+**Road files** (`roads/<x>_<y>.bin`, one per root tile with roads; 13–24 kB for the current
+regions): gzip of compact JSON:
+
+```json
+{"names": ["Hringvegur", …], "roads": [{"id": 3, "c": 1, "n": 0, "p": [x0, z0, dx1, dz1, …]}]}
+```
+
+`c` is the class index in `manifest.roads.classes` and `n` an index into `names` (−1 for none).
+`p` holds integer decimetres relative to the grid origin (x east, z south), delta coded. A road
+is stored whole in every root tile its bounding box overlaps; the game clips it per tile.
+Parsing: `parseRoadFile()` in `src/terrain/roads.ts`.
+
+`manifest.json` (fields used by the game):
+
+| Field | Meaning |
+| --- | --- |
+| `format`, `version` | `"hringurinn-terrain"`, `3` |
+| `name`, `title` | Region identifiers |
+| `crs.code`, `crs.proj4` | Projected CRS (EPSG code and PROJ string, used by proj4 in the browser) |
+| `source.*` | Dataset, attribution, licence, URL, file |
+| `grid.originX/Y` | Projected coordinates of the north-west sample |
+| `grid.resolution`, `cellsX/Y` | Base spacing (m) and region size in cells |
+| `grid.bounds`, `boundsLonLat` | Projected and geographic extent |
+| `tiling.tileCells`, `apron`, `levels`, `rootTilesX/Y`, `path` | Tile layout and URL template |
+| `tiling.layers` | `["height"]` or `["height", "material"]` |
+| `encoding.scale`, `offset`, `noData` | `uint16` → metres |
+| `encoding.compression`, `predictor` | `"gzip"`, `"2d"` |
+| `landcover` | `null`, or the land-cover dataset, attribution, licence and `materials` (names indexed by material id) |
+| `roads` | `null`/absent, or the road dataset, attribution, licence, `downloaded` date, `path`, `classes` (`name`, `surface`: paved/gravel/track, `width` in m) |
+| `elevation.min/max` | Range over all levels |
+| `seaLevel`, `fallbackElevation` | Sea plane height and the value used for missing data |
+| `spawn.x/y/elevation/headingDeg` | Spawn point in projected coordinates |
+| `roots` | `[x, y, minHeight, maxHeight, filledFraction, roads]` per available root. The last field indicates a road file. |
+| `tiling.rootPath` | Template for fetching each root index on demand |
+| Root index `tiles["<level>"]` | `[x, y, minHeight, maxHeight, filledFraction]` per tile (missing entries = no tile) |
+
+To change the format in an incompatible way, bump `FORMAT_VERSION` in
+`pipeline/demtiles/__init__.py` and the version check in `src/terrain/manifest.ts`.

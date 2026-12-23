@@ -1,0 +1,272 @@
+"""Build browser terrain assets for one world (a set of root tiles) or a single region.
+
+Usage:
+    python pipeline/build_terrain.py pipeline/regions/sw.json [--source PATH] [--cache DIR] [--keep-work]
+
+The world is processed one root tile (20.48 km by default) at a time, each with an overlap of
+`margin_cells` samples, so memory does not grow with the world. Every step that looks at
+neighbouring samples gives identical results where root tiles overlap, so tile edges and aprons
+match across root tiles (checked at the end). See docs/terrain-pipeline.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import shutil
+import sys
+import time
+import warnings
+from pathlib import Path
+
+import numpy as np
+from pyproj import CRS, Transformer
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from demtiles.config import load_region  # noqa: E402
+from demtiles.grid import build_grid  # noqa: E402
+from demtiles.landcover import fine_materials, load_landcover, material_pyramid  # noqa: E402
+from demtiles.pyramid import build_pyramid, downsample_mask  # noqa: E402
+from demtiles.roads import (  # noqa: E402
+    _densify,
+    apply_class,
+    apply_roadside,
+    bilinear,
+    class_touches,
+    fetched_on,
+    finish_roadside,
+    load_roads,
+    road_profile,
+    roads_manifest,
+    world_roads,
+    write_root_roads,
+)
+from demtiles.source import fill_missing, open_source, read_padded_grid  # noqa: E402
+from demtiles.writer import NODATA_CODE, prepare_output, verify_tiles, write_manifest, write_root_manifest, write_root_tiles  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# pyproj warns that PROJ strings are lossy; the manifest also carries the EPSG code.
+warnings.filterwarnings("ignore", message="You will likely lose important projection information")
+
+
+class Work:
+    """Per-root intermediate arrays (padded windows) in a work folder, so memory stays bounded."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        folder.mkdir(parents=True, exist_ok=True)
+
+    def path(self, rx: int, ry: int, name: str) -> Path:
+        return self.folder / f"r{rx}_{ry}-{name}.npy"
+
+    def save(self, rx: int, ry: int, name: str, a: np.ndarray) -> None:
+        np.save(self.path(rx, ry, name), a)
+
+    def load(self, rx: int, ry: int, name: str, mmap: bool = False) -> np.ndarray:
+        return np.load(self.path(rx, ry, name), mmap_mode="r" if mmap else None)
+
+
+def choose_encoding(lo: float, hi: float, scales: list[float]) -> tuple[float, float]:
+    offset = math.floor(lo) - 1.0
+    for scale in sorted(scales):
+        if (hi - offset) / scale <= NODATA_CODE - 1:
+            return scale, offset
+    raise ValueError(f"Elevation range {lo}..{hi} does not fit in 16 bits with scales {scales}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("region", help="Region (world) JSON file")
+    ap.add_argument("--source", help="Override the source raster path (e.g. a downloaded local copy)")
+    ap.add_argument("--cache", default=str(ROOT / "data" / "cache"), help="Directory for cached source windows")
+    ap.add_argument("--keep-work", action="store_true", help="Keep the intermediate per-root arrays")
+    args = ap.parse_args()
+
+    t0 = time.time()
+    cfg = load_region(args.region)
+    if args.source:
+        cfg.source.path = args.source
+    cache = Path(args.cache)
+    out_dir = (ROOT / cfg.output).resolve()
+    work = Work(cache / "work" / cfg.name)
+    pad = cfg.margin_cells
+    print(f"World '{cfg.name}' -> {out_dir}")
+
+    # ---- 1. Frame, root tiles, elevation windows ----------------------------------------------
+    env, ds = open_source(cfg.source.path)
+    try:
+        src_crs = CRS.from_user_input(cfg.source.crs) if cfg.source.crs else CRS.from_user_input(ds.crs)
+        print(f"  source: {ds.width}x{ds.height}, {ds.res[0]:g} m, {src_crs.name}, dtype {ds.dtypes[0]}")
+        frame = build_grid(cfg, src_crs, ds.transform, ds.res[0], (ds.height, ds.width))
+        if cfg.frame == "source":
+            rx0, ry0, rx1, ry1 = cfg.roots
+        else:
+            rx0, ry0, rx1, ry1 = 0, 0, frame.root_tiles_x - 1, frame.root_tiles_y - 1
+        roots = [(rx, ry) for ry in range(ry0, ry1 + 1) for rx in range(rx0, rx1 + 1)]
+        size = frame.root_cells * frame.resolution
+        bounds = (frame.origin_x + rx0 * size, frame.origin_y - (ry1 + 1) * size, frame.origin_x + (rx1 + 1) * size, frame.origin_y - ry0 * size)
+        print(f"  frame: origin ({frame.origin_x}, {frame.origin_y}), {frame.root_tiles_x}x{frame.root_tiles_y} root tiles of {size / 1000:g} km; "
+              f"building {len(roots)} root tiles x {rx0}..{rx1}, y {ry0}..{ry1} ({(bounds[2] - bounds[0]) / 1000:g} x {(bounds[3] - bounds[1]) / 1000:g} km)")
+        land: dict[tuple[int, int], bool] = {}
+        for rx, ry in roots:
+            rg = frame.root_grid(rx, ry)
+            raw = read_padded_grid(ds, rg, cache, src_crs, pad)
+            filled, missing = fill_missing(raw, cfg.fill_max_search_px, cfg.fallback_elevation_m)
+            work.save(rx, ry, "base", filled)
+            work.save(rx, ry, "missing", missing)
+            work.save(rx, ry, "cur", filled.astype(np.float64))
+            land[rx, ry] = not bool(missing.all())
+            print(f"  root {rx},{ry}: {100 * (1 - missing.mean()):.1f}% data")
+    finally:
+        ds.close()
+        env.__exit__(None, None, None)
+    if not any(land.values()):
+        raise RuntimeError("The world contains no elevation data. Check the root tiles and source.")
+
+    def root_of(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        rx = np.clip(np.floor((x - frame.origin_x) / size).astype(int), rx0, rx1)
+        ry = np.clip(np.floor((frame.origin_y - y) / size).astype(int), ry0, ry1)
+        return rx, ry
+
+    # ---- 2. Roads: world-level lines and profiles, corridors applied per root tile --------------
+    roads_cfg = None
+    roads: list = []
+    if cfg.roads:
+        roads_cfg = load_roads(Path(__file__).resolve().parent / cfg.roads)
+        roads = world_roads(roads_cfg, frame.crs, bounds, cache)
+        lengths = np.zeros(len(roads_cfg.classes))
+        for r in roads:
+            lengths[r.cls] += float(np.hypot(*np.diff(r.xy, axis=0).T).sum())
+        print("  roads: " + ", ".join(f"{c.name} {lengths[i] / 1000:.1f} km" for i, c in enumerate(roads_cfg.classes) if lengths[i] > 0))
+        for rx, ry in roots:
+            work.save(rx, ry, "locked", np.zeros(work.load(rx, ry, "base", True).shape, dtype=np.float32))
+            work.save(rx, ry, "roadside", np.full(work.load(rx, ry, "base", True).shape, 1e6, dtype=np.float32))
+        if cfg.flatten_roads:
+            res = frame.resolution
+            for ci, rc in enumerate(roads_cfg.classes):
+                members = [r for r in roads if r.cls == ci]
+                if not members:
+                    continue
+                tc = time.time()
+                # Sample the current surface (DEM + more major corridors) along whole lines.
+                dense = [_densify(r.xy, res / 4)[0] for r in members]
+                samples: list[np.ndarray] = []
+                if rc.flatten:
+                    pts = np.concatenate(dense)
+                    h = np.empty(len(pts))
+                    rxs, rys = root_of(pts[:, 0], pts[:, 1])
+                    for key in set(zip(rxs.tolist(), rys.tolist())):
+                        sel = (rxs == key[0]) & (rys == key[1])
+                        h[sel] = bilinear(work.load(*key, "cur", True), frame.root_grid(*key), pad, pts[sel, 0], pts[sel, 1])
+                    samples = np.split(h, np.cumsum([len(d) for d in dense])[:-1])
+                profiles = []
+                for k, r in enumerate(members):
+                    profiles.append(road_profile(rc, r, res, (lambda p, k=k: samples[k])))
+                touched = 0
+                for rx, ry in roots:
+                    rg = frame.root_grid(rx, ry)
+                    wb = (rg.origin_x - pad * res, rg.origin_y - (rg.cells_y + pad) * res, rg.origin_x + (rg.cells_x + pad) * res, rg.origin_y + pad * res)
+                    if not class_touches(profiles, wb):
+                        continue
+                    cur, locked, roadside = work.load(rx, ry, "cur"), work.load(rx, ry, "locked"), work.load(rx, ry, "roadside")
+                    apply_class(cur, locked, roadside, rg, pad, rc, profiles)
+                    work.save(rx, ry, "cur", cur)
+                    work.save(rx, ry, "locked", locked)
+                    work.save(rx, ry, "roadside", roadside)
+                    touched += 1
+                print(f"  corridors '{rc.name}': {len(members)} lines, {touched} root tiles, {time.time() - tc:.1f} s")
+        changed = total = 0
+        for rx, ry in roots:
+            base, cur, roadside = work.load(rx, ry, "base"), work.load(rx, ry, "cur"), work.load(rx, ry, "roadside")
+            finish_roadside(cur, base, roadside, roads_cfg.roadside_cut_fill_m)
+            work.save(rx, ry, "roadside", roadside)
+            d = np.abs(cur - base)[pad:-pad, pad:-pad]
+            changed += int((d > 0.05).sum())
+            total += float(d[d > 0.05].sum())
+        print(f"  road corridors: {changed} samples changed, mean |dh| {total / max(changed, 1):.2f} m")
+
+    # ---- 3. One encoding for the whole world ------------------------------------------------------
+    lo, hi = math.inf, -math.inf
+    for rx, ry in roots:
+        cur = work.load(rx, ry, "cur", True)
+        lo, hi = min(lo, float(cur.min())), max(hi, float(cur.max()))
+        del cur
+    if cfg.encoding:
+        scale, offset = float(cfg.encoding["scale"]), float(cfg.encoding["offset"])
+        if lo < offset or (hi - offset) / scale > NODATA_CODE - 1:
+            raise ValueError(f"Elevation range {lo:.1f}..{hi:.1f} does not fit the configured encoding")
+    else:
+        scale, offset = choose_encoding(lo, hi, cfg.height_scales)
+    print(f"  encoding: uint16, height = {offset} + value * {scale} (range {lo:.2f} .. {hi:.2f} m)")
+
+    # ---- 4. Tiles, land cover and road files per root tile -----------------------------------------
+    landcover = load_landcover(Path(__file__).resolve().parent / cfg.landcover) if cfg.landcover else None
+    prepare_output(out_dir)
+    root_entries = []
+    total_bytes = road_bytes = n_tiles = 0
+    elev_lo, elev_hi = math.inf, -math.inf
+    lc_counts = np.zeros(len(landcover.materials)) if landcover else None
+    for rx, ry in roots:
+        if not land[rx, ry]:
+            continue  # open sea: nothing to write
+        tr = time.time()
+        rg = frame.root_grid(rx, ry)
+        cur = work.load(rx, ry, "cur").astype(np.float32)
+        missing = work.load(rx, ry, "missing")
+        pyramid = build_pyramid(cur, frame.levels)
+        masks = downsample_mask(missing, frame.levels)
+        materials = None
+        if landcover:
+            fine = fine_materials(landcover, rg, pad, cache, frame)
+            if roads_cfg and roads_cfg.roadside_material:
+                names = landcover.materials
+                apply_roadside(fine, work.load(rx, ry, "roadside"), names.index(roads_cfg.roadside_material), [names.index(k) for k in roads_cfg.roadside_keep if k in names])
+            core = fine[2 * pad : -2 * pad, 2 * pad : -2 * pad]
+            lc_counts += np.bincount(core.ravel(), minlength=len(landcover.materials))
+            materials = material_pyramid(fine, frame.levels, len(landcover.materials))
+            del fine, core
+        tiles, nbytes = write_root_tiles(frame, rx, ry, pyramid, masks, pad, out_dir, scale, offset, cfg.fallback_elevation_m, materials)
+        if not tiles:
+            print(f"  root {rx},{ry}: open sea, no tiles")
+            continue
+        has_roads = write_root_roads(roads, frame, rx, ry, out_dir) if roads else 0
+        write_root_manifest(out_dir, rx, ry, tiles)
+        top = tiles[str(frame.levels - 1)][0]
+        filled_frac = top[4]
+        lmin = min(e[2] for v in tiles.values() for e in v)
+        lmax = max(e[3] for v in tiles.values() for e in v)
+        elev_lo, elev_hi = min(elev_lo, lmin), max(elev_hi, lmax)
+        root_entries.append([rx, ry, top[2], top[3], filled_frac, 1 if has_roads else 0])
+        count = sum(len(v) for v in tiles.values())
+        n_tiles += count
+        total_bytes += nbytes
+        road_bytes += has_roads
+        print(f"  root {rx},{ry}: {count} tiles, {nbytes / 1e6:.1f} MB, roads {has_roads / 1e3:.0f} kB, {time.time() - tr:.1f} s")
+
+    if lc_counts is not None and lc_counts.sum() > 0:
+        c = lc_counts / lc_counts.sum()
+        print("  land cover: " + ", ".join(f"{landcover.materials[m]} {c[m] * 100:.1f}%" for m in np.argsort(-c) if c[m] >= 0.001))
+
+    # ---- 5. Spawn, manifest, verification ---------------------------------------------------------
+    to_proj = Transformer.from_crs("EPSG:4326", frame.crs, always_xy=True)
+    sx, sy = to_proj.transform(*cfg.spawn_lonlat) if cfg.spawn_lonlat else ((bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2)
+    if not (bounds[0] <= sx <= bounds[2] and bounds[1] <= sy <= bounds[3]):
+        raise ValueError("spawn_lonlat lies outside the world")
+    srx, sry = root_of(np.array([sx]), np.array([sy]))
+    key = (int(srx[0]), int(sry[0]))
+    sh = float(bilinear(work.load(*key, "cur", True), frame.root_grid(*key), pad, np.array([sx]), np.array([sy]))[0])
+    spawn = {"x": round(sx, 2), "y": round(sy, 2), "elevation": round(sh, 2), "headingDeg": cfg.spawn_heading_deg}
+    roads_info = roads_manifest(roads_cfg, fetched_on(roads_cfg, cache)) if roads_cfg else None
+    manifest = write_manifest(cfg, frame, bounds, (scale, offset), (elev_lo, elev_hi), root_entries, spawn, out_dir, landcover, roads_info)
+    verify_tiles(out_dir, manifest)
+    if not args.keep_work:
+        shutil.rmtree(work.folder, ignore_errors=True)
+    files = sum(1 for p in out_dir.rglob("*") if p.is_file())
+    print(f"Done: {len(root_entries)} root tiles, {n_tiles} tiles, {total_bytes / 1e6:.1f} MB tiles + {road_bytes / 1e3:.0f} kB roads, "
+          f"{files} files, spawn {spawn}, {time.time() - t0:.1f} s")
+
+
+if __name__ == "__main__":
+    main()
