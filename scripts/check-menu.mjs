@@ -16,7 +16,7 @@ for (const [w, h] of [[1280, 720], [820, 600]]) {
     await page.screenshot({ path: `${out}/ui-10-settings-sound.png` });
     await page.$$eval('input[type=range]', (els) => {
       const set = (e, v) => { e.value = String(v); e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); };
-      set(els[3], 2); set(els[4], 0.5); set(els[5], 0.25); set(els[6], 0.4);
+      const n = els.length; set(els[n - 4], 2); set(els[n - 3], 0.5); set(els[n - 2], 0.25); set(els[n - 1], 0.4); // mouse sensitivity, then the volumes
     });
     console.log(JSON.stringify(await page.evaluate(() => { const s = window.app.settings.values; return { sens: s.mouseSensitivity, vol: s.volume, fx: s.effectsVolume, radio: s.radioVolume, saved: localStorage.getItem('hringurinn.settings.v1') }; })));
     await page.click('button.menu-btn:text-matches("^(Back|Til baka)$")');
