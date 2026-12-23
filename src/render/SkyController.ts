@@ -96,6 +96,8 @@ export class SkyController {
   weather: Weather = 'clear';
   /** Grip multiplier for the weather (wet or snowy ground). */
   grip = 1;
+  /** How wet the ground looks, 0–1 (-1 until the first weather is set: no gradual start). */
+  wet = -1;
   /** Sun elevation in degrees (for the HUD and tests). */
   elevation = 0;
 
@@ -161,6 +163,15 @@ export class SkyController {
 
   update(dt: number, camera: THREE.PerspectiveCamera, viewportHeight: number): void {
     this.time += dt;
+    // The ground gets wet quickly in rain and dries slowly after it.
+    const w = config.sky.wet;
+    const target = w.level[this.weather] ?? 0;
+    if (this.wet < 0) this.wet = target;
+    else if (this.wet !== target) {
+      const rate = dt / (target > this.wet ? w.wetSeconds : w.drySeconds);
+      this.wet = target > this.wet ? Math.min(target, this.wet + rate) : Math.max(target, this.wet - rate);
+    }
+    this.env.atmosphere.uniforms.uWet.value = this.wet;
     if (this.precipitation.visible) {
       const m = this.precipitationMaterial.uniforms;
       m.uTime.value = this.time;

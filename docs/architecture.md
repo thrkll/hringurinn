@@ -254,7 +254,9 @@ below 18°) and twilight (below 4°). A sun higher than 30° is dimmed so flat g
 brightness the palette was tuned for. Weather scales the sun and sky light, mixes the haze to grey
 and multiplies its density (fog ×14); rain and snow are one 7,000-point cloud wrapping around the
 camera, moved entirely in the vertex shader (one draw call, no CPU work per frame). Grip ×0.85 in
-rain, ×0.6 in snow. Applied when the setting changes and once a minute in real-time mode; the
+rain, ×0.6 in snow. Wet ground: a shared `uWet` uniform (0–1) rises in about 10 s of rain and
+falls over about 90 s after it. Roads darken, apart from their markings, and get a sky sheen at
+grazing angles. The ground darkens a little (`config.sky.wet`). Applied when the setting changes and once a minute in real-time mode; the
 browser scripts pin `?time=16`. No northern lights: midsummer nights are bright.
 
 **Finding your way.** `PlaceGuide.ts` checks a few times a second which place from `places.json`

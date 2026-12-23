@@ -46,6 +46,10 @@ export function createTerrainMaterial(atmosphere: Atmosphere, renderer: THREE.We
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   material.onBeforeCompile = (shader) => {
     atmosphere.patchShader(shader); // declares vHazeWorld (world position)
+    // Wet ground after rain (SkyController), darker; also without detail.
+    shader.fragmentShader = patchChunks(shader.fragmentShader, [
+      ['#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ndiffuseColor.rgb *= mix(1.0, uWetGround, uWet);'],
+    ]);
     if (d.strength <= 0) return; // detail off (low quality): no extra shader work
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = patchChunks(shader.vertexShader, [

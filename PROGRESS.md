@@ -376,8 +376,8 @@ effort and value).
 - Northern lights skipped: midsummer has no dark night; they belong with a winter season.
 - Browser: 13:00, 21:00, 23:30 clear, rain, fog, snow all at 60 FPS (vsync) with a clean console.
   Unit test for the sun path (noon 49° south, midnight −2.6° north, 18:00 in the west).
-  Screenshot grid `docs/screenshots/task8b-sky.jpg`. Not done: wet-road look (darker, shinier
-  asphalt) and wind affecting the car.
+  Screenshot grid `docs/screenshots/task8b-sky.jpg`. Wet-road look added after the report (see
+  Task 9). Not done: wind affecting the car.
 
 ## Task 9: testing the whole game (done)
 
@@ -425,6 +425,16 @@ Each wall vertex carries a small `facade` attribute (4 floats), and a unit test 
 in Hveragerði is unchanged within the timer's noise (2.3–2.7 ms with and without windows).
 The route and buildings-check pass, and the console is clean.
 Image: `docs/screenshots/windows-before-after.jpg`.
+
+**Wet roads, after the report.** Rain makes the ground wet over about 10 s, and it dries over
+about 90 s after the rain stops (`config.sky.wet`; fog and snow make it slightly damp):
+- asphalt and gravel turn darker and slightly blue, while the markings stay bright;
+- a sheen of the sky colour shows at grazing angles, so the road ahead looks wet;
+- the ground darkens by 16 %.
+
+It works at Low quality as well (that patch does not depend on ground detail). One shared uniform,
+no extra pass. Image: `docs/screenshots/wet-roads.jpg`. Checks pass: test, smoke, and a clean
+console at High and Low.
 
 **Regression checks** (all pass, console clean): `npm test` (59), typecheck, smoke,
 `radio-check` (7 live stations), `radio-check --offline`, `water-check`; earlier tonight

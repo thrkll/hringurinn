@@ -20,7 +20,7 @@ with the dev server running: `npm run smoke`, `npm run test:ground` / `test:rock
 | 6 | Buildings | OSM footprints (2,124 in Hengill), solid, drawn to 3 km; windows from a shader pattern (added this morning) |
 | 7 | Car health | Impact damage → smoke → fire → explosion → respawn on the nearest road |
 | 8 | Radio | RÚV Rás 1, Rás 2, Rondó; Bylgjan, Létt Bylgjan, FM957, X977: all verified playing; offline handled |
-| 8b | Exploration | Water depth and wading (the Pajero fords 70 cm), soft map edge, spray and dust, minimap, place names and discoveries, saved position, time of day and weather, `docs/IDEAS.md` |
+| 8b | Exploration | Water depth and wading (the Pajero fords 70 cm), soft map edge, spray and dust, minimap, place names and discoveries, saved position, time of day and weather (wet roads added this morning), `docs/IDEAS.md` |
 | 9 | Testing | Route repeated, every car, a 12-minute soak (no leak), CPU 4× slower, small and phone screens, first-player review: 2 serious issues fixed |
 | 10 | Scaling plan | `docs/ICELAND_SCALING_PLAN.md`: ~2–2.5 GB for the country, about $0–15 a month up to 10 k players on R2 |
 
@@ -38,7 +38,7 @@ with the dev server running: `npm run smoke`, `npm run test:ground` / `test:rock
 Screenshots: [before/after](docs/screenshots/final-before-after.jpg),
 [time and weather](docs/screenshots/task8b-sky.jpg), [wading](docs/screenshots/task8b-wading.jpg),
 [place name](docs/screenshots/task8b-place.jpg), [minimap](docs/screenshots/task8b-map.jpg),
-[windows](docs/screenshots/windows-before-after.jpg).
+[windows](docs/screenshots/windows-before-after.jpg), [wet roads](docs/screenshots/wet-roads.jpg).
 
 ## Decisions you may disagree with
 

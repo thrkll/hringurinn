@@ -21,6 +21,9 @@ uniform vec3 uSunDir;
 uniform float uHazeDensity;
 uniform float uHazeFalloff;
 uniform float uViewDistance;
+uniform float uWet;
+uniform vec3 uWetRoad;
+uniform float uWetGround;
 `;
 
 const GLSL_FUNCTIONS = /* glsl */ `
@@ -63,6 +66,10 @@ export class Atmosphere {
     uHazeDensity: { value: config.render.atmosphere.density },
     uHazeFalloff: { value: 1 / config.render.atmosphere.heightScale },
     uViewDistance: { value: config.render.renderDistance },
+    /** How wet the ground is, 0–1 (SkyController): darker roads and ground after rain. */
+    uWet: { value: 0 },
+    uWetRoad: { value: srgb(config.sky.wet.road) },
+    uWetGround: { value: config.sky.wet.ground },
   };
   readonly sky: THREE.Mesh;
 

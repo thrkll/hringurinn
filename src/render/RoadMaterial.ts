@@ -101,6 +101,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
           float onShoulder = smoothstep(hw - 0.5 * fa, hw + 0.5 * fa, aa) * step(0.01, shoulder);
           vec3 shoulderCol = uShoulder * (1.0 + 0.5 * grain);
           vec3 col;
+          float mark = 0.0; // painted markings (they stay brighter when wet)
           int surface = int(rc.y + 0.5);
           if (surface == 0) {
             // Wheel tracks polished slightly lighter, two per carriageway half.
@@ -120,6 +121,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             }
             m *= smoothstep(3.0, 9.0, vRoad.z); // no markings inside junctions
             col = mix(col, uMarking, 0.9 * m);
+            mark = m;
           } else if (surface == 1) {
             // Compacted wheel tracks (two lanes on wide roads, one on narrow ones).
             float t1 = hw > 2.5 ? 0.3 * hw : 0.45 * hw;
@@ -132,6 +134,10 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             alpha *= mix(0.25, 0.85, rut);
           }
           diffuseColor.rgb = mix(col, shoulderCol, onShoulder);
+          // Wet: darker, and at grazing angles a sheen of the sky (Fresnel-like).
+          diffuseColor.rgb *= mix(vec3(1.0), uWetRoad, uWet * (1.0 - 0.7 * mark));
+          float graze = 1.0 - abs(normalize(cameraPosition - vHazeWorld).y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uHaze, uWet * 0.5 * pow(graze, 8.0));
           diffuseColor.a = alpha;
         }`,
       ],

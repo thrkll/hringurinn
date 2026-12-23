@@ -429,6 +429,17 @@ export const config = {
     } as Record<string, { sun: number; skyLight: number; haze: number[]; hazeMix: number; density: number; sunDisc: number }>,
     /** Grip multiplier by weather (wet and snowy ground). */
     grip: { clear: 1, cloudy: 1, fog: 0.97, rain: 0.85, snow: 0.6 } as Record<string, number>,
+    /**
+     * Wet look: how wet each weather makes the ground (0–1), the colour factor on roads and on the
+     * ground when fully wet, and how long getting wet and drying take (seconds, roughly).
+     */
+    wet: {
+      level: { clear: 0, cloudy: 0, fog: 0.3, rain: 1, snow: 0.3 } as Record<string, number>,
+      road: [0.6, 0.62, 0.66],
+      ground: 0.84,
+      wetSeconds: 10,
+      drySeconds: 90,
+    },
     precipitation: {
       count: 7000,
       /** Edge of the box around the camera (metres). */
