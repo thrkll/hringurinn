@@ -379,7 +379,69 @@ effort and value).
   Screenshot grid `docs/screenshots/task8b-sky.jpg`. Not done: wet-road look (darker, shinier
   asphalt) and wind affecting the car.
 
-## Decisions
+## Task 9: testing the whole game (done)
+
+**Baseline route again** (production build, High, 1280×720, headless Edge on the RX 580; `?time=16`):
+
+| Metric | Task 1 | After task 5 | Final |
+| --- | --- | --- | --- |
+| Load to driving / settled | 1.3 / 2.1 s | 1.2 / 1.9 s | 1.3 / 1.9 s |
+| Download at start / after route | 5.7 / 9.1 MB | 5.7 / 9.1 MB | 5.8 / 9.2 MB |
+| FPS (vsync) / worst p99 frame | 59.9 / 16.8 ms | 59.9 / 16.9 ms | 59.9 / 16.8 ms |
+| CPU per frame | 1.30 ms | 1.77 ms | 1.52–1.55 ms |
+| GPU per frame | 1.85 ms | 2.33 ms | 2.0–3.2 ms (two runs; the GPU timer is noisy) |
+| Draw calls (max) / triangles | 63 / 1.32 M | 75 / 1.46 M | 102–116 / 1.48–1.61 M |
+| JS heap | ≤ 16 MB | ≤ 21 MB | ≤ 22 MB |
+
+The draw calls come mostly from buildings (one mesh per 512 m cell; 116 → 87 with buildings
+limited to 500 m) plus rocks and trees. The spawn's one-frame hitch (67–84 ms) was there in
+task 1 too. Images: `docs/screenshots/final-before-after.jpg`; figures `docs/perf/route-final.json`.
+Fix found here: the four effect point clouds drew even when empty; now they skip their draw call.
+
+**Regression checks** (all pass, console clean): `npm test` (59), typecheck, smoke,
+`radio-check` (7 live stations), `radio-check --offline`, `water-check`; earlier tonight
+`ground-test`, `rocks-check`, `buildings-check`, `check-cars` per task.
+
+**Long drive for leaks** (`node scripts/soak.mjs`, 12 min, production build): full throttle,
+a jump to a new spot of the region every 20 s and a car switch every minute. The JS heap rose from
+80 to ~110 MB in the first 5 minutes while the six car models were loaded and cached (textures
+3 → 6), then stayed flat at 101–131 MB (first half 106, second half 118 average, no trend after
+minute 5); geometries 96–243 with no trend; 60 FPS throughout; console clean. No leak found.
+(The heap here is the precise figure, `--enable-precise-memory-info`; the route script's
+≤ 22 MB is Chrome's coarse bucketed value, so the two do not compare.)
+
+**Slow device** (`node scripts/slow-device.mjs`, 1366×768, production build):
+
+| Condition | Driving after | FPS | Frame p99 | Main-thread CPU per frame |
+| --- | --- | --- | --- | --- |
+| Normal | 1.1 s | 59.9 | 16.8 ms | 1.7 ms |
+| CPU 4× slower | 2.4 s | 57.5 | 33.4 ms | 7.2 ms |
+| CPU 4× + 10 Mbit/s, 60 ms | 5.9 s | 59.0 | 33.4 ms | 7.1 ms |
+
+Auto quality stays on High because it measures the GPU, which DevTools cannot throttle.
+
+**Ground test** changed with the new spawn: its legs now use fixed points (the old off-road spawn
+and the trunk road near it), so they compare with task 2; all cars pass. On the new route the
+Tesla at 195–231 km/h dipped 2–3 cm into the drawn road for a moment when crossing road edges
+(the 3 cm road lift eases in): a known trade-off from task 2, invisible at normal speeds.
+
+**Could not be tested here:** a real integrated laptop GPU (only the RX 580; GPU time leaves
+~5× headroom at High), Firefox and Safari (only Edge/Chromium), a real phone or touch (no touch
+controls exist), a physical gamepad, hearing the sound (levels checked with an analyser only),
+sessions longer than 12 minutes, and losing the network in the middle of a drive.
+
+**First-time player review** (fresh browser, 1280×720, 800×450, 390×844 phone portrait):
+- *Most serious, fixed:* at 800×450 the long attribution lay over the menu's **Back button**,
+  so a new player could not leave Cars, Settings or Controls. The menu now stacks above the
+  footer, and short or narrow screens hide the attribution while the menu is open (it stays in
+  Credits and the HUD).
+- *Fixed:* the first drive started 600 m off-road on moss, where the Polo stalls on hummocks
+  within seconds. The Hengill spawn is now on Hringvegur over Hellisheiði, heading to Hveragerði,
+  in the right-hand lane. Road resets use the right lane too.
+- Fine: loads in 1.2–1.7 s, a clear Drive button, the key hint bar, readable cards and settings.
+- Not fixed, noted: no touch controls on phones (see IDEAS); on a phone the HUD, map, hint and
+  attribution take a lot of the screen; the Polo off-road is hard (by design: B gets you back).
+
 
 - Initialised git myself (the owner asked for a branch and commits; there was no repository).
   Original Sketchfab downloads in the project root stay out of git (`.gitignore`).

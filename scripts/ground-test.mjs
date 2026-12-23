@@ -122,18 +122,25 @@ async function leg(name, setup, seconds, keys = ['KeyW']) {
   await page.screenshot({ path: `test-results/sink-${car}-${name}.png` });
 }
 
-await leg('spawn-offroad', () => {}, 10, ['KeyW']);
-// A long straight on a main road: the longest trunk segment loaded near the spawn.
+// Off-road on moss at Hellisheiði (the region's first spawn point; the spawn is now on the road).
+await leg('spawn-offroad', () => {
+  const a = window.app;
+  a.placeVehicle(a.geo.localX(2581755.65), a.geo.localZ(194684.34), (40 * Math.PI) / 180);
+}, 10, ['KeyW']);
+// A long straight on a main road: the longest trunk segment within 3 km of a fixed point on
+// Hellisheiði (the region's first spawn point), so every run drives the same stretch.
 await leg('trunk-road', async () => {
   const a = window.app;
   const R = a.roads;
-  R.update(a.currPos.x, a.currPos.z, 20000);
+  const px = a.geo.localX(2581755.65), pz = a.geo.localZ(194684.34);
+  R.update(px, pz, 20000);
   await R.idle();
   let best = -1;
   let bestLen = 0;
   for (let s = 0; s < R.segRoad.length; s++) {
     const cls = R.classes[R.roadCls[R.segRoad[s]]]?.name;
     if (cls !== 'trunk' && cls !== 'trunk_wide') continue;
+    if (Math.hypot(R.ax[s] - R.offsetX - px, R.az[s] - R.offsetZ - pz) > 3000) continue;
     const len = Math.hypot(R.bx[s] - R.ax[s], R.bz[s] - R.az[s]);
     if (len > bestLen) {
       bestLen = len;
