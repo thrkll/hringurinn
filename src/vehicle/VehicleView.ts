@@ -12,11 +12,6 @@ export class VehicleView {
   private readonly spin: THREE.Group[] = [];
 
   async load(id: CarId): Promise<void> {
-    if (id === 'volvo') {
-      const { loadEstate } = await import('./estate.ts');
-      this.fitModel(await loadEstate(), id);
-      return;
-    }
     const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${import.meta.env.BASE_URL}models/${id}.glb`);
     this.fitModel(scene, id);
   }
@@ -72,7 +67,8 @@ export class VehicleView {
     };
     for (const part of scene.children) {
       if (!(part instanceof THREE.Mesh)) continue;
-      const geometry = part.geometry;
+      // A copy: the compressed file can share one geometry between parts (identical wheels).
+      const geometry = part.geometry.clone();
       const pos = geometry.getAttribute('position');
       const decoded = new THREE.Float32BufferAttribute(new Float32Array(pos.count * 3), 3);
       for (let j = 0; j < pos.count; j++) decoded.setXYZ(j, pos.getX(j), pos.getY(j), pos.getZ(j));
@@ -90,6 +86,24 @@ export class VehicleView {
       mesh.scale.copy(scales[i]);
       (part.name.startsWith('wheel') ? this.spin : this.wheels)[i].add(mesh);
     }
+    this.addUnderbody(body, v);
+  }
+
+  /** Closes the body from below between the wheels (see config.vehicle.underbody). */
+  private addUnderbody(body: THREE.Group, v: (typeof cars)[CarId]): void {
+    const u = config.vehicle.underbody;
+    this.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(body);
+    const halfWidth = v.wheelX - v.wheelWidth / 2 - u.wheelInset;
+    const length = box.max.z - box.min.z - 2 * u.endInset;
+    if (halfWidth <= 0 || length <= 0) return;
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(2 * halfWidth, length).rotateX(-Math.PI / 2),
+      new THREE.MeshLambertMaterial({ color: u.colour, side: THREE.DoubleSide }),
+    );
+    floor.name = 'underbody';
+    floor.position.set(0, box.min.y + u.lift, (box.min.z + box.max.z) / 2);
+    this.root.add(floor);
   }
 
   /** Burnt-out look after an explosion: body and trim darkened (lights and glass too). */

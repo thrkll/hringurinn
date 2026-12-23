@@ -214,9 +214,9 @@ Regenerate with `node scripts/prepare-suzuki.mjs suzuki_grand_vitara_mk2_2005-20
 
 [1996 Volvo 850 Estate](https://sketchfab.com/3d-models/1996-volvo-850-estate-465b48cfb4724f2282129a0be1ea4722)
 by ActsOfDoge, [Sketchfab Standard](https://sketchfab.com/licenses).
-The steel-blue exterior and animated wheels are integrated into the game. Keep the licensed
-source private and do not distribute the model separately. Rebuild the game geometry with
-`node scripts/prepare-volvo.mjs 1996_volvo_850_estate.glb` from your licensed copy.
+The steel-blue exterior and animated wheels are used with the owner's permission. Keep the
+licensed source private. Rebuild `public/models/volvo.glb` with `node scripts/prepare-car.mjs volvo`
+from your licensed copy.
 
 [Dacia Duster Low Poly](https://sketchfab.com/3d-models/dacia-duster-low-poly-ea275644cd634593b6a97eacf0ede405)
 by Danut_Stanciu,

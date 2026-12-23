@@ -1,7 +1,8 @@
 // 2023 Tesla Model S Plaid by twr422, CC BY 4.0:
 // https://sketchfab.com/3d-models/2023-tesla-model-s-plaid-2f23bc6da9d84630997ae3927469b5ca
 // Already in metres with +z forward and +x left (the chassis frame). The cabin, shadow plane,
-// number plates and inner glass are dropped; colours replace the textures; ~210k → ~45k triangles.
+// number plates and inner glass are dropped (the rear window, Trunk_Body_Glass, is kept: an
+// unanchored pattern once dropped it and left a hole into the empty boot); colours replace the textures; ~210k → ~45k triangles.
 import { Matrix4 } from 'three';
 
 const corner = { LF: 'FL', RF: 'FR', LB: 'BL', RB: 'BR' };
@@ -10,7 +11,7 @@ export default {
   input: '2023_tesla_model_s_plaid.glb',
   frame: new Matrix4(),
   include: (path) =>
-    !/CarShadow|_Internal|_Stents|Body_Cloth|Body_Leather|_Leather|Body_Int|SeatBack|Body_Plate|Trunk_Body_Plate|Body_Glass|Logo_Glass|\/[^/]*\uFFFD/.test(path) &&
+    !/CarShadow|_Internal|_Stents|Body_Cloth|Body_Leather|_Leather|Body_Int|SeatBack|Body_Plate|Trunk_Body_Plate|(?:^|\/)Body_Glass|Logo_Glass|\/[^/]*\uFFFD/.test(path) &&
     !/[^\x20-\x7E]/.test(path.split('/').slice(-2).join('/')),
   classify({ matName, path }) {
     const wheel = /Wheel_(LF|RF|LB|RB)_([A-Za-z]+)/.exec(path.split('/').slice(-2).join('/'));

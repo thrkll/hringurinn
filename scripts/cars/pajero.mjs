@@ -2,11 +2,12 @@
 // https://sketchfab.com/3d-models/mitsubishi-pajero-mk4-2006-2021-c21994c767b34212b5ad8bcb80bb7ffb
 // A game-mod model with alternative parts (race/wide bumpers, engines, suspensions) laid out
 // around the car: only the standard road configuration is kept. The model has no textures and
-// grey materials, so colours come from the material names. It supplies rims only: tyres
+// grey materials, so colours come from the material names. The sunroof glass is the tinted
+// (toner) copy: the plain one is modelled in the open position, floating above the roof. It supplies rims only: tyres
 // (265/65 R17, 0.78 m) are generated.
 import { Matrix4 } from 'three';
 
-const skip = /toner|_race|_wide|_OLD|antichrome|zashit|bumper_b_F|hood_b|Camera|_EV\b|turbo|intake|torsionbeam|carpet|seats|steering|tierod|wishbone|upperarm|trailingarm|toelink|swaybar|subframe|strut|spring|shock|radsupport|radiator|radfan|podfilter|lowerarm|transmission|transfercase|bottom|engine|exhaust|logo|pajerik_wheel2|hub_|panoramic_glass(?!_toner)|torpedka1-material$|halfshaft|fueltank|diff_|sunviser|driveshaft|vivace_mechanical/;
+const skip = /(?<!panoramic_glass_)toner|panoramic_glass(?!_toner)|_race|_wide|_OLD|antichrome|zashit|bumper_b_F|hood_b|Camera|_EV\b|turbo|intake|torsionbeam|carpet|seats|steering|tierod|wishbone|upperarm|trailingarm|toelink|swaybar|subframe|strut|spring|shock|radsupport|radiator|radfan|podfilter|lowerarm|transmission|transfercase|engine|exhaust|logo|pajerik_wheel2|hub_|halfshaft|fueltank|diff_|sunviser|driveshaft|vivace_mechanical/;
 const centres = { FL: [0.79, 0.36, 1.36], FR: [-0.79, 0.36, 1.36], BL: [0.79, 0.36, -1.33], BR: [-0.79, 0.36, -1.33] };
 export default {
   id: 'pajero',

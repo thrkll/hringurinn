@@ -607,6 +607,12 @@ export const config = {
   vehicle: {
     /** Driver added to each car's kerb weight (kg). */
     driverKg: 75,
+    /**
+     * Car models (src/vehicle/VehicleView.ts): a dark underbody panel closes the body shell from
+     * below (the models have none), so gaps between panels never show the ground through the car.
+     * Height above the lowest point of the body, inset from the wheels and from the car's ends (m).
+     */
+    underbody: { colour: 0x1b1c1e, lift: 0.06, wheelInset: 0.04, endInset: 0.3 },
     wheelY: -0.12,
     suspensionRestLength: 0.36,
     suspensionCompression: 4.5,

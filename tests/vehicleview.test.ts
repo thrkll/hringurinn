@@ -7,8 +7,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { cars } from '../src/config.ts';
 import { VehicleView } from '../src/vehicle/VehicleView.ts';
 
-// The Volvo is built from estate.ts, not a GLB; Duster and Pajero have no separate calipers.
-for (const id of ['polo', 'suzuki', 'duster', 'tesla', 'pajero'] as const) {
+// Duster, Volvo and Pajero have no separate calipers.
+for (const id of ['polo', 'suzuki', 'volvo', 'duster', 'tesla', 'pajero'] as const) {
   test(`${id} tyres fit the physics axles and calipers steer without spinning`, async () => {
     const bytes = readFileSync(new URL(`../public/models/${id}.glb`, import.meta.url));
     // Node has no image decoder: textured parts (the Duster body) get empty textures.
@@ -27,7 +27,7 @@ for (const id of ['polo', 'suzuki', 'duster', 'tesla', 'pajero'] as const) {
       assert.equal(tyre.parent!.parent, pivot);
       const bounds = new Box3().setFromObject(tyre, true);
       const size = bounds.getSize(new Vector3());
-      assert.ok(Math.abs(size.y - 2 * v.wheelRadius) < 1e-5);
+      assert.ok(Math.abs(size.y - 2 * v.wheelRadius) < 1e-5, `tyre height ${size.y} vs ${2 * v.wheelRadius}`);
       assert.ok(Math.abs(size.x - v.wheelWidth) < 1e-5);
       assert.ok(bounds.getCenter(new Vector3()).distanceTo(pivot.position) < 1e-5);
       assert.equal(pivot.position.x, id[1] === 'L' ? v.wheelX : -v.wheelX);
