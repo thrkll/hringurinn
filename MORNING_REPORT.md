@@ -56,6 +56,9 @@ Screenshots: [before/after](docs/screenshots/final-before-after.jpg),
 - **OSM for buildings and place names** (ODbL share-alike applies to `buildings.json` and
   `places.json`). There are no official footprints; the official place-name database is richer
   and the next step.
+- **Town ground is now lawn-green** instead of car-park grey (Hveragerði is mostly gardens). The
+  same land-cover class also covers industrial yards, which may now look too green. One config
+  line to revert.
 - **Lake depth is estimated** from the distance to the shore (the DEM gives the water surface),
   and cars ride on the surface. Wading depths are estimates.
 

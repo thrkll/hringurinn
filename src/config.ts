@@ -110,7 +110,8 @@ export const config = {
     woodland: [[0.24, 0.38, 0.18], [0.29, 0.42, 0.2]],
     lupine: [[0.37, 0.46, 0.31], [0.46, 0.41, 0.58]],
     geothermal: [[0.72, 0.6, 0.42], [0.8, 0.74, 0.64]],
-    urban: [[0.56, 0.56, 0.54], [0.49, 0.5, 0.49]],
+    // Towns: lawns and gardens between the (mostly unmapped) streets and yards, so grey-green to grey.
+    urban: [[0.45, 0.53, 0.34], [0.54, 0.54, 0.52]],
     shore: [[0.34, 0.33, 0.29], [0.41, 0.39, 0.33]],
   },
 
@@ -157,7 +158,7 @@ export const config = {
       woodland: [0.9, 0.1, 0.0, 0.1],
       lupine: [0.7, 0.1, 0.0, 0.3],
       geothermal: [0.2, 0.5, 0.35, 0.0],
-      urban: [0.0, 0.3, 0.0, 0.0],
+      urban: [0.35, 0.3, 0.0, 0.2],
       shore: [0.1, 0.6, 0.3, 0.0],
     },
   },

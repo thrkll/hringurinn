@@ -440,6 +440,13 @@ console at High and Low.
 was already so in the original). Only W or ↑ started the drive, and Enter did nothing. The Drive
 button now has focus when the menu is built and keeps it when the Places list re-renders the menu.
 
+**Town ground, after the report (a judgement call).** Vistgerðakort's L14.1 ("urban and other
+man-made land") was flat grey, so Hveragerði stood on what looked like one large car park. The
+real town is mostly lawns and gardens between streets, and those streets are not in the road data.
+The urban colour pair now runs from grey-green lawn to grey, with a little of the grass detail.
+Revert: `config.materialColours.urban` and `config.detail.materials.urban`. Image:
+`docs/screenshots/urban-ground.jpg`.
+
 **Regression checks** (all pass, console clean): `npm test` (59), typecheck, smoke,
 `radio-check` (7 live stations), `radio-check --offline`, `water-check`; earlier tonight
 `ground-test`, `rocks-check`, `buildings-check`, `check-cars` per task.
