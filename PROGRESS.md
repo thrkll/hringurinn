@@ -266,7 +266,7 @@ Decisions: flat floor at the mean corner height (not terraced); heights are esti
 buildings (OSM rarely has them here); gable only on four-cornered footprints.
 
 Known issues: town streets in Hveragerði are missing (Vegagerðin's data has state roads only;
-OSM streets could fill this later); no doors (windows were added after the report, see Task 9);
+OSM streets could fill this later); windows and doors were added after the report (see Task 9);
 some OSM footprints of complex buildings are approximate.
 
 ## Task 7: car health (done)
