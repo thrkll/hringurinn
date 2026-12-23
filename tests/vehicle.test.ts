@@ -115,3 +115,23 @@ test('rough, slippery surfaces slow the car down and lengthen braking', () => {
   assert.ok(sand.kmh > 8, 'but still drivable (in a front-wheel-drive Polo)');
   assert.ok(ice.kmh / ice.brake < (paved.kmh / paved.brake) / 1.3, 'low grip brakes more gently');
 });
+
+test('in the air, steering turns the car a little about the vertical; on the ground it does not spin it', () => {
+  const turn = (steer: number) => {
+    const { world, car } = setup();
+    run(world, car, idle, 1.5); // settled on the ground
+    const ground0 = car.heading;
+    run(world, car, { ...idle, steer }, 0.5); // standing still: steering alone must not turn it
+    const groundTurn = car.heading - ground0;
+    car.jump(14); // about 2.9 s in the air
+    const h0 = car.heading;
+    run(world, car, { ...idle, steer }, 1.5);
+    assert.ok(car.airTime > 1, `airborne ${car.airTime.toFixed(2)} s`);
+    return { air: ((car.heading - h0) * 180) / Math.PI, ground: (groundTurn * 180) / Math.PI };
+  };
+  const none = turn(0), left = turn(1), right = turn(-1);
+  assert.ok(Math.abs(none.air) < 1, `no input: ${none.air.toFixed(1)}°`);
+  assert.ok(left.air < -20 && left.air > -60, `left (A): ${left.air.toFixed(1)}° (heading clockwise from north)`);
+  assert.ok(right.air > 20 && right.air < 60, `right (D): ${right.air.toFixed(1)}°`);
+  assert.ok(Math.abs(left.ground) < 1, `on the ground at rest: ${left.ground.toFixed(1)}°`);
+});

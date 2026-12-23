@@ -30,6 +30,7 @@ export const keyboardControls: ControlEntry[] = [
   { group: DRIVING, keys: same('A D / ← →'), action: ['Steer', 'Stýra'], hint: ['A/D steer', 'A/D stýra'] },
   { group: DRIVING, keys: ['Space', 'Bilstöng'], action: ['Handbrake', 'Handbremsa'] },
   { group: DRIVING, keys: same('F'), action: ['Put the car back upright where it is', 'Rétta bílinn við þar sem hann er'] },
+  { group: DRIVING, keys: same('H'), action: ['Horn', 'Flauta'], hint: ['H horn', 'H flauta'] },
   { group: DRIVING, keys: same('B'), action: ['Back to the nearest road', 'Aftur á næsta veg'], hint: ['B road', 'B vegur'] },
   { group: DRIVING, keys: same('L'), action: ['Low range on/off (Pajero and Grand Vitara; when stopped)', 'Lágt drif á/af (Pajero og Grand Vitara; kyrrstæður)'] },
   { group: DRIVING, keys: ['Backspace', 'Bakklykill'], action: ['Back to the start point', 'Aftur á upphafsstað'] },
@@ -58,6 +59,7 @@ export const keyboardControls: ControlEntry[] = [
 export const gamepadControls: ControlEntry[] = [
   { group: GAMEPAD, keys: ['Left stick', 'Vinstri pinni'], action: ['Steer', 'Stýra'] },
   { group: GAMEPAD, keys: same('RT'), action: ['Accelerate', 'Gefa í'] },
+  { group: GAMEPAD, keys: ['Left stick press', 'Vinstri pinna ýtt inn'], action: ['Horn', 'Flauta'] },
   { group: GAMEPAD, keys: same('LT'), action: ['Brake, then reverse', 'Bremsa, svo bakka'] },
   { group: GAMEPAD, keys: same('A'), action: ['Handbrake (in menus: select)', 'Handbremsa (í valmyndum: velja)'] },
   { group: GAMEPAD, keys: same('B'), action: ['Back (in menus)', 'Til baka (í valmyndum)'] },

@@ -107,6 +107,7 @@ export class VehiclePhysics {
     const m = carMass(car);
     const hy = 0.7;
     this.mass = m;
+    this.inertiaY = (m / 12) * (4 * hx * hx + 4 * hz * hz);
     collider.setMassProperties(m, { x: 0, y: centreOfMassY(car) - box.centreY, z: 0 }, {
       x: (m / 12) * (4 * hy * hy + 4 * hz * hz),
       y: (m / 12) * (4 * hx * hx + 4 * hz * hz),
@@ -190,13 +191,13 @@ export class VehiclePhysics {
     this.steering = 0;
   }
 
-  /** Heading of the chassis, radians clockwise from north. */
   /** Cheat: adds `speed` m/s upwards (on top of any upward speed it has). */
   jump(speed: number): void {
     const v = this.body.linvel();
     this.body.setLinvel({ x: v.x, y: Math.max(v.y, 0) + speed, z: v.z }, true);
   }
 
+  /** Heading of the chassis, radians clockwise from north. */
   get heading(): number {
     const q = this.body.rotation();
     // Forward (+z) rotated by q, projected on the ground plane.
@@ -219,11 +220,34 @@ export class VehiclePhysics {
     return Math.min(pull, (car.powerKw * 1000 * eta * share) / Math.max(Math.abs(v), 0.5));
   }
 
+  /** Seconds since a wheel last touched the ground. */
+  airTime = 0;
+  private inertiaY = 1;
+  private readonly torque = { x: 0, y: 0, z: 0 };
+
+  /**
+   * In the air: A/D turn the car about the vertical (a torque impulse), and a yaw-only damping
+   * caps the rate and slows the spin it had. Pitch and roll are left alone, so crashes and flips
+   * behave as on the ground. Uses the wheel contacts of the previous step.
+   */
+  private airControl(input: DriveInput, dt: number): void {
+    const c = this.controller;
+    const air = config.vehicle.air;
+    let contact = false;
+    for (let i = 0; i < this.wheelCount && !contact; i++) contact = c.wheelIsInContact(i);
+    this.airTime = contact ? 0 : this.airTime + dt;
+    if (this.airTime <= air.delay) return;
+    const spin = this.body.angvel().y;
+    this.torque.y = (input.steer * air.yawAccel - air.damping * spin) * this.inertiaY * dt;
+    this.body.applyTorqueImpulse(this.torque, true);
+  }
+
   /** Applies driver input and advances the vehicle controller by one fixed step. */
   update(input: DriveInput, dt: number): void {
     const car = this.car;
     const cfg = config.vehicle;
     const c = this.controller;
+    this.airControl(input, dt);
     const m = this.mass;
     const v = this.forwardSpeed;
     const speed = Math.abs(v);

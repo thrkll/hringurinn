@@ -6,7 +6,7 @@ import { config } from '../config.ts';
 import type { DriveInput } from '../vehicle/VehiclePhysics.ts';
 
 /** Standard-mapping gamepad buttons (https://w3c.github.io/gamepad/#remapping). */
-export const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 } as const;
+export const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, LS: 10, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 } as const;
 /** Virtual buttons: the left stick pushed up, down, left, right (for menu navigation). */
 const STICK = 16;
 const BUTTONS = 20;
@@ -79,6 +79,11 @@ export class Input {
     this.padDown[STICK + 1] = y > 0.6 ? 1 : 0;
     this.padDown[STICK + 2] = x < -0.6 ? 1 : 0;
     this.padDown[STICK + 3] = x > 0.6 ? 1 : 0;
+  }
+
+  /** True while a gamepad button (PAD.*) is held. */
+  padHeld(button: number): boolean {
+    return this.padDown[button] === 1;
   }
 
   /** True on the frame a gamepad button (PAD.*) goes down. */

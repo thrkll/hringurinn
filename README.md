@@ -94,8 +94,9 @@ in step with it.
 | --- | --- |
 | W / ↑ | Accelerate |
 | S / ↓ | Brake, then reverse |
-| A D / ← → | Steer |
+| A D / ← → | Steer (in the air, A/D also turn the car a little) |
 | Space | Handbrake |
+| H | Horn (gamepad: press the left stick) |
 | B | Back to the nearest road (also in the pause menu) |
 | L | Low range on/off (Pajero, Grand Vitara; when stopped) |
 | Backspace | Back to the spawn point |

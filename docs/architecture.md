@@ -211,6 +211,8 @@ nodes or objects are created after start-up (≈ 0.02 ms per update).
   into rpm. A CC0 Mini Cooper idle recording by seth-m supplies the firing pulses for
   six seamless loops (`engineLoops.ts`). Adjacent loops crossfade as rpm changes.
   A quiet oscillator covers loading or a failed download.
+- **Horn** (H): two sawtooth oscillators a minor third apart (`config.audio.horn`) through a
+  band-pass, created on the first press and then only faded in and out.
 - **Tyres:** three looping noise textures generated at start-up (`buffers.ts`), each faded by the
   share of grounded wheels on that kind of surface (`config.audio.surfaceSound` maps the
   `SurfaceModel` keys): asphalt hiss, gravel crunch (dense noise grains) and an off-road rumble
@@ -276,6 +278,13 @@ before a fast car arrives; rocks and trees grow in over the outer fifth of their
 loaded, plain land or sea by the coarse height elsewhere), off. With `settings.cheats`, Alt adds
 `config.cheats.jumpSpeed` upwards (no crash damage for `jumpGrace` s) and a click on the large map
 moves the car there (onto a road within 300 m when one is loaded), behind the loading cover.
+
+**Steering in the air.** After `config.vehicle.air.delay` s with no wheel on the ground,
+`VehiclePhysics.airControl` turns A/D into a torque about the vertical (yaw only, scaled by the
+chassis inertia, so it is the same for every car) plus a yaw-only damping, so the car turns about
+35° over a long jump and stops spinning when the keys are released; pitch and roll are untouched.
+`CarHealth` ends an impact once it has taken away all the car's speed, so a car wedged against a
+wall still takes its damage.
 
 **Car colours.** `config.carPaints` lists the palette; `settings.paints` keeps a palette id per
 car. `VehicleView.setPaint` changes the `paint` group's material colour; for a car whose paint is

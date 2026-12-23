@@ -117,6 +117,41 @@ export class AudioEngine {
     });
   }
 
+  private horn: GainNode | null = null;
+  /** Whether the horn sounds now (it starts on the next call once the audio is running). */
+  private hornOn = false;
+
+  /**
+   * The horn while `on` (H held): twin tones like a car's two electric horns, sawtooth through a
+   * band-pass for the buzz. The oscillators are made once and then only faded in and out.
+   */
+  setHorn(on: boolean): void {
+    const ctx = this.ctx;
+    if (on === this.hornOn || !ctx || !this.effects || ctx.state !== 'running') return;
+    this.hornOn = on;
+    const h = config.audio.horn;
+    if (!this.horn) {
+      this.horn = ctx.createGain();
+      this.horn.gain.value = 0;
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = h.bandHz;
+      band.Q.value = h.q;
+      this.horn.connect(band).connect(this.effects);
+      for (const f of h.tones) {
+        const o = ctx.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = f;
+        o.connect(this.horn);
+        o.start();
+      }
+    }
+    const g = this.horn.gain;
+    const t = ctx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(on ? h.level : 0, t, (on ? h.attack : h.release) / 3);
+  }
+
   /** Mute key (N). */
   toggleMute(): void {
     this.muted = !this.muted;

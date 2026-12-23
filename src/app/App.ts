@@ -881,6 +881,9 @@ export class App {
       this.env.setRenderDistance(this.terrain.renderDistance);
     }
     if (i.wasPressed('KeyN')) this.audio.toggleMute();
+    // Horn while H (or the left stick) is held, in a car that can still drive.
+    this.audio.setHorn(this.state === 'driving' && !this.paused && !this.menu.isOpen && this.health.stage !== 'exploded' && this.drowned < 0
+      && (i.isDown('KeyH') || i.padHeld(PAD.LS)));
     if (i.wasPressed('KeyR')) {
       if (i.isDown('ShiftLeft') || i.isDown('ShiftRight')) this.audio.radioOff();
       else this.audio.radioNext();

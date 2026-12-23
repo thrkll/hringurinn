@@ -730,6 +730,12 @@ export const config = {
     steerFadeKmh: 140, // steering narrows from maxSteer to steerAtSpeed up to this speed
     steerRate: 2.6, // rad/s towards the target steering angle
     angularDamping: 0.6,
+    /**
+     * Steering in the air (after `delay` s with no wheel on the ground): A/D turn the car about the
+     * vertical at up to yawAccel / damping rad/s, and the spin about the vertical slows (damping
+     * per second; pitch and roll keep the normal angular damping).
+     */
+    air: { delay: 0.15, yawAccel: 1.5, damping: 2.2 },
     spawnHeightAboveGround: 1.5,
   },
 
@@ -804,6 +810,11 @@ export const config = {
   audio: {
     volume: { master: num('volume', 0.6), effects: 1, engine: 0.32, tyres: 0.28, wind: 0.15, radio: 0.55 },
     muted: params.get('mute') === '1',
+    /**
+     * Horn (H, or the left stick pressed): two tones like a car's twin electric horns, buzzy
+     * (sawtooth through a band-pass), with a short attack and release.
+     */
+    horn: { tones: [415, 498], level: 0.16, bandHz: 1800, q: 0.9, attack: 0.015, release: 0.07 },
     /** Seconds between sound parameter updates; AudioParam automation smooths in between. */
     updateInterval: 0.05,
     /** Virtual engine and automatic gearbox: the engine pitch follows rpm. */

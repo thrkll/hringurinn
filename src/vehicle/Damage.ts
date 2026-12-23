@@ -39,6 +39,12 @@ export class CarHealth {
     if (this.stepDv > c.stepDv) {
       if (this.impact === 0) this.impactSpeed = this.prevSpeed;
       this.impact += this.stepDv;
+      // A car wedged against something feels a steady force: end the impact once it has taken
+      // away all the speed the car had, or it would never end and never do damage.
+      if (this.impact > this.impactSpeed + c.stepDv) {
+        this.apply(this.impactSpeed + c.stepDv, mass);
+        this.impact = 0;
+      }
     } else if (this.impact > 0) {
       this.apply(Math.min(this.impact, this.impactSpeed + c.stepDv), mass);
       this.impact = 0;
