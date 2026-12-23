@@ -446,5 +446,16 @@ export const cars = {
   volvo: { name: 'Volvo 850 Estate', year: '1996', ...config.vehicle, paint: 0x44647d,
     wheelRadius: 0.31, wheelWidth: 0.21, wheelX: 0.75, wheelFrontZ: 1.34, wheelRearZ: -1.34,
     halfExtents: [0.87, 0.42, 2.29] as const },
+  // Wheel centres, tyre sizes and body sizes below are measured from the prepared models
+  // (scripts/prepare-car.mjs), so the models are not stretched to fit.
+  duster: { name: 'Dacia Duster 4x4', year: '2018\u20132024', ...config.vehicle, paint: 0xc8641e,
+    wheelRadius: 0.3685, wheelWidth: 0.234, wheelX: 0.758, wheelFrontZ: 1.3355, wheelRearZ: -1.3355,
+    halfExtents: [0.88, 0.5, 2.12] as const },
+  tesla: { name: 'Tesla Model S Plaid', year: '2023', ...config.vehicle, paint: 0x9f1820,
+    wheelRadius: 0.3515, wheelWidth: 0.245, wheelX: 0.834, wheelFrontZ: 1.4775, wheelRearZ: -1.4775,
+    halfExtents: [0.95, 0.4, 2.44] as const },
+  pajero: { name: 'Mitsubishi Pajero', year: '2006\u20132021', ...config.vehicle, paint: 0xa7acb0,
+    wheelRadius: 0.388, wheelWidth: 0.268, wheelX: 0.79, wheelFrontZ: 1.345, wheelRearZ: -1.345,
+    halfExtents: [0.92, 0.55, 2.32] as const },
 };
 export type CarId = keyof typeof cars;

@@ -23,7 +23,8 @@ is to make the whole of Iceland explorable, including the seabed.
   glacier …), and the HUD shows the road you are on.
 - Terrain is streamed from an LOD tile pyramid. A quadtree picks the tile levels (10–160 m
   samples), mesh skirts hide cracks between levels, and tile meshes are built in web workers.
-- A Volkswagen Polo GTI, Suzuki Grand Vitara and Volvo 850 Estate on Rapier's ray-cast vehicle
+- Six cars (Volkswagen Polo GTI, Suzuki Grand Vitara, Volvo 850 Estate, Dacia Duster, Tesla
+  Model S Plaid, Mitsubishi Pajero) on Rapier's ray-cast vehicle
   controller, driving on heightfield colliders built from the same elevation data as the visible terrain.
 - Chase (mouse orbit and zoom), hood and drone cameras, a photo mode, an optional free camera, a minimal HUD (speed, elevation, latitude/longitude, road and surface)
   and a developer overlay with performance figures.
@@ -178,6 +179,18 @@ by ActsOfDoge, [Sketchfab Standard](https://sketchfab.com/licenses).
 The steel-blue exterior and animated wheels are integrated into the game. Keep the licensed
 source private and do not distribute the model separately. Rebuild the game geometry with
 `node scripts/prepare-volvo.mjs 1996_volvo_850_estate.glb` from your licensed copy.
+
+[Dacia Duster Low Poly](https://sketchfab.com/3d-models/dacia-duster-low-poly-ea275644cd634593b6a97eacf0ede405)
+by Danut_Stanciu,
+[2023 Tesla Model S Plaid](https://sketchfab.com/3d-models/2023-tesla-model-s-plaid-2f23bc6da9d84630997ae3927469b5ca)
+by twr422 and
+[Mitsubishi Pajero MK4 2006-2021](https://sketchfab.com/3d-models/mitsubishi-pajero-mk4-2006-2021-c21994c767b34212b5ad8bcb80bb7ffb)
+by Mercedesiarz_2025, all [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The game
+versions drop the interiors, merge parts by material, cut out or rebuild the wheels and compress
+the result (the Pajero gets generated tyres). The original downloads stay in the project root and
+are not committed. Regenerate with `node scripts/prepare-car.mjs <duster|tesla|pajero>`; the
+recipes are in `scripts/cars/`. `node scripts/car-thumbnails.mjs` (dev server running) renders the
+menu thumbnails.
 
 Third-party libraries: [Three.js](https://threejs.org/) (MIT), [Rapier](https://rapier.rs/)
 (Apache-2.0), [proj4js](https://github.com/proj4js/proj4js) (MIT), and for the pipeline

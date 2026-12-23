@@ -61,6 +61,14 @@ export class VehicleView {
       tailLenses: new THREE.MeshLambertMaterial({ color: v.tailLenses, transparent: true, opacity: v.tailOpacity, depthWrite: false }),
       lenses: new THREE.MeshLambertMaterial({ color: v.lenses, transparent: true, opacity: v.lensOpacity, depthWrite: false }),
     };
+    const textured = (m: THREE.Material & { map?: THREE.Texture | null }): THREE.Material => {
+      let t = this.texturedCache.get(m);
+      if (!t) {
+        t = new THREE.MeshLambertMaterial({ map: m.map, side: THREE.DoubleSide, transparent: m.transparent, opacity: m.opacity, depthWrite: !m.transparent });
+        this.texturedCache.set(m, t);
+      }
+      return t;
+    };
     for (const part of scene.children) {
       if (!(part instanceof THREE.Mesh)) continue;
       const geometry = part.geometry;
@@ -68,7 +76,8 @@ export class VehicleView {
       const decoded = new THREE.Float32BufferAttribute(new Float32Array(pos.count * 3), 3);
       for (let j = 0; j < pos.count; j++) decoded.setXYZ(j, pos.getX(j), pos.getY(j), pos.getZ(j));
       geometry.setAttribute('position', decoded).applyMatrix4(part.matrixWorld);
-      const mesh = new THREE.Mesh(geometry, materials[part.name] ?? (part.material.map ? part.material : colours));
+      if (!geometry.getAttribute('normal')) geometry.computeVertexNormals(); // some models carry none
+      const mesh = new THREE.Mesh(geometry, materials[part.name] ?? (part.material.map ? textured(part.material) : colours));
       mesh.name = part.name;
       const i = ids.indexOf(part.name.slice(-2));
       if (i < 0) {
@@ -81,6 +90,9 @@ export class VehicleView {
       (part.name.startsWith('wheel') ? this.spin : this.wheels)[i].add(mesh);
     }
   }
+
+  /** Cached Lambert copies of textured glTF materials (cheaper than the glTF PBR material). */
+  private readonly texturedCache = new Map<THREE.Material, THREE.Material>();
 
   /** Updates wheel poses from the vehicle controller (chassis transform is set by the caller). */
   updateWheels(physics: VehiclePhysics): void {

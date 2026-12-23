@@ -34,7 +34,7 @@ Road lines (WFS) → classes, road files       │
 | Terrain height sampling | `src/terrain/HeightSampler.ts`, `heightGrid.ts` (`sampleGrid`) |
 | Geographical coordinate conversion | `src/geo/GeoReference.ts` |
 | Physics and terrain colliders | `src/physics/PhysicsWorld.ts` |
-| Vehicle models | `VehicleView` fits batched meshes to the axle dimensions in `config.ts`. The Polo and Suzuki use Meshopt-compressed GLBs. The Volvo uses a lazy game module with Meshopt vertex streams and embedded trim textures. App caches each loaded view and updates Rapier contact points, radii and collision bounds when switching. |
+| Vehicle models | `VehicleView` fits batched meshes to the axle dimensions in `config.ts`. The Polo, Suzuki, Duster, Tesla and Pajero use Meshopt-compressed GLBs (the last three from `scripts/prepare-car.mjs` recipes; textured parts such as the Duster body get Lambert copies of their materials). The Volvo uses a lazy game module with Meshopt vertex streams and embedded trim textures. App caches each loaded view and updates Rapier contact points, radii and collision bounds when switching. |
 | Vehicle controller | `src/vehicle/VehiclePhysics.ts` (physics), `VehicleView.ts` (visual) |
 | Road lookup and surface grip | `src/terrain/RoadNetwork.ts`, `src/vehicle/Surfaces.ts` |
 | Camera controllers | `src/camera/CameraRig.ts` (modes, V), `ChaseCamera.ts` (chase and drone profiles: orbit, zoom, terrain clearance), `HoodCamera.ts`, `OrbitInput.ts` (canvas drag and wheel), `PhotoMode.ts` (P: `body.photo-mode`, PNG via `toBlob` right after the render, no `preserveDrawingBuffer`), `FreeCamera.ts` |

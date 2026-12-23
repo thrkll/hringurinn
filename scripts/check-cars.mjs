@@ -14,7 +14,8 @@ try {
   const click = name=>page.getByRole('button',{name}).first().click();
   const ready = ()=>page.waitForFunction(()=>window.app?.state==='driving');
   await ready();
-  for (const [id,name,radius] of [['suzuki','Suzuki',0.36],['volvo','Volvo',0.31],['polo','Volkswagen',0.32]]) {
+  const list = await page.evaluate(()=>window.app.carIds.map(id=>[id,window.app.carInfo(id).name,window.app.carInfo(id).wheelRadius]));
+  for (const [id,name,radius] of [...list.slice(1),list[0]]) {
     await click('Cars');
     await click(name);
     await page.waitForFunction(id=>window.app.settings.values.car===id,id);

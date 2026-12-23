@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- Renders a car through the game's own VehicleView for menu thumbnails (scripts/car-thumbnails.mjs). -->
+<html><body style="margin:0;background:transparent"><script type="module">
+import * as THREE from 'three';
+import { VehicleView } from '/src/vehicle/VehicleView.ts';
+const q = new URLSearchParams(location.search);
+const [w, h] = [Number(q.get('w') ?? 512), Number(q.get('h') ?? 256)];
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setPixelRatio(1); r.setSize(w, h); r.setClearColor(0x000000, 0); document.body.appendChild(r.domElement);
+const s = new THREE.Scene();
+s.add(new THREE.HemisphereLight(0xe8f1ff, 0x6b6656, 2.2));
+const sun = new THREE.DirectionalLight(0xfff2dc, 2.2); sun.position.set(4, 6, 5); s.add(sun);
+const view = new VehicleView();
+await view.load(q.get('car'));
+s.add(view.root); view.root.updateMatrixWorld(true);
+const box = new THREE.Box3().setFromObject(view.root);
+const ctr = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+const c = new THREE.PerspectiveCamera(24, w / h, 0.1, 100);
+const az = Number(q.get('az') ?? 0.95), el = Number(q.get('el') ?? 0.32);
+const d = size.z * 1.3;
+c.position.set(ctr.x + Math.sin(az) * d, ctr.y + el * d, ctr.z + Math.cos(az) * d);
+c.lookAt(ctr.x, ctr.y - size.y * 0.05, ctr.z);
+r.render(s, c);
+window.ready = true;
+</script></body></html>

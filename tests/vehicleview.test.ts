@@ -1,16 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Box3, Vector3 } from 'three';
+import { Box3, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { cars } from '../src/config.ts';
 import { VehicleView } from '../src/vehicle/VehicleView.ts';
 
-for (const id of ['polo', 'suzuki'] as const) {
+// The Volvo is built from estate.ts, not a GLB; Duster and Pajero have no separate calipers.
+for (const id of ['polo', 'suzuki', 'duster', 'tesla', 'pajero'] as const) {
   test(`${id} tyres fit the physics axles and calipers steer without spinning`, async () => {
     const bytes = readFileSync(new URL(`../public/models/${id}.glb`, import.meta.url));
-    const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(Uint8Array.from(bytes).buffer, '');
+    // Node has no image decoder: textured parts (the Duster body) get empty textures.
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+      .register(() => ({ name: 'EXT_texture_webp', loadTexture: () => Promise.resolve(new Texture()) }));
+    const { scene } = await loader.parseAsync(Uint8Array.from(bytes).buffer, '');
     const view = new VehicleView();
     view.fitModel(scene, id);
     view.root.updateMatrixWorld(true);
@@ -18,8 +22,8 @@ for (const id of ['polo', 'suzuki'] as const) {
     for (const id of ['FL', 'FR', 'BL', 'BR']) {
       const pivot = view.root.getObjectByName(id)!;
       const tyre = pivot.getObjectByName(`wheel${id}`)!;
-      const brake = pivot.getObjectByName(`brake${id}`)!;
-      assert.equal(brake.parent, pivot);
+      const brake = pivot.getObjectByName(`brake${id}`);
+      if (brake) assert.equal(brake.parent, pivot);
       assert.equal(tyre.parent!.parent, pivot);
       const bounds = new Box3().setFromObject(tyre, true);
       const size = bounds.getSize(new Vector3());

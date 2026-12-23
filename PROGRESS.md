@@ -18,9 +18,9 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | Task | Status |
 | --- | --- |
 | 1 Get up to date, baseline | done |
-| 2 Car sinking into the landscape | next |
-| 3 Add Duster, Tesla, Pajero | not started |
-| 4 Graphics plan | not started |
+| 2 Car sinking into the landscape | done |
+| 3 Add Duster, Tesla, Pajero | done |
+| 4 Graphics plan | next |
 | 5 Build the graphics plan | not started |
 | 5.5 Real driving character per car | not started |
 | 6 Buildings | not started |
@@ -30,8 +30,8 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | 9 Whole-game test | not started |
 | 10 Iceland scaling plan | not started |
 
-**Exact next step:** task 2: measure, in the browser, the visible wheel/tyre bottom against the
-drawn surface (terrain mesh at its LOD + road ribbon) and the physics surface.
+**Exact next step:** task 4: write docs/GRAPHICS_PLAN.md (compare current tiles / fully
+procedural / hybrid, choose, budget), then start task 5 with ground materials.
 
 ## Task 1: what the earlier sessions left (no git history existed)
 
@@ -80,6 +80,48 @@ Full figures: `docs/perf/route-baseline.json`; screenshots: `docs/screenshots/ro
 | Draw calls / triangles | max 63 / max 1.32 M |
 | JS heap / terrain GPU memory | ≤ 16 MB / ≤ 46 MB |
 | Build size (without terrain) | ~9.6 MB on disk; JS 923 kB + Rapier 4.3 MB + Volvo 842 kB; models 3.1 MB |
+
+## Task 2: car sinking (done)
+
+Measured with `scripts/ground-test.mjs` (now `npm run test:ground`): off-road, the visible tyre
+bottoms, the drawn terrain and the physics surface agree within ~5 mm at up to 180 km/h, at tile
+edges, on rough ground and at Low and High quality (the base level is always drawn under the
+car). **On roads every wheel sat 0.11 m below the drawn asphalt**: ribbons were lifted
+0.05 + 0.006 × cell size above the terrain, but physics uses the terrain. Fix: 3 cm lift on the
+base level (measured: enough for 99.9 % of the road area; the polygon offset hides the rest),
+2 m ribbon spacing, and the car is drawn 3 cm higher while its wheels are on a road. After: tyre
+bottom − drawn road p50 0.000 m, min −0.004 m. New tests: `tests/ground.test.ts` (physics, every
+car, 3×3 real tiles) and the browser test.
+
+Seen while testing: at 170+ km/h the chase camera trails far behind the car (task 8b/9).
+
+## Task 3: Duster, Tesla, Pajero (done)
+
+One generic preparation script, `scripts/prepare-car.mjs <id>`, with a short recipe per car in
+`scripts/cars/` (source, frame, which parts to keep, how to colour them, where the wheels are).
+It drops interiors and hidden mechanics, merges by material, gives each wheel its own node,
+simplifies, compresses textures to WebP and meshopt-encodes. Originals stay in the project root
+(ignored by git).
+
+| Car | Source (all CC BY 4.0) | Triangles | File | Wheels |
+| --- | --- | --- | --- | --- |
+| Dacia Duster | Danut_Stanciu, low poly, textured body | 21 k | 498 kB | cut out of the merged mesh with cylinders |
+| Tesla Model S Plaid | twr422 | 39 k | 252 kB | separate in the source; red calipers steer |
+| Mitsubishi Pajero Mk4 | Mercedesiarz_2025 | 36 k | 209 kB | source rims cloned to four corners; tyres generated (the source tyres were missing/unusable) |
+
+The config dimensions (wheel radius/width, track, wheelbase) are measured from the prepared
+models, so `VehicleView` does not distort them. Collision boxes follow the body sizes. All three
+pass `tests/ground.test.ts`, the new `tests/vehicleview.test.ts` cases (tyre size and position
+match the physics axles) and the browser ground test (tyre bottom − drawn surface p50 0.000 m on
+road and off road, up to 178 km/h). Wheels spin and steer (screenshots checked); the selector
+shows six cars; `scripts/check-cars.mjs` now switches through every car in the built game.
+`scripts/car-thumbnails.mjs` renders menu thumbnails through the game's own `VehicleView`.
+
+Changed from Codex: `VehicleView` now supports textured parts (Lambert copies keeping the map)
+and computes missing normals; the Polo credit was missing from the Credits screen and is added.
+
+Not yet: the new cars still share the common engine and suspension tune (task 5.5). The Duster's
+body colour is baked into its texture, so it is always orange.
 
 ## Decisions
 

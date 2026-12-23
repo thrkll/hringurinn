@@ -176,6 +176,11 @@ export class App {
     return Object.keys(cars);
   }
 
+  /** For scripted checks (scripts/check-cars.mjs). */
+  carInfo(id: string): { name: string; wheelRadius: number } {
+    return cars[id as CarId];
+  }
+
   private async switchCar(id: CarId): Promise<void> {
     let next = this.garage.get(id);
     if (!next) {
