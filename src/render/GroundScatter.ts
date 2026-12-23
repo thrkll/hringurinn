@@ -112,6 +112,16 @@ export class GroundScatter {
   private hullScratch: Float32Array;
   private readonly colliders = new Map<number, RAPIER.Collider>();
   private readonly keep = new Set<number>();
+  /** Trees the car knocked down (key → time it fell, direction in grid x/z), kept for the session:
+   *  chunks are regenerated identically, so a felled tree stays down when the car comes back. */
+  private readonly felled = new Map<number, { t: number; dur: number; dx: number; dz: number }>();
+  private time = 0;
+  /** Breakable trunks with a collider (grid x, z, base y, height, radius, key; key -1 = gone). */
+  private readonly snap = { n: 0, gx: [] as number[], gz: [] as number[], y: [] as number[], h: [] as number[], r: [] as number[], key: [] as number[] };
+  /** Felled trees still falling in the instance buffers: mesh, instance, chunk data and offset, scale. */
+  private readonly falling = { n: 0, mesh: [] as THREE.InstancedMesh[], i: [] as number[], d: [] as Float32Array[], o: [] as number[], s: [] as number[], key: [] as number[] };
+  private readonly qFall = new THREE.Quaternion();
+  private readonly fallAxis = new THREE.Vector3();
   private physics: { R: typeof RAPIER.default; world: RAPIER.World } | null = null;
   private readonly last = new THREE.Vector3(Infinity, 0, Infinity);
   private dirty = true;
@@ -262,6 +272,7 @@ export class GroundScatter {
               const o = i * ROCK_STRIDE;
               const isTree = d[o + R_KIND] >= TREE_KIND;
               if (!isTree && 2 * d[o + R_SY] * (1 - bury) < minH) continue;
+              if (isTree && this.felled.has(key * 4096 + i)) continue;
               const r = clearance + (isTree ? 0.5 : Math.max(d[o + R_SX], d[o + R_SZ]));
               const ex = d[o + R_GX] - gx, ez = d[o + R_GZ] - gz;
               if (ex * ex + ez * ez < r * r) {
@@ -297,6 +308,7 @@ export class GroundScatter {
    */
   update(dt: number, camera: THREE.Vector3, vehicle: THREE.Vector3 | null): void {
     const c = config.rocks;
+    this.time += dt;
     this.timer -= dt;
     if (this.timer <= 0) {
       this.timer = 0.2;
@@ -311,13 +323,97 @@ export class GroundScatter {
       if (vehicle) this.updateColliders(vehicle);
       this.last.copy(camera);
       this.dirty = false;
+    } else if (this.falling.n > 0) this.updateFalling();
+  }
+
+  /**
+   * Knocks down the small trees the car is about to hit fast enough (config.rocks.trees.break),
+   * before the physics step reaches them: their colliders go, and they fall the way the car goes.
+   * The car is a box of half extents (hw, hl) at scene (x, y, z), heading in radians clockwise from
+   * north, moving at (vx, vz) m/s. Returns the factor for its horizontal velocity (1 = no tree)
+   * and the felled wood's mass in `lastFelledKg`.
+   */
+  breakTrees(x: number, y: number, z: number, vx: number, vz: number, heading: number, hw: number, hl: number, massKg: number, dt: number): number {
+    const s = this.snap;
+    this.lastFelledKg = 0;
+    if (s.n === 0 || !this.physics) return 1;
+    const b = config.rocks.trees.break;
+    const speed = Math.hypot(vx, vz);
+    if (speed < b.minSpeed || speed > 150) return 1; // above 150 m/s: a teleport, not driving
+    const gx = this.gridX(x), gz = this.gridZ(z);
+    const fx = Math.sin(heading), fz = -Math.cos(heading); // forward (grid and scene x/z agree)
+    const ahead = speed * dt * 2 + 0.3; // reach the trunk a step or two before the chassis does
+    let wood = 0;
+    for (let k = 0; k < s.n; k++) {
+      const key = s.key[k];
+      if (key < 0) continue;
+      const dx = s.gx[k] - gx, dz = s.gz[k] - gz;
+      if (dx * vx + dz * vz <= 0) continue; // behind the direction of travel
+      const r = s.r[k];
+      const along = Math.abs(dx * fx + dz * fz), side = Math.abs(dz * fx - dx * fz);
+      if (along > hl + r + ahead || side > hw + r + ahead) continue;
+      if (y - s.y[k] > 0.6 * s.h[k] + 1.5) continue; // flying over it
+      const t = r / b.radius;
+      if (speed < b.minSpeed + (b.fullSpeed - b.minSpeed) * t * t) continue; // it holds
+      const col = this.colliders.get(key);
+      if (col) this.physics.world.removeCollider(col, false);
+      this.colliders.delete(key);
+      s.key[k] = -1;
+      // Knocked over as fast as the bumper pushes the trunk (about 1 m up), slower when nudged.
+      this.felled.set(key, { t: this.time, dur: Math.min(b.fallTime, Math.max(0.15, b.fallAngle / speed)), dx: vx / speed, dz: vz / speed });
+      wood += b.density * Math.PI * r * r * s.h[k] * 0.4; // a tapering trunk
+      this.dirty = true;
     }
+    this.lastFelledKg = wood;
+    return wood > 0 ? massKg / (massKg + wood * b.drag) : 1;
+  }
+
+  /** Mass (kg) of the trees the last breakTrees call felled. */
+  lastFelledKg = 0;
+
+  /** Rewrites the matrices of felled trees that are still falling (between rebuilds). */
+  private updateFalling(): void {
+    const f = this.falling;
+    let still = 0;
+    for (let k = 0; k < f.n; k++) {
+      const done = this.composeFelled(f.d[k], f.o[k], f.s[k], f.key[k]);
+      const mesh = f.mesh[k];
+      mesh.setMatrixAt(f.i[k], this.m);
+      mesh.instanceMatrix.addUpdateRange(f.i[k] * 16, 16);
+      mesh.instanceMatrix.needsUpdate = true;
+      if (!done) {
+        f.mesh[still] = mesh;
+        f.i[still] = f.i[k];
+        f.d[still] = f.d[k];
+        f.o[still] = f.o[k];
+        f.s[still] = f.s[k];
+        f.key[still] = f.key[k];
+        still++;
+      }
+    }
+    f.n = still;
+  }
+
+  /** Transform of a felled tree into this.m, tipped over as far as it has fallen; true once down. */
+  private composeFelled(d: Float32Array, o: number, scale: number, key: number): boolean {
+    const b = config.rocks.trees.break;
+    const fall = this.felled.get(key)!;
+    const t = Math.min(1, (this.time - fall.t) / fall.dur);
+    this.compose(d, o, scale);
+    // Tip over about the base: a rotation about the horizontal axis across the fall direction,
+    // fastest when knocked, slowing as it lands.
+    this.fallAxis.set(fall.dz, 0, -fall.dx);
+    this.qFall.setFromAxisAngle(this.fallAxis, b.fallAngle * t * (2 - t));
+    this.q.premultiply(this.qFall);
+    this.m.compose(this.p, this.q, this.s);
+    return t >= 1;
   }
 
   /** Removes every collider (car switch, reset) so they are rebuilt; they are cheap. */
   dispose(): void {
     if (this.physics) for (const col of this.colliders.values()) this.physics.world.removeCollider(col, false);
     this.colliders.clear();
+    this.snap.n = 0;
     for (const m of [...this.near, ...this.far]) m.geometry.dispose();
   }
 
@@ -467,6 +563,9 @@ export class GroundScatter {
     const radius = c.radius;
     const cgx = this.gridX(camera.x), cgz = this.gridZ(camera.z);
     let drawn = 0;
+    const felled = this.felled.size > 0;
+    const falling = this.falling;
+    falling.n = 0;
     for (const chunk of this.chunks.values()) {
       if (!chunk) continue;
       const d = chunk.data;
@@ -488,7 +587,19 @@ export class GroundScatter {
         // Grow in over the outer 20 % of the reach instead of popping up.
         const dist = Math.sqrt(dist2);
         const edge = Math.min(1, (reach - dist) / (0.2 * reach));
-        this.compose(d, o, edge * edge * (3 - 2 * edge));
+        const scale = edge * edge * (3 - 2 * edge);
+        const key = chunk.key * 4096 + i;
+        if (tree && felled && this.felled.has(key)) {
+          if (!this.composeFelled(d, o, scale, key)) {
+            const k = falling.n++;
+            falling.mesh[k] = mesh;
+            falling.i[k] = n;
+            falling.d[k] = d;
+            falling.o[k] = o;
+            falling.s[k] = scale;
+            falling.key[k] = key;
+          }
+        } else this.compose(d, o, scale);
         mesh.setMatrixAt(n, this.m);
         this.colour.setRGB(chunk.colours[i * 3], chunk.colours[i * 3 + 1], chunk.colours[i * 3 + 2]);
         mesh.setColorAt(n, this.colour);
@@ -525,6 +636,11 @@ export class GroundScatter {
     const vgx = this.gridX(vehicle.x), vgz = this.gridZ(vehicle.z);
     const keep = this.keep;
     keep.clear();
+    // Trees that are not drawn (the Low preset) are not solid either: no invisible obstacles.
+    const solidTrees = config.rocks.trees.radius > 0;
+    const snapRadius = config.rocks.trees.break.radius;
+    const snap = this.snap;
+    snap.n = 0;
     for (const chunk of this.chunks.values()) {
       if (!chunk) continue;
       const d = chunk.data;
@@ -532,17 +648,27 @@ export class GroundScatter {
         const o = i * ROCK_STRIDE;
         const kind = d[o + R_KIND];
         const tree = kind >= TREE_KIND;
-        if (!tree && 2 * d[o + R_SY] * (1 - bury) < c.minHeight) continue;
+        if (tree ? !solidTrees : 2 * d[o + R_SY] * (1 - bury) < c.minHeight) continue;
         const ex = d[o + R_GX] - vgx, ez = d[o + R_GZ] - vgz;
         const r = c.radius + (tree ? 0 : 2 * d[o + R_SX]);
         if (ex * ex + ez * ez > r * r) continue;
         const key = chunk.key * 4096 + i;
+        if (tree && this.felled.has(key)) continue;
         keep.add(key);
-        if (this.colliders.has(key)) continue;
         if (tree) {
           // The trunk (the crown is out of a car's reach): an upright cylinder.
           const h = d[o + R_SY];
           const radius = Math.max(0.05, TRUNK_RADIUS[kind - TREE_KIND] * d[o + R_SX] * 0.8);
+          if (radius <= snapRadius) {
+            const k = snap.n++;
+            snap.gx[k] = d[o + R_GX];
+            snap.gz[k] = d[o + R_GZ];
+            snap.y[k] = d[o + R_Y];
+            snap.h[k] = h;
+            snap.r[k] = radius;
+            snap.key[k] = key;
+          }
+          if (this.colliders.has(key)) continue;
           const half = 0.3 * h;
           const desc = R.ColliderDesc.cylinder(half, radius)
             .setTranslation(this.geo.localX(this.index.manifest.grid.originX + d[o + R_GX]), d[o + R_Y] + half, this.geo.localZ(this.index.manifest.grid.originY - d[o + R_GZ]))
@@ -550,6 +676,7 @@ export class GroundScatter {
           this.colliders.set(key, world.createCollider(desc));
           continue;
         }
+        if (this.colliders.has(key)) continue;
         this.compose(d, o);
         // Hull points: the shape's corners, rotated and scaled (translation on the collider).
         const src = this.hulls[d[o + R_KIND]];

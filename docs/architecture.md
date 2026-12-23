@@ -360,8 +360,14 @@ stores the car's projected position and heading every 5 s when it is dry and int
   six `InstancedMesh`es (three shapes × near/far), with moss on upward faces in the shader.
   Rocks protruding ≥ 0.2 m within 30 m of the car get Rapier convex-hull colliders built from
   the same points as the drawn near shape, so they match exactly (`scripts/rocks-check.mjs`).
-  Collision never depends on the quality setting; only the drawing radius does. A placed or
-  reset car is moved to the nearest spot clear of solid rocks (`GroundScatter.clearSpot`).
+  Rock collision never depends on the quality setting; only the drawing radius does. Trees get
+  trunk cylinders only when trees are drawn (none on Low), so there are no invisible obstacles.
+  Small trees (trunk radius ≤ `config.rocks.trees.break.radius`) snap: before each physics step,
+  `GroundScatter.breakTrees` removes the collider of one the car is about to hit fast enough, takes
+  the trunk's momentum share off the car's speed and tips the tree over in the direction of travel
+  (only the falling instances' matrices are rewritten each frame). Felled trees stay down for the
+  session; bigger trees are solid. A placed or reset car is moved to the nearest spot clear of
+  solid rocks (`GroundScatter.clearSpot`).
 - **Buildings** (`src/terrain/buildings.ts`, `src/render/Buildings.ts`): OpenStreetMap footprints
   preprocessed by `pipeline/build_buildings.py` into one file per root tile,
   `buildings/{x}_{y}.json` (decimetre rings in grid coordinates, kind, height, gable height;

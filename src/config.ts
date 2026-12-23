@@ -290,6 +290,16 @@ export const config = {
       radius: num('trees', 400),
       /** Beyond this distance the low-detail shapes are used. */
       nearDetail: 110,
+      /**
+       * Small trees snap when the car hits them fast enough instead of stopping it dead: those with
+       * a trunk collider radius up to `radius` m (birches up to about 6 m tall, spruces about 5 m).
+       * The speed needed (m/s) grows from minSpeed for a sapling to fullSpeed at `radius`; slower,
+       * the tree holds. The car loses the momentum it gives the tree (wood `density` kg/m³ × trunk
+       * volume × `drag`, which stands for the work of breaking it). The tree falls over the way the
+       * car was going, to fallAngle rad, in fallAngle / speed s (0.15 s at least, fallTime at most)
+       * and stays down for the session.
+       */
+      break: { radius: 0.12, minSpeed: 2, fullSpeed: 9, density: 650, drag: 3, fallTime: 0.7, fallAngle: 1.45 },
     },
     /** Rock colour by material (sRGB; varied per rock), moss colour on top. */
     colours: { lava: [0.3, 0.29, 0.28], rock: [0.45, 0.42, 0.39], default: [0.42, 0.41, 0.39] } as Record<string, readonly [number, number, number]>,

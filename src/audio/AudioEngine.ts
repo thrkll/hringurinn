@@ -97,6 +97,31 @@ export class AudioEngine {
     src.stop(t + (explosion ? 3.1 : 0.6));
   }
 
+  /** A tree snapping (0..1 by its size): a short woody crack, then the crown's rustle. Nodes per event (rare). */
+  snap(strength: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.effects || !this.noise || ctx.state !== 'running') return;
+    const t = ctx.currentTime;
+    const s = Math.min(1, Math.max(0, strength));
+    for (const [type, freq, q, peak, length] of [
+      ['bandpass', 1400 - 500 * s, 1.2, 0.18 + 0.35 * s, 0.12], // crack
+      ['highpass', 2500, 0.7, 0.05 + 0.1 * s, 0.7], // leaves and twigs
+    ] as const) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(peak, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + length);
+      src.connect(f).connect(g).connect(this.effects);
+      src.start(t, Math.random() * 3);
+      src.stop(t + length + 0.05);
+    }
+  }
+
   /** A soft two-note chime (a place discovered). Nodes per event (rare). */
   chime(): void {
     const ctx = this.ctx;

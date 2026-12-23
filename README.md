@@ -20,7 +20,8 @@ is to make the whole of Iceland explorable, including the seabed.
   ground detail near the camera, height-dependent haze and a sky with the sun, all without
   post-processing passes.
 - Car damage from real impacts (bumps do nothing): light smoke, heavy smoke, fire, an explosion,
-  then a fresh car on the nearest road. A condition bar in the HUD.
+  then a fresh car on the nearest road. A condition bar in the HUD. Small trees snap and fall
+  when you hit them at speed; big ones stop the car.
 - The capital area (Reykjavík, Seltjarnarnes, Kópavogur, Garðabær, Hafnarfjörður, Mosfellsbær)
   with its streets from OpenStreetMap, sidewalks and kerbs.
 - Buildings from OpenStreetMap (72,900 in the Reykjavík and Golden Circle world, 2,100 in

@@ -332,6 +332,19 @@ export class App {
     this.hud.setHealth(100);
   }
 
+  /** Before each physics step: small trees in the car's way snap and take some of its speed. */
+  private breakTrees(step: number): void {
+    const v = this.vehicle!;
+    const c = this.currPos, p = this.prevPos;
+    const vx = (c.x - p.x) / step, vz = (c.z - p.z) / step;
+    const [hw, , hl] = v.spec.halfExtents;
+    const k = this.scatter.breakTrees(c.x, c.y, c.z, vx, vz, v.heading, hw, hl, v.massKg, step);
+    if (k >= 1) return;
+    const lv = v.body.linvel(); // rare: a tree just snapped
+    v.body.setLinvel({ x: lv.x * k, y: lv.y, z: lv.z * k }, true);
+    this.audio.snap(this.scatter.lastFelledKg / 60);
+  }
+
   /** After each physics step: damage, the explosion and the respawn. */
   private updateDamage(step: number): void {
     const v = this.vehicle!;
@@ -584,6 +597,7 @@ export class App {
       this.accumulator += dt;
       let steps = 0;
       while (this.accumulator >= step && steps < config.physics.maxSubSteps) {
+        this.breakTrees(step);
         this.prevPos.copy(this.currPos);
         this.prevRot.copy(this.currRot);
         this.updateSurfaces(step);
