@@ -35,6 +35,8 @@ export interface RockRule {
   moss: number;
   /** Relative weights of boulder, slab, jagged. */
   kinds: readonly [number, number, number];
+  /** Share of the rock's height below the ground (default: the config's `bury`). */
+  bury?: number;
 }
 
 /** Per-material tree rule: trees per m², height range (m), share of spruce (planted). */
@@ -158,7 +160,7 @@ export function scatterChunk(cx: number, cz: number, cfg: ScatterConfig, ground:
       const o = (count++) * ROCK_STRIDE;
       out[o + R_GX] = gx;
       out[o + R_GZ] = gz;
-      out[o + R_Y] = h + sy * (1 - 2 * cfg.bury);
+      out[o + R_Y] = h + sy * (1 - 2 * (rule.bury ?? cfg.bury));
       out[o + R_YAW] = rand(ix, iz, 10) * Math.PI * 2;
       out[o + R_SX] = r;
       out[o + R_SY] = sy;

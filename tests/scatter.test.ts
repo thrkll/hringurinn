@@ -35,7 +35,9 @@ test('rocks sit on the ground, partly buried, and keep off the road', () => {
         const bottom = d[o + R_Y] - d[o + R_SY];
         const top = d[o + R_Y] + d[o + R_SY];
         assert.ok(bottom < h && top > h, 'the rock straddles the ground');
-        assert.ok(Math.abs(bottom - (h - 2 * d[o + R_SY] * cfg.bury)) < 1e-3, 'buried by the configured fraction');
+        // The material is read at a jittered point, so near the lava/moss line either rule applies.
+        const buried = (m: string) => Math.abs(bottom - (h - 2 * d[o + R_SY] * (cfg.rules[m].bury ?? cfg.bury))) < 1e-3;
+        assert.ok(buried('lava') || buried('moss'), 'buried by the configured fraction');
         assert.ok(Math.abs(d[o + R_GZ] - 100) > 4 + cfg.roadMargin, 'clear of the road');
       }
     }

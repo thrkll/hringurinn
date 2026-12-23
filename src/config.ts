@@ -149,7 +149,7 @@ export const config = {
       sand: [0.0, 0.35, 0.0, 0.6],
       riverbed: [0.1, 0.7, 0.2, 0.2],
       rock: [0.1, 0.3, 0.9, 0.0],
-      lava: [0.3, 0.35, 0.8, 0.0],
+      lava: [0.3, 0.4, 1.0, 0.0],
       moss: [0.9, 0.15, 0.1, 0.0],
       heath: [0.6, 0.3, 0.0, 0.25],
       grass: [0.3, 0.1, 0.0, 0.7],
@@ -216,7 +216,9 @@ export const config = {
   /**
    * Rocks, lava blocks and trees (src/terrain/scatter.ts, src/render/GroundScatter.ts): deterministic per place.
    * Densities are rocks per m² by land-cover material; size = largest dimension (m), skewed to
-   * small; moss = share of the top covered; kinds = weights of boulder, slab and jagged block.
+   * small; moss = share of the top covered; kinds = weights of boulder, slab and jagged block;
+   * bury = share of the height below ground (default `bury`; more = lower, easier to drive over).
+   * Lava is the rugged one; moss heath and the rest are sunk in and sparser so cars get across.
    * Generation and collision do not depend on the quality setting; only the drawing radius does.
    */
   rocks: {
@@ -231,13 +233,13 @@ export const config = {
     clusterStrength: 0.85,
     roadMargin: 2.5,
     rules: {
-      lava: { density: 0.08, size: [0.3, 2.4], moss: 0.15, kinds: [0.2, 0.3, 1.0] },
-      moss: { density: 0.05, size: [0.25, 1.4], moss: 0.9, kinds: [0.8, 0.5, 0.3] },
-      rock: { density: 0.03, size: [0.3, 2.4], moss: 0.15, kinds: [1.0, 0.4, 0.5] },
-      gravel: { density: 0.004, size: [0.2, 0.9], moss: 0.0, kinds: [1.0, 0.3, 0.1] },
-      riverbed: { density: 0.02, size: [0.2, 0.8], moss: 0.0, kinds: [1.0, 0.2, 0.0] },
-      shore: { density: 0.012, size: [0.25, 1.2], moss: 0.0, kinds: [1.0, 0.3, 0.2] },
-      heath: { density: 0.004, size: [0.3, 1.4], moss: 0.6, kinds: [1.0, 0.4, 0.3] },
+      lava: { density: 0.11, size: [0.3, 2.8], moss: 0.15, kinds: [0.15, 0.25, 1.0], bury: 0.25 },
+      moss: { density: 0.032, size: [0.25, 1.1], moss: 0.9, kinds: [0.8, 0.5, 0.2], bury: 0.45 },
+      rock: { density: 0.025, size: [0.3, 2.4], moss: 0.15, kinds: [1.0, 0.4, 0.5], bury: 0.35 },
+      gravel: { density: 0.003, size: [0.2, 0.9], moss: 0.0, kinds: [1.0, 0.3, 0.1], bury: 0.4 },
+      riverbed: { density: 0.015, size: [0.2, 0.8], moss: 0.0, kinds: [1.0, 0.2, 0.0], bury: 0.4 },
+      shore: { density: 0.01, size: [0.25, 1.2], moss: 0.0, kinds: [1.0, 0.3, 0.2], bury: 0.4 },
+      heath: { density: 0.003, size: [0.3, 1.2], moss: 0.6, kinds: [1.0, 0.4, 0.3], bury: 0.4 },
       geothermal: { density: 0.003, size: [0.3, 1.0], moss: 0.0, kinds: [1.0, 0.3, 0.3] },
       glacier: { density: 0.001, size: [0.4, 1.6], moss: 0.0, kinds: [1.0, 0.2, 0.3] },
       woodland: { density: 0.0015, size: [0.3, 1.2], moss: 0.8, kinds: [1.0, 0.2, 0.2] },
@@ -245,7 +247,7 @@ export const config = {
       grass: { density: 0.0006, size: [0.3, 1.0], moss: 0.5, kinds: [1.0, 0.2, 0.1] },
       wetland: { density: 0.0004, size: [0.3, 0.9], moss: 0.6, kinds: [1.0, 0.2, 0.0] },
       sand: { density: 0.0008, size: [0.3, 1.0], moss: 0.0, kinds: [1.0, 0.3, 0.3] },
-    } as Record<string, { density: number; size: readonly [number, number]; moss: number; kinds: readonly [number, number, number] }>,
+    } as Record<string, { density: number; size: readonly [number, number]; moss: number; kinds: readonly [number, number, number]; bury?: number }>,
     /**
      * Trees (same chunks, own grid): downy birch where the land cover is woodland, a little scrub
      * in heath and lupine fields, a share of planted spruce. Not on lava, steep ground or high up.
@@ -307,7 +309,7 @@ export const config = {
       gravel: { grip: 0.72, resist: 0.02 },
       track: { grip: 0.68, resist: 0.035 },
       rock: { grip: 0.85, resist: 0.05 },
-      lava: { grip: 0.8, resist: 0.08 },
+      lava: { grip: 0.75, resist: 0.11 },
       geothermal: { grip: 0.7, resist: 0.05 },
       shore: { grip: 0.62, resist: 0.07 },
       moss: { grip: 0.62, resist: 0.08 },
