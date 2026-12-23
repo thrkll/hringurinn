@@ -32,6 +32,8 @@ export interface CarSpec {
   lowRange: number;
   /** Ground clearance (mm). */
   clearanceMm: number;
+  /** Wading depth (mm): water deeper than this stalls the car (task 8b). */
+  wadingMm: number;
   /** Tyre size as fitted to the model's generation. */
   tyres: string;
   approachDeg: number;

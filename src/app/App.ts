@@ -28,6 +28,7 @@ import { Hud } from '../ui/Hud.ts';
 import type { Menu } from '../ui/Menu.ts';
 import { AutoQuality, type SettingsStore } from '../ui/settings.ts';
 import { SurfaceModel } from '../vehicle/Surfaces.ts';
+import { WaterModel } from '../vehicle/Water.ts';
 import { VehiclePhysics, type DriveInput } from '../vehicle/VehiclePhysics.ts';
 import { VehicleView } from '../vehicle/VehicleView.ts';
 import { Input, PAD } from './Input.ts';
@@ -72,6 +73,10 @@ export class App {
   private readonly wheelGrip = new Float64Array(4).fill(1);
   private readonly wheelResist = new Float64Array(4);
   private readonly wheelPoint = { x: 0, y: 0, z: 0 };
+  // Wheel spray and dust: effect kind per surface index (0 none, 2 light dust, 3 dark grit).
+  private wheelKick = new Uint8Array(0);
+  private readonly kickPoint = { x: 0, y: 0, z: 0 };
+  private viewportKey = 0;
   private surfaceTimer = Infinity; // sample on the first step
   // Share of wheels on a road, and the eased height the car is drawn above its physics pose so
   // its tyres sit on the road ribbon (drawn config.roads.lift above the physics surface).
@@ -89,6 +94,16 @@ export class App {
     if (this.vehicle && (h1 === this.chassis || h2 === this.chassis)) this.health.contact(force, config.physics.timestep, this.vehicle.massKg);
   };
   private underwater = 0;
+  // Water (src/vehicle/Water.ts): depth under the car, drowned engine, respawn.
+  private readonly water: WaterModel;
+  private waterDepth = 0;
+  private drownTime = 0;
+  private drowned = -1;
+  private waterWarned = false;
+  // Region edge in projected coordinates (west, south, east, north) and a reused velocity.
+  private readonly bounds: number[];
+  private readonly edgeVel = { x: 0, y: 0, z: 0 };
+  private edgeWarned = false;
   private gpu = '';
   // Start and pause menu, settings (src/ui/). The pause menu freezes the simulation.
   private readonly menu: Menu;
@@ -143,12 +158,15 @@ export class App {
     const offsetZ = m.grid.originY - this.geo.projectedY(0);
     this.roads = m.roads ? new RoadNetwork(index, offsetX, offsetZ) : null;
     this.surfaces = new SurfaceModel(index, offsetX, offsetZ, this.roads, (key) => this.terrain.materials(key));
+    this.water = new WaterModel(this.surfaces, (x, z) => this.terrain.sampler.heightAt(x, z), m.seaLevel, m.landcover?.materials ?? []);
+    this.bounds = m.grid.bounds;
     this.buildings = new Buildings(index, this.geo, this.terrain.sampler, this.env.atmosphere);
     this.env.scene.add(this.buildings.group);
     this.scatter = new GroundScatter(index, this.geo, this.terrain.sampler, this.surfaces, this.roads, this.env.atmosphere, this.buildings);
     this.buildings.load(index.baseUrl).catch((err) => console.warn('Buildings unavailable', err));
     this.env.scene.add(this.scatter.group);
     this.audio.setSurfaceKeys(this.surfaces.keys);
+    this.wheelKick = Uint8Array.from(this.surfaces.keys, (k) => config.effects.dust.includes(k) ? 2 : config.effects.grit.includes(k) ? 3 : 0);
     this.audio.onMessage = (text) => this.hud.notice(text, config.audio.radio.messageSeconds);
     this.hud.setStatus('Loading terrain…');
 
@@ -363,8 +381,8 @@ export class App {
         d.throttle = d.brake = d.steer = 0;
         d.handbrake = true;
       } else this.input.drive(this.drive);
-      if (this.health.stage === 'exploded') {
-        const d = this.drive; // a burnt-out car does not drive
+      if (this.health.stage === 'exploded' || this.drowned >= 0) {
+        const d = this.drive; // a burnt-out or drowned car does not drive
         d.throttle = d.brake = d.steer = 0;
         d.handbrake = true;
       }
@@ -375,9 +393,11 @@ export class App {
         this.prevRot.copy(this.currRot);
         this.updateSurfaces(step);
         vehicle.update(this.drive, step);
+        this.updateEdge(step);
         physics.step();
         this.readPose();
         this.updateDamage(step);
+        this.updateWater(step);
         this.accumulator -= step;
         steps++;
       }
@@ -395,9 +415,31 @@ export class App {
     this.view.root.quaternion.slerpQuaternions(this.prevRot, this.currRot, alpha);
     this.view.updateWheels(vehicle);
     this.view.root.updateMatrixWorld();
-    this.effects.update(dt, this.health.stage, this.view.root.matrixWorld, this.bay,
-      (this.currPos.x - this.prevPos.x) / step, (this.currPos.z - this.prevPos.z) / step);
+    const vx = (this.currPos.x - this.prevPos.x) / step, vz = (this.currPos.z - this.prevPos.z) / step;
+    this.effects.update(dt, this.health.stage, this.view.root.matrixWorld, this.bay, vx, vz);
+    this.updateWheelEffects(dt, vx, vz);
     this.hud.setHealth(this.health.health);
+  }
+
+  /** Spray in water, dust on gravel, sand and lava, from each wheel on the ground. */
+  private updateWheelEffects(dt: number, vx: number, vz: number): void {
+    const vehicle = this.vehicle!;
+    const fx = this.effects;
+    const cam = this.env.camera;
+    const h = this.env.renderer.domElement.height;
+    const key = h * 1000 + cam.fov;
+    if (key !== this.viewportKey) {
+      this.viewportKey = key;
+      fx.setViewport(h, cam.fov);
+    }
+    const speed = Math.hypot(vx, vz);
+    const depth = this.waterDepth > config.water.minDepth ? this.waterDepth : 0;
+    for (let i = 0; i < vehicle.wheelCount; i++) {
+      const p = this.kickPoint;
+      const kind = !vehicle.wheelContact(i, p) ? 0 : depth > 0 ? 1 : this.wheelKick[this.wheelSurface[i]] ?? 0;
+      fx.wheel(i, dt, kind, p.x, p.y, p.z, speed, vx, vz, depth);
+    }
+    fx.updateWheels(dt);
   }
 
   /**
@@ -421,6 +463,7 @@ export class App {
         }
       }
       this.roadShare = onRoad / vehicle.wheelCount;
+      this.waterDepth = this.water.depthAt(this.currPos.x, this.currPos.z);
       if (onRoad === vehicle.wheelCount) {
         this.lastRoad.x = this.currPos.x;
         this.lastRoad.z = this.currPos.z;
@@ -429,10 +472,17 @@ export class App {
       }
     }
     const k = 1 - Math.exp(-step / cfg.blendTime);
+    // Wading: resistance and lost grip grow with the depth relative to what the car can ford.
+    const w = config.water;
+    const share = this.waterDepth > w.minDepth ? Math.min(1.3, this.waterDepth / (vehicle.spec.wadingMm / 1000)) : 0;
+    // The bow wave: drag grows with the square of the speed through the water.
+    const v = vehicle.forwardSpeed / w.bowWaveSpeed;
+    const extraResist = w.resistAtWading * share * (1 + v * v);
+    const gripFactor = 1 - (1 - w.gripAtWading) * Math.min(1, share);
     for (let i = 0; i < vehicle.wheelCount; i++) {
       const surface = this.wheelSurface[i];
-      this.wheelGrip[i] += (s.grip[surface] - this.wheelGrip[i]) * k;
-      this.wheelResist[i] += (s.resist[surface] - this.wheelResist[i]) * k;
+      this.wheelGrip[i] += (s.grip[surface] * gripFactor - this.wheelGrip[i]) * k;
+      this.wheelResist[i] += (s.resist[surface] + extraResist - this.wheelResist[i]) * k;
       vehicle.setWheelSurface(i, this.wheelGrip[i], this.wheelResist[i], cfg.resistSpeed);
     }
   }
@@ -459,6 +509,9 @@ export class App {
     }
     const ground = this.terrain.sampler.heightAt(spot.x, spot.z) ?? 0;
     this.vehicle!.placeAt(spot.x, ground + config.vehicle.spawnHeightAboveGround, spot.z, heading);
+    this.waterDepth = 0;
+    this.drownTime = 0;
+    this.drowned = -1;
     this.readPose();
     this.prevPos.copy(this.currPos);
     this.prevRot.copy(this.currRot);
@@ -476,8 +529,85 @@ export class App {
     }
   }
 
+  /**
+   * Deep water: deeper than the car's wading depth for a moment drowns the engine; a few seconds
+   * later the car is put back on the nearest road. A warning comes first.
+   */
+  private updateWater(step: number): void {
+    const w = config.water;
+    const car = this.vehicle!.spec;
+    if (this.drowned >= 0) {
+      this.drowned += step;
+      if (this.drowned >= w.respawnSeconds) {
+        this.drowned = -1;
+        this.drownTime = 0;
+        this.waterDepth = 0;
+        this.resetToRoad();
+      }
+      return;
+    }
+    const share = this.waterDepth / (car.wadingMm / 1000);
+    this.drownTime = share > 1 ? this.drownTime + step : Math.max(0, this.drownTime - step);
+    if (share > w.warnShare && !this.waterWarned) {
+      this.waterWarned = true;
+      this.hud.notice(`Deep water: the ${car.name} can wade about ${Math.round(car.wadingMm / 10)} cm`, 2.5);
+    } else if (share < w.warnShare * 0.5) this.waterWarned = false;
+    if (this.drownTime >= w.stallSeconds) {
+      this.drowned = 0;
+      this.hud.notice(car.motor === 'electric' ? 'Water reached the battery: the car is dead' : 'The engine drowned', w.respawnSeconds);
+    }
+  }
+
+  /** Near the region's edge the car is slowed smoothly to a stop; it cannot leave the map. */
+  private updateEdge(step: number): void {
+    const e = config.edge;
+    const b = this.bounds;
+    const p = this.currPos;
+    const geo = this.geo;
+    // Distance inside each edge (scene +z is south).
+    const west = p.x - geo.localX(b[0]);
+    const east = geo.localX(b[2]) - p.x;
+    const north = p.z - geo.localZ(b[3]);
+    const south = geo.localZ(b[1]) - p.z;
+    const inside = Math.min(west, east, north, south);
+    if (inside > e.margin) {
+      if (inside > e.margin * 1.5) this.edgeWarned = false;
+      return;
+    }
+    if (!this.edgeWarned) {
+      this.edgeWarned = true;
+      this.hud.notice('The edge of the map', 2.5);
+    }
+    const body = this.vehicle!.body;
+    const v = body.linvel();
+    const vel = this.edgeVel;
+    vel.x = v.x;
+    vel.y = v.y;
+    vel.z = v.z;
+    // Only the outward part of the velocity is braked.
+    if (vel.x < 0) vel.x *= this.edgeDamp(west, step);
+    if (vel.x > 0) vel.x *= this.edgeDamp(east, step);
+    if (vel.z < 0) vel.z *= this.edgeDamp(north, step);
+    if (vel.z > 0) vel.z *= this.edgeDamp(south, step);
+    // Past the stop line: a gentle push back inside.
+    const push = 2;
+    if (west < e.stopAt) vel.x = Math.max(vel.x, push);
+    if (east < e.stopAt) vel.x = Math.min(vel.x, -push);
+    if (north < e.stopAt) vel.z = Math.max(vel.z, push);
+    if (south < e.stopAt) vel.z = Math.min(vel.z, -push);
+    body.setLinvel(vel, true);
+  }
+
+  /** Velocity factor for one step at distance d inside an edge: 1 at the margin, strong braking at stopAt. */
+  private edgeDamp(d: number, step: number): number {
+    const e = config.edge;
+    const t = Math.min(1, Math.max(0, (e.margin - d) / (e.margin - e.stopAt)));
+    return Math.exp(-e.damping * step * t * t);
+  }
+
   /** A vehicle that has sunk below sea level for a moment is put back on the last road it was on. */
   private recoverFromSea(dt: number): void {
+    if (this.drowned >= 0 || this.drownTime > 0) return; // updateWater is dealing with it
     const seaLevel = this.terrain.index.manifest.seaLevel;
     this.underwater = this.currPos.y < seaLevel - 1.2 ? this.underwater + dt : 0;
     if (this.underwater < config.physics.seaResetSeconds) return;

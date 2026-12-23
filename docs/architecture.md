@@ -161,6 +161,18 @@ camera, so what is drawn under the vehicle is exactly what it drives on.
   The wheels are rays, so bumps never reach the chassis. Stages: light smoke ≤ 65, heavy smoke
   ≤ 40, fire ≤ 15, explosion 7 s later (impulse, charred paint, a boom), respawn on the nearest
   road 4 s after that. Effects are two pooled point clouds with soft sprites drawn in the shader.
+- **Water** (`src/vehicle/Water.ts`, `config.water`): depth under the car, sampled with the
+  surfaces. The sea: sea level minus the ground. Lakes and rivers: the DEM gives their surface, not
+  their bed, so the depth is estimated from the distance to the shore in the land-cover map (rings
+  of samples; 6 cm per metre, at most 4 m): narrow streams are shallow, lake middles deep. Each car
+  has a wading depth (`wadingMm`: Polo 25 cm … Pajero 70 cm). Water adds resistance that grows
+  with depth and with speed squared (the bow wave) and lowers grip; deeper than the wading depth
+  for 1.2 s drowns the engine, and 3 s later the car is put on the nearest road. The car still
+  rides on a lake's surface: there is no lakebed to sink to.
+- **Map edge** (`App.updateEdge`, `config.edge`): within 300 m of the region's edge the outward
+  part of the velocity is damped, growing towards a stop line 40 m inside; a notice says why.
+- **Wheel spray and dust** (`CarEffects.wheel`): from each wheel's contact point, water spray
+  (falls back) or dust (drifts; dark grit on lava), by the surface in `config.effects`.
 - **Fixed timestep** of 60 Hz with an accumulator (`App.updateVehicle`). The vehicle is drawn by
   interpolating between the last two physics states, so movement is frame-rate independent and
   smooth.

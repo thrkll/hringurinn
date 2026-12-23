@@ -25,6 +25,9 @@ is to make the whole of Iceland explorable, including the seabed.
   markings; gravel roads and tracks have their own look. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
   glacier …), and the HUD shows the road you are on.
+- Water you can ford or drown in: streams are shallow, lakes deep (estimated from the distance to
+  the shore); each car has its own wading depth (the Pajero 70 cm, the Polo 25 cm). Spray in water,
+  dust on gravel and tracks. A soft stop at the edge of the map.
 - Radio (R): live Icelandic stations (RÚV Rás 1, Rás 2, Rondó; Bylgjan, Létt Bylgjan, FM957,
   X977), played straight from the broadcasters' own public streams, plus a generative ambient station.
 - Terrain is streamed from an LOD tile pyramid. A quadtree picks the tile levels (10–160 m
@@ -231,6 +234,7 @@ npm run route -- --label x  # fixed test route (use with vite preview on :4173):
 npm run test:rocks   # rock colliders match the drawn rocks, roads stay clear, boulders are solid
 npm run test:buildings # building colliders match the drawn roofs, walls are solid, no rocks inside
 node scripts/radio-check.mjs [--offline]  # every live station plays (or, offline, fails politely)
+node scripts/water-check.mjs  # deep water drowns, the Pajero fords a stream, the map edge stops the car
 node scripts/views.mjs --label x  # fixed close-up viewpoints per land-cover type, for before/after looks
 ```
 

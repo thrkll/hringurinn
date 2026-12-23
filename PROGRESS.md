@@ -313,6 +313,30 @@ harsh; `config.damage.scale` is the knob.
   for a public launch it is worth a short email to RÚV and Sýn. **For the owner.**
 - Also fixed: the HUD attribution said "Buildings: Buildings © OpenStreetMap".
 
+## Task 8b: exploration features (in progress)
+
+### Water and the map edge (done)
+
+- `src/vehicle/Water.ts`: sea depth from the DEM; lake and river depth estimated from the distance
+  to the shore in the land-cover map, because the DEM gives water surfaces, not beds (6 cm per
+  metre from the shore, max 4 m). Each car got a wading depth (`wadingMm`, all estimates: Polo,
+  Volvo, Tesla 25 cm, Duster 35, Suzuki 45, Pajero 70).
+- Water drag grows with depth and speed² (bow wave), grip drops; a warning at 75 % of the wading
+  depth; deeper than it for 1.2 s drowns the engine (the Tesla: "water reached the battery"); 3 s
+  later the car is put on the nearest road. The old land-cover "water" surface resistance (0.25)
+  dropped to 0.04 since the depth model now does that job.
+- Map edge: within 300 m of the edge the outward velocity is damped up to a stop line 40 m inside;
+  notice "The edge of the map".
+- Wheel spray in water and dust on gravel / tracks / sand (dark grit on lava), two more pooled
+  point clouds. Also fixed: `CarEffects.setViewport` is now called (sprite sizes follow the
+  viewport and lens).
+- `node scripts/water-check.mjs` near Úlfljótsvatn: deep water (3 m) drowns the Polo and the
+  Pajero and both are put back on Grafningsvegur efri, dry; a 48 cm crossing drowns the Polo but
+  the Pajero wades through at a steady 13 km/h; at the west edge a Pajero launched at 90 km/h
+  stops 135 m inside. Console clean. Screenshots `test-results/water-*.png`, `dust-gravel.png`; `docs/screenshots/task8b-{wading,dust}.jpg`.
+- Limitation: on a lake the car still rides on the water surface (no bed to sink into); the spray
+  and the drag sell it, a sinking car would need lakebed data.
+
 ## Decisions
 
 - Initialised git myself (the owner asked for a branch and commits; there was no repository).

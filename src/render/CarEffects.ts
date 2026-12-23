@@ -10,6 +10,8 @@ import type { DamageStage } from '../vehicle/Damage.ts';
 const SMOKE = 220;
 const ATTRIBUTES = ['position', 'aSize', 'aAlpha', 'aColor'];
 const FIRE = 160;
+const SPRAY = 360;
+const DUST = 200;
 
 const vertex = /* glsl */ `
   attribute float aSize;
@@ -133,14 +135,20 @@ export class CarEffects {
   // Smoke kinds: 0 light grey, 1 dark; fire kinds: 0 flame, 1 explosion flash.
   private readonly smoke = new Cloud(SMOKE, false, [[0.62, 0.62, 0.62, 0.78, 0.78, 0.78], [0.16, 0.15, 0.14, 0.32, 0.31, 0.3]]);
   private readonly fire = new Cloud(FIRE, true, [[1.0, 0.75, 0.3, 0.7, 0.15, 0.02], [1.0, 0.95, 0.7, 0.8, 0.25, 0.05]]);
+  // Thrown up by the wheels: water spray falls back, dust drifts (kinds 0 light, 1 dark lava grit).
+  private readonly spray = new Cloud(SPRAY, false, [[0.86, 0.92, 0.95, 0.75, 0.84, 0.88]]);
+  private readonly dust = new Cloud(DUST, false, [[0.84, 0.79, 0.7, 0.86, 0.83, 0.77], [0.42, 0.4, 0.38, 0.56, 0.54, 0.52]]);
   private readonly local = new THREE.Vector3();
   private smokeDebt = 0;
   private fireDebt = 0;
+  private readonly wheelDebt = new Float64Array(8);
   private seed = 1;
+
+  private readonly clouds = [this.smoke, this.fire, this.spray, this.dust];
 
   constructor() {
     this.group.name = 'car-effects';
-    this.group.add(this.smoke.points, this.fire.points);
+    this.group.add(this.smoke.points, this.fire.points, this.spray.points, this.dust.points);
   }
 
   /** Random number in -0.5..0.5. */
@@ -158,6 +166,8 @@ export class CarEffects {
     const s = heightPx / (2 * Math.tan((fovDeg * Math.PI) / 360));
     this.smoke.scale = s;
     this.fire.scale = s;
+    this.spray.scale = s;
+    this.dust.scale = s;
   }
 
   /**
@@ -185,6 +195,38 @@ export class CarEffects {
     this.fire.update(dt, 1.5, 1.2);
   }
 
+  /**
+   * Spray or dust from one wheel's contact point (world position) this frame. `kind`: 0 nothing,
+   * 1 water spray (`depth` in metres), 2 light dust, 3 dark grit. `speed` in m/s, `vx/vz` the car's
+   * velocity. Call once per wheel per frame, then `updateWheels(dt)`.
+   */
+  wheel(i: number, dt: number, kind: number, x: number, y: number, z: number, speed: number, vx: number, vz: number, depth: number): void {
+    if (kind === 0 || speed < 1.5) {
+      this.wheelDebt[i] = 0;
+      return;
+    }
+    const water = kind === 1;
+    const rate = water ? 80 * Math.min(1, speed / 8) * Math.min(1, 0.3 + depth * 2) : 14 * Math.min(1, (speed - 1.5) / 18);
+    this.wheelDebt[i] += rate * dt;
+    while (this.wheelDebt[i] >= 1) {
+      this.wheelDebt[i] -= 1;
+      if (water) {
+        const up = 1.5 + 2.5 * this.rnd() + speed * 0.12;
+        this.spray.emit(x + this.j() * 0.4, y + 0.1, z + this.j() * 0.4, -vx * 0.15 + this.j() * 2.2, up, -vz * 0.15 + this.j() * 2.2,
+          0.6 + 0.4 * this.rnd(), 0.12 + 0.1 * this.rnd(), 0.45, 0.5, 0);
+      } else {
+        this.dust.emit(x + this.j() * 0.5, y + 0.15, z + this.j() * 0.5, vx * 0.25 + this.j() * 1.2, 0.4 + 0.6 * this.rnd(), vz * 0.25 + this.j() * 1.2,
+          1.6 + 1.4 * this.rnd(), 0.7 + 0.4 * this.rnd(), 1.3, kind === 3 ? 0.4 : 0.5, kind === 3 ? 1 : 0);
+      }
+    }
+  }
+
+  /** Moves the spray and dust particles (once per frame, after the wheel() calls). */
+  updateWheels(dt: number): void {
+    this.spray.update(dt, -9, 0.8);
+    this.dust.update(dt, 0.25, 1.4);
+  }
+
   /** An explosion burst at the car's centre (world position). */
   explode(x: number, y: number, z: number): void {
     for (let k = 0; k < 90; k++) {
@@ -200,11 +242,13 @@ export class CarEffects {
   clear(): void {
     this.smoke.clear();
     this.fire.clear();
+    this.spray.clear();
+    this.dust.clear();
   }
 
   /** Floating origin: particles are in scene coordinates. */
   shift(dx: number, dz: number): void {
-    for (const c of [this.smoke, this.fire]) {
+    for (const c of this.clouds) {
       for (let i = 0; i < c.count; i++) {
         c.pos[i * 3] -= dx;
         c.pos[i * 3 + 2] -= dz;

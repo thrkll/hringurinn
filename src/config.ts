@@ -316,7 +316,7 @@ export const config = {
       riverbed: { grip: 0.6, resist: 0.07 },
       sand: { grip: 0.5, resist: 0.11 },
       wetland: { grip: 0.45, resist: 0.15 },
-      water: { grip: 0.35, resist: 0.25 },
+      water: { grip: 0.55, resist: 0.04 },
       glacier: { grip: 0.3, resist: 0.02 },
     } as Record<string, { grip: number; resist: number }>,
   },
@@ -357,6 +357,49 @@ export const config = {
     colliderHysteresis: 500,
     /** Seconds a vehicle may stay sunk below sea level before it is put back on the last road. */
     seaResetSeconds: 1.5,
+  },
+
+  /**
+   * Water (src/vehicle/Water.ts): depth from the DEM for the sea, from the distance to the shore
+   * for lakes and rivers (the DEM gives their surface). Each car's wadingMm decides what it can ford.
+   */
+  water: {
+    /** Sample ring radii (metres) used to find the shore. */
+    shoreRings: [3, 6, 10, 16, 25, 40, 60],
+    ringSamples: 8,
+    /** Depth gained per metre from the shore. */
+    shoreSlope: 0.06,
+    maxDepth: 4,
+    /** Below this depth water only changes the surface. */
+    minDepth: 0.05,
+    /** Extra rolling resistance (in g) at the car's full wading depth; scales with depth. */
+    resistAtWading: 0.32,
+    /** Speed (m/s) at which the bow wave doubles the water's drag. */
+    bowWaveSpeed: 4,
+    /** Grip multiplier at the car's full wading depth. */
+    gripAtWading: 0.7,
+    /** Warn when the water reaches this share of the wading depth. */
+    warnShare: 0.75,
+    /** Seconds deeper than the wading depth before the engine drowns. */
+    stallSeconds: 1.2,
+    /** Seconds after drowning before the car is put back on the road. */
+    respawnSeconds: 3,
+  },
+
+  /** Particles thrown up by the wheels (src/render/CarEffects.ts): surfaces that make dust or dark grit. */
+  effects: {
+    dust: ['gravel', 'track', 'sand', 'riverbed', 'shore', 'geothermal'],
+    grit: ['lava', 'rock'],
+  },
+
+  /** The edge of the region: a soft barrier that slows the car to a stop. */
+  edge: {
+    /** Distance (metres) from the edge where the barrier starts. */
+    margin: 300,
+    /** The car stops this far inside the edge. */
+    stopAt: 40,
+    /** Braking (1/s) at full strength. */
+    damping: 5,
   },
 
   /**
