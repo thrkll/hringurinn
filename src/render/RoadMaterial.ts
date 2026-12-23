@@ -138,6 +138,8 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
           diffuseColor.rgb *= mix(vec3(1.0), uWetRoad, uWet * (1.0 - 0.7 * mark));
           float graze = 1.0 - abs(normalize(cameraPosition - vHazeWorld).y);
           diffuseColor.rgb = mix(diffuseColor.rgb, uHaze, uWet * 0.5 * pow(graze, 8.0));
+          // Snow: packed and grey-white on the road, cleared where the wheels run.
+          diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColour * 0.85, uSnow * 0.6);
           diffuseColor.a = alpha;
         }`,
       ],

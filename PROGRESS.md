@@ -451,6 +451,12 @@ slower than the RX 580 would need about 8–15 ms at Low and 12–25 ms at High.
 down above 12 ms. This is an estimate, not a measurement. Figures:
 `docs/perf/route-{low,medium,windows}.json`.
 
+**Settled snow, after the report.** Snow weather used to show falling flakes over green ground.
+Now snow settles over about a minute and melts over about two. It covers ground and roofs that
+face up, leaves steep slopes bare, and turns roads a packed grey-white. It uses the same mechanism
+as the wet look: one shared uniform and no texture. It works at High and Low with a clean console.
+Image: `docs/screenshots/snow.jpg`.
+
 **Enter starts the game, after the report.** The title menu never focused its first button (this
 was already so in the original). Only W or ↑ started the drive, and Enter did nothing. The Drive
 button now has focus when the menu is built and keeps it when the Places list re-renders the menu.

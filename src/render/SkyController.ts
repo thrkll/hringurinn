@@ -96,8 +96,10 @@ export class SkyController {
   weather: Weather = 'clear';
   /** Grip multiplier for the weather (wet or snowy ground). */
   grip = 1;
-  /** How wet the ground looks, 0–1 (-1 until the first weather is set: no gradual start). */
+  /** How wet the ground looks, 0–1 (-1 until the first update: no gradual start). */
   wet = -1;
+  /** How much snow has settled, 0–1 (-1 until the first update). */
+  snow = -1;
   /** Sun elevation in degrees (for the HUD and tests). */
   elevation = 0;
 
@@ -172,6 +174,15 @@ export class SkyController {
       this.wet = target > this.wet ? Math.min(target, this.wet + rate) : Math.max(target, this.wet - rate);
     }
     this.env.atmosphere.uniforms.uWet.value = this.wet;
+    // Snow settles over a minute of snowfall and melts more slowly.
+    const sn = config.sky.snow;
+    const cover = this.weather === 'snow' ? sn.cover : 0;
+    if (this.snow < 0) this.snow = cover;
+    else if (this.snow !== cover) {
+      const rate = dt / (cover > this.snow ? sn.settleSeconds : sn.meltSeconds);
+      this.snow = cover > this.snow ? Math.min(cover, this.snow + rate) : Math.max(cover, this.snow - rate);
+    }
+    this.env.atmosphere.uniforms.uSnow.value = this.snow;
     if (this.precipitation.visible) {
       const m = this.precipitationMaterial.uniforms;
       m.uTime.value = this.time;

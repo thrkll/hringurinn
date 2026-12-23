@@ -441,6 +441,8 @@ export const config = {
       wetSeconds: 10,
       drySeconds: 90,
     },
+    /** Settled snow in snowfall: cover reached (0–1), seconds to settle and to melt, colour (sRGB). */
+    snow: { cover: 0.85, settleSeconds: 60, meltSeconds: 120, colour: [0.9, 0.92, 0.95] },
     precipitation: {
       count: 7000,
       /** Edge of the box around the camera (metres). */

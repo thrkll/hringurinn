@@ -27,7 +27,7 @@ server running: `npm run smoke`, `npm run test:ground` / `test:rocks` / `test:bu
 **Added this morning, once the tasks were done** (separate commits; each one checked in the browser):
 - no more stalls in the first second of driving;
 - windows and doors on buildings;
-- wet roads in rain;
+- wet roads in rain, and snow that settles;
 - Enter starts the game;
 - town ground that is lawn instead of grey.
 
@@ -46,7 +46,8 @@ server running: `npm run smoke`, `npm run test:ground` / `test:rocks` / `test:bu
 Screenshots: [before/after](docs/screenshots/final-before-after.jpg),
 [time and weather](docs/screenshots/task8b-sky.jpg), [wading](docs/screenshots/task8b-wading.jpg),
 [minimap](docs/screenshots/task8b-map.jpg), [windows](docs/screenshots/windows-before-after.jpg),
-[wet roads](docs/screenshots/wet-roads.jpg), [town ground](docs/screenshots/urban-ground.jpg).
+[wet roads](docs/screenshots/wet-roads.jpg), [snow](docs/screenshots/snow.jpg),
+[doors](docs/screenshots/doors.jpg), [town ground](docs/screenshots/urban-ground.jpg).
 
 ## Decisions you may disagree with
 

@@ -24,6 +24,8 @@ uniform float uViewDistance;
 uniform float uWet;
 uniform vec3 uWetRoad;
 uniform float uWetGround;
+uniform float uSnow;
+uniform vec3 uSnowColour;
 `;
 
 const GLSL_FUNCTIONS = /* glsl */ `
@@ -70,6 +72,9 @@ export class Atmosphere {
     uWet: { value: 0 },
     uWetRoad: { value: srgb(config.sky.wet.road) },
     uWetGround: { value: config.sky.wet.ground },
+    /** Settled snow, 0–1 (SkyController): whitens ground that faces up, roads less. */
+    uSnow: { value: 0 },
+    uSnowColour: { value: srgb(config.sky.snow.colour) },
   };
   readonly sky: THREE.Mesh;
 
