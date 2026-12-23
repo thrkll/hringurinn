@@ -246,6 +246,21 @@ preset down above 12 ms or up below 5 ms, never back up to a level it left. Game
 once per frame in `Input.ts` (standard mapping), only after one has connected. Overlays respect
 `body.menu-open`, `body.hud-off` and `body.photo-mode`.
 
+**Languages** (`src/ui/i18n.ts`): Icelandic (default) and English. Each text is written where it
+is used, as a pair, `tr('English', 'Íslenska')`, which returns the one for the current language;
+there are no string keys or catalogue files. Static markup in `index.html` carries
+`data-tr="English|Íslenska"` (and `data-tr-title`) and is written in the default language, so the
+page reads right before the script runs. `setLanguage` sets `<html lang>`, rewrites the static
+markup and calls the `onLanguage` listeners (the menu re-renders, the HUD rebuilds its credit
+line). Texts read at the moment they are shown (notices, the place card) need no listener. Names
+from the data (places, roads, licensor credits in the manifest) are shown as they are.
+
+**Car colours.** `config.carPaints` lists the palette; `settings.paints` keeps a palette id per
+car. `VehicleView.setPaint` changes the `paint` group's material colour; for a car whose paint is
+in its texture (`CarSpec.paintInTexture`, the Duster), a small patch of `map_fragment` moves texels
+close in hue to the original paint (and saturated enough) to the new colour, keeping their
+lightness, so lights, trim and badges stay as they are.
+
 **Time of day and weather** (`src/render/SkyController.ts`, `config.sky`). The sun follows its real
 path for the manifest's centre latitude and longitude on a midsummer day (the palette is summer);
 "Real time" is the solar time there (UTC + longitude / 15). Sun colour and intensity, sky light,

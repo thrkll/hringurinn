@@ -327,6 +327,24 @@ export const config = {
   },
 
   /**
+   * Car colours offered in the Cars menu (sRGB), besides each car's own ('original'). The Duster's
+   * colour is painted into its texture: the shader recolours the texels of its original orange.
+   */
+  carPaints: [
+    { id: 'original', colour: -1, en: 'Original', is: 'Upprunalegur' },
+    { id: 'white', colour: 0xf0f1ef, en: 'White', is: 'Hvítur' },
+    { id: 'silver', colour: 0xa9aeb2, en: 'Silver', is: 'Silfurgrár' },
+    { id: 'black', colour: 0x17181a, en: 'Black', is: 'Svartur' },
+    { id: 'red', colour: 0xa3161c, en: 'Red', is: 'Rauður' },
+    { id: 'burgundy', colour: 0x6e1428, en: 'Burgundy', is: 'Vínrauður' },
+    { id: 'blue', colour: 0x1f3f78, en: 'Blue', is: 'Blár' },
+    { id: 'skyblue', colour: 0x6f9fc8, en: 'Light blue', is: 'Ljósblár' },
+    { id: 'green', colour: 0x2d5a3a, en: 'Green', is: 'Grænn' },
+    { id: 'orange', colour: 0xd0661c, en: 'Orange', is: 'Appelsínugulur' },
+    { id: 'yellow', colour: 0xe3b628, en: 'Yellow', is: 'Gulur' },
+  ] as { id: string; colour: number; en: string; is: string }[],
+
+  /**
    * Start menu, settings and quality presets (src/ui/). Saved settings override the defaults
    * above; URL parameters (view, lod, dpr, detail, roadlod, quality) override saved settings.
    */

@@ -16,13 +16,13 @@ try {
   await ready();
   const list = await page.evaluate(()=>window.app.carIds.map(id=>[id,window.app.carInfo(id).name,window.app.carInfo(id).wheelRadius]));
   for (const [id,name,radius] of [...list.slice(1),list[0]]) {
-    await click('Cars');
+    await click(/^(Cars|Bílar)$/);
     await click(name);
     await page.waitForFunction(id=>window.app.settings.values.car===id,id);
     await page.reload();
     await ready();
     assert.equal(await page.evaluate(()=>window.app.settings.values.car),id);
-    await click('Drive');
+    await click(/^(Drive|Aka)$/);
     await page.keyboard.down('w');
     const result = await page.evaluate(async ()=>{
       const a=window.app;

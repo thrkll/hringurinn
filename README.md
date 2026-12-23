@@ -73,7 +73,11 @@ Choose **Cars** at the start or while paused to switch vehicles. The game rememb
 in this browser. Switching preserves position and velocity. Each car has its own file in
 `src/cars/` with the real figures and their sources (estimates are marked), and the selector's
 speed, acceleration, handling and off-road ratings are computed from them. The Pajero and the
-Grand Vitara have a low range (L, when stopped).
+Grand Vitara have a low range (L, when stopped). The colour swatches above the list repaint the
+selected car (the palette is `config.carPaints`); each car keeps its own colour.
+
+The interface is in Icelandic by default; switch to English (or back) under the main menu or in
+**Settings**. The choice is saved with the other settings.
 
 The game opens on a start menu while the terrain streams in behind it: **Drive** (or W / ↑)
 starts, **Esc** pauses (the simulation stops; also when the tab is hidden). **Settings** are saved in

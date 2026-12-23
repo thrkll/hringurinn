@@ -72,6 +72,8 @@ export interface CarSpec {
 
   // ---- the 3D model: measured from the prepared model (scripts/prepare-car.mjs) ----
   paint: number;
+  /** The body colour is painted into the model's texture (`paint` is that colour): recoloured in the shader. */
+  paintInTexture?: boolean;
   wheelRadius: number;
   wheelWidth: number;
   wheelX: number;

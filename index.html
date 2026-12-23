@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="is">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,34 +10,35 @@
   <body class="menu-open">
     <canvas id="view"></canvas>
     <div id="hud" class="panel hidden">
-      <div class="hud-row"><span class="label">Speed</span><span id="hud-speed" class="value">0 km/h</span></div>
-      <div class="hud-row"><span class="label">Elevation</span><span id="hud-elev" class="value">–</span></div>
-      <div class="hud-row"><span class="label">Position</span><span id="hud-pos" class="value">–</span></div>
-      <div class="hud-row"><span class="label">Surface</span><span id="hud-road" class="value">–</span></div>
-      <div class="hud-row"><span class="label">Car</span><span class="value hud-health" id="hud-health-wrap" title="Car condition"><i id="hud-health"></i></span></div>
+      <div class="hud-row"><span class="label" data-tr="Speed|Hraði">Hraði</span><span id="hud-speed" class="value">0 km/h</span></div>
+      <div class="hud-row"><span class="label" data-tr="Elevation|Hæð">Hæð</span><span id="hud-elev" class="value">–</span></div>
+      <div class="hud-row"><span class="label" data-tr="Position|Staðsetning">Staðsetning</span><span id="hud-pos" class="value">–</span></div>
+      <div class="hud-row"><span class="label" data-tr="Surface|Undirlag">Undirlag</span><span id="hud-road" class="value">–</span></div>
+      <div class="hud-row"><span class="label" data-tr="Car|Bíll">Bíll</span><span class="value hud-health" id="hud-health-wrap" title="Ástand bíls" data-tr-title="Car condition|Ástand bíls"><i id="hud-health"></i></span></div>
     </div>
     <pre id="dev" class="panel small hidden"></pre>
-    <canvas id="minimap" class="panel hidden" title="Map (M)"></canvas>
+    <canvas id="minimap" class="panel hidden" title="Kort (M)" data-tr-title="Map (M)|Kort (M)"></canvas>
     <div id="place"><div class="place-name"></div><div class="place-sub"></div></div>
-    <div id="status" class="panel">Loading…</div>
+    <div id="status" class="panel">Hleður…</div>
     <!-- Bottom bar: the controls hint and the attribution share a row and wrap instead of overlapping. -->
     <div id="footer">
       <div id="controls" class="panel small hidden"></div>
       <div id="attribution" class="small"></div>
     </div>
-    <!-- Start and pause menu (src/ui/Menu.ts renders the screens; this markup shows before the script loads). -->
+    <!-- Start and pause menu (src/ui/Menu.ts renders the screens; this markup, in the default
+         language, shows before the script loads). -->
     <div id="menu" class="menu">
       <div class="menu-col">
         <h1 class="menu-title">Hringurinn</h1>
-        <p id="menu-sub" class="menu-sub">Drive around Iceland at true scale, on real elevation data</p>
+        <p id="menu-sub" class="menu-sub">Aktu um Ísland í réttum hlutföllum, á raunverulegum hæðargögnum</p>
         <div id="menu-screen" class="menu-screen">
-          <button type="button" class="menu-btn primary">Drive</button>
-          <button type="button" class="menu-btn">Cars</button>
-          <button type="button" class="menu-btn">Settings</button>
-          <button type="button" class="menu-btn">Controls</button>
-          <button type="button" class="menu-btn">Credits</button>
+          <button type="button" class="menu-btn primary">Aka</button>
+          <button type="button" class="menu-btn">Bílar</button>
+          <button type="button" class="menu-btn">Stillingar</button>
+          <button type="button" class="menu-btn">Stjórntæki</button>
+          <button type="button" class="menu-btn">Heimildir</button>
         </div>
-        <p id="menu-note" class="menu-note">Loading…</p>
+        <p id="menu-note" class="menu-note">Hleður…</p>
       </div>
     </div>
     <script type="module" src="./src/main.ts"></script>

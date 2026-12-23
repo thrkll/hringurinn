@@ -6,8 +6,42 @@ import { cars, config, type CarId } from '../config.ts';
 import { restWheelY } from '../cars/derived.ts';
 import type { VehiclePhysics } from './VehiclePhysics.ts';
 
+/** Shared by the textured parts of a car whose colour is in its texture (CarSpec.paintInTexture). */
+interface TexturePaint {
+  uPaint: { value: THREE.Color };
+  uPaintKey: { value: THREE.Color };
+  uPaintOn: { value: number };
+}
+
+/**
+ * Recolours the texels of the original paint colour: those whose colour points the same way as the
+ * key (hue and saturation) take the new colour at their own brightness, so painted-on shading,
+ * seams and dirt stay. Grey, black and other colours are left alone.
+ */
+function patchTexturePaint(material: THREE.Material, u: TexturePaint): void {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uPaint;\nuniform vec3 uPaintKey;\nuniform float uPaintOn;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+  if (uPaintOn > 0.5) {
+    vec3 c = diffuseColor.rgb;
+    float hi = max(max(c.r, c.g), c.b);
+    float sat = (hi - min(min(c.r, c.g), c.b)) / max(hi, 1e-4);
+    float same = dot(normalize(c + 1e-5), normalize(uPaintKey));
+    float w = smoothstep(0.965, 0.99, same) * smoothstep(0.3, 0.5, sat);
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722)) / dot(uPaintKey, vec3(0.2126, 0.7152, 0.0722));
+    diffuseColor.rgb = mix(c, uPaint * lum, w);
+  }`);
+  };
+}
+
 export class VehicleView {
   readonly root = new THREE.Group();
+  /** The paint material, and the texture recolouring (for setPaint). */
+  private paintMaterial: THREE.MeshPhongMaterial | null = null;
+  private texturePaint: TexturePaint | null = null;
+  private originalPaint = 0;
   private readonly wheels: THREE.Group[] = [];
   private readonly spin: THREE.Group[] = [];
 
@@ -51,8 +85,13 @@ export class VehicleView {
 
     // Bake meshopt's dequantization transforms once, before moving parts to their pivots.
     const colours = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    this.paintMaterial = new THREE.MeshPhongMaterial({ color: v.paint, side: THREE.DoubleSide });
+    this.originalPaint = v.paint;
+    this.texturePaint = v.paintInTexture
+      ? { uPaint: { value: new THREE.Color(v.paint) }, uPaintKey: { value: new THREE.Color(v.paint) }, uPaintOn: { value: 0 } }
+      : null;
     const materials: Record<string, THREE.Material> = {
-      paint: new THREE.MeshPhongMaterial({ color: v.paint, side: THREE.DoubleSide }),
+      paint: this.paintMaterial,
       windows: new THREE.MeshPhongMaterial({ color: v.windows, side: THREE.DoubleSide }),
       tailLenses: new THREE.MeshLambertMaterial({ color: v.tailLenses, transparent: true, opacity: v.tailOpacity, depthWrite: false }),
       lenses: new THREE.MeshLambertMaterial({ color: v.lenses, transparent: true, opacity: v.lensOpacity, depthWrite: false }),
@@ -61,6 +100,7 @@ export class VehicleView {
       let t = this.texturedCache.get(m);
       if (!t) {
         t = new THREE.MeshLambertMaterial({ map: m.map, side: THREE.DoubleSide, transparent: m.transparent, opacity: m.opacity, depthWrite: !m.transparent });
+        if (this.texturePaint) patchTexturePaint(t, this.texturePaint);
         this.texturedCache.set(m, t);
       }
       return t;
@@ -106,8 +146,27 @@ export class VehicleView {
     this.root.add(floor);
   }
 
+  /** Body colour (sRGB hex), or null for the car's own. */
+  setPaint(colour: number | null): void {
+    const hex = colour ?? this.originalPaint;
+    const m = this.paintMaterial;
+    if (m) {
+      m.userData.colour = hex; // what setCharred restores
+      if (!this.charred) m.color.setHex(hex);
+    }
+    const t = this.texturePaint;
+    if (t) {
+      t.uPaint.value.setHex(hex);
+      t.uPaintOn.value = colour === null || colour === this.originalPaint ? 0 : 1;
+    }
+  }
+
+  private charred = false;
+
   /** Burnt-out look after an explosion: body and trim darkened (lights and glass too). */
   setCharred(on: boolean): void {
+    this.charred = on;
+    if (this.texturePaint) this.texturePaint.uPaintOn.value = on ? 0 : this.texturePaint.uPaint.value.getHex() === this.originalPaint ? 0 : 1;
     this.root.traverse((o) => {
       const m = (o as THREE.Mesh).material as (THREE.Material & { color?: THREE.Color }) | undefined;
       if (!m || !m.color) return;

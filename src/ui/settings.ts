@@ -7,6 +7,7 @@
  * No DOM access apart from localStorage and location.
  */
 import { cars, config, type CarId } from '../config.ts';
+import type { Language } from './i18n.ts';
 
 export type Level = 'low' | 'medium' | 'high';
 export type Quality = Level | 'auto' | 'custom';
@@ -14,6 +15,9 @@ export const LEVELS: readonly Level[] = ['low', 'medium', 'high'];
 
 export interface Settings {
   car: CarId;
+  /** Body colour per car: an id of config.carPaints, or 'original' (missing = original). */
+  paints: Partial<Record<CarId, string>>;
+  language: Language;
   quality: Quality;
   /** The level Auto chose last (where it starts next time). */
   autoLevel: Level;
@@ -53,7 +57,7 @@ const radioMix = config.audio.volume.radio;
 
 function defaults(): Settings {
   const start = config.ui.auto.start;
-  return { car: 'polo', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, timeOfDay: 'auto', weather: 'clear', invertY: false,
+  return { car: 'polo', paints: {}, language: 'is', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, timeOfDay: 'auto', weather: 'clear', invertY: false,
     mouseSensitivity: 1, volume: config.audio.volume.master, effectsVolume: 1, radioVolume: 1 };
 }
 
@@ -70,6 +74,14 @@ function sanitise(raw: unknown): Partial<Settings> {
   if (s.quality && !['low', 'medium', 'high', 'auto', 'custom'].includes(s.quality)) delete s.quality;
   if (s.autoLevel && !LEVELS.includes(s.autoLevel)) delete s.autoLevel;
   if (s.units && s.units !== 'kmh' && s.units !== 'mph') delete s.units;
+  if (s.language && s.language !== 'is' && s.language !== 'en') delete s.language;
+  if (s.paints) {
+    const paints: Partial<Record<CarId, string>> = {};
+    for (const [car, id] of Object.entries(s.paints)) {
+      if (Object.hasOwn(cars, car) && typeof id === 'string' && config.carPaints.some((p) => p.id === id)) paints[car as CarId] = id;
+    }
+    s.paints = paints;
+  }
   return s;
 }
 

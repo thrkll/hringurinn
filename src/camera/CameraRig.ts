@@ -4,13 +4,18 @@
  */
 import type * as THREE from 'three';
 import { config } from '../config.ts';
+import { tr } from '../ui/i18n.ts';
 import { ChaseCamera } from './ChaseCamera.ts';
 import { HoodCamera } from './HoodCamera.ts';
 import { OrbitInput } from './OrbitInput.ts';
 
 export const CAMERA_MODES = ['chase', 'hood', 'drone'] as const;
 export type CameraMode = (typeof CAMERA_MODES)[number];
-export const CAMERA_MODE_NAMES: Record<CameraMode, string> = { chase: 'Chase camera', hood: 'Hood camera', drone: 'Drone camera' };
+export const CAMERA_MODE_NAMES: Record<CameraMode, [string, string]> = {
+  chase: ['Chase camera', 'Eltimyndavél'],
+  hood: ['Hood camera', 'Húddmyndavél'],
+  drone: ['Drone camera', 'Drónamyndavél'],
+};
 
 export class CameraRig {
   readonly input: OrbitInput;
@@ -39,7 +44,7 @@ export class CameraRig {
   cycle(): string {
     this.modeIndex = (this.modeIndex + 1) % CAMERA_MODES.length;
     this.reset();
-    return CAMERA_MODE_NAMES[this.mode];
+    return tr(...CAMERA_MODE_NAMES[this.mode]);
   }
 
   /** Snap the active camera to the vehicle on the next update (after a reset or camera switch). */

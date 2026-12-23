@@ -1,5 +1,6 @@
 /** Minimal heads-up display, attribution and the developer overlay (DOM text, updated a few times per second). */
 import type { TerrainManifest } from '../terrain/manifest.ts';
+import { kmh, onLanguage, surfaceName, tr } from './i18n.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -35,9 +36,23 @@ export class Hud {
   /** Speed display units (a player setting). */
   units: 'kmh' | 'mph' = 'kmh';
 
+  private readonly manifest: TerrainManifest;
+
   constructor(manifest: TerrainManifest) {
-    // Required by the CC BY 4.0 licences of ÍslandsDEM and the habitat map: credit each source
-    // and link its licence.
+    this.manifest = manifest;
+    this.attribution();
+    onLanguage(() => {
+      this.attribution();
+      this.roadText = ''; // the next update writes the surface in the new language
+    });
+  }
+
+  /**
+   * Required by the CC BY 4.0 licences of ÍslandsDEM and the habitat map: credit each source
+   * and link its licence.
+   */
+  private attribution(): void {
+    const manifest = this.manifest;
     const s = manifest.source;
     const lc = manifest.landcover;
     const link = (text: string, href: string) => {
@@ -48,14 +63,14 @@ export class Hud {
       a.rel = 'noopener';
       return a;
     };
-    $('attribution').replaceChildren(`${manifest.title} · Elevation: `, link(s.attribution, s.url), ', ', link(s.license, s.licenseUrl));
-    if (lc) $('attribution').append(' · Land cover: ', link(lc.attribution, lc.url), ', ', link(lc.license, lc.licenseUrl));
+    $('attribution').replaceChildren(`${manifest.title} · ${tr('Elevation', 'Hæðargögn')}: `, link(s.attribution, s.url), ', ', link(s.license, s.licenseUrl));
+    if (lc) $('attribution').append(` · ${tr('Land cover', 'Vistgerðir')}: `, link(lc.attribution, lc.url), ', ', link(lc.license, lc.licenseUrl));
     const rd = manifest.roads;
-    if (rd) $('attribution').append(' · Roads: ', link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
+    if (rd) $('attribution').append(` · ${tr('Roads', 'Vegir')}: `, link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
     // OpenStreetMap layers (buildings, place names) share one credit line.
     const osm = [manifest.buildings, manifest.places].filter((d) => !!d);
     if (osm.length) {
-      const what = [manifest.buildings ? 'Buildings' : '', manifest.places ? 'place names' : ''].filter(Boolean).join(' and ');
+      const what = [manifest.buildings ? tr('Buildings', 'Byggingar') : '', manifest.places ? tr('place names', 'örnefni') : ''].filter(Boolean).join(tr(' and ', ' og '));
       const d = osm[0]!;
       $('attribution').append(` · ${what[0].toUpperCase()}${what.slice(1)} `, link('© OpenStreetMap contributors', d.url), ', ', link(d.license, d.licenseUrl));
     }
@@ -97,12 +112,13 @@ export class Hud {
   }
 
   update(s: HudState): void {
-    const kmh = Math.abs(s.speedKmh);
-    this.speed.textContent = this.units === 'mph' ? `${Math.round(kmh / 1.609344)} mph` : `${Math.round(kmh)} km/h`;
-    this.elev.textContent = s.elevation === null ? '–' : `${Math.round(s.elevation)} m a.s.l.`;
-    this.pos.textContent = `${dms(s.lat, 'N', 'S')} ${dms(s.lon, 'E', 'W')}`;
+    const speed = Math.abs(s.speedKmh);
+    this.speed.textContent = this.units === 'mph' ? `${Math.round(speed / 1.609344)} mph` : `${Math.round(speed)} ${kmh()}`;
+    this.elev.textContent = s.elevation === null ? '–' : `${Math.round(s.elevation)} ${tr('m a.s.l.', 'm y.s.')}`;
+    this.pos.textContent = `${dms(s.lat, 'N', 'S')} ${dms(s.lon, tr('E', 'A'), tr('W', 'V'))}`;
     this.pos.title = `${s.lat.toFixed(6)}, ${s.lon.toFixed(6)}`;
-    const road = s.road === null ? `off-road · ${s.surface}` : `${s.road || 'unnamed road'} · ${s.surface}`;
+    const surface = surfaceName(s.surface);
+    const road = s.road === null ? `${tr('off-road', 'utan vegar')} · ${surface}` : `${s.road || tr('unnamed road', 'ónefndur vegur')} · ${surface}`;
     if (road !== this.roadText) this.road.textContent = this.roadText = road;
   }
 

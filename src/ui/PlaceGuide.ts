@@ -4,6 +4,7 @@
  */
 import { config } from '../config.ts';
 import { PlaceSet, type PlacesFile } from '../terrain/places.ts';
+import { placeKind, tr } from './i18n.ts';
 
 export interface PlaceEntry {
   name: string;
@@ -59,7 +60,7 @@ export class PlaceGuide {
     const out: PlaceEntry[] = [];
     for (let i = 0; i < s.count; i++) {
       const kind = s.kinds[s.kind[i]];
-      if (kind.discover) out.push({ name: s.names[i], kind: kind.label, found: this.found.has(s.key(i)) });
+      if (kind.discover) out.push({ name: s.names[i], kind: kind.name, found: this.found.has(s.key(i)) });
     }
     return out;
   }
@@ -96,8 +97,8 @@ export class PlaceGuide {
     if (away < cfg.repeatAfter && !discovered) return;
     let ele = s.ele[i];
     if (ele < 0 && (kind.name === 'peak' || kind.name === 'crater')) ele = Math.round(this.eleAt(s.x[i], s.z[i]) ?? -1);
-    const parts = [kind.label, ele >= 0 && kind.name !== 'lake' ? `${ele} m` : ''].filter(Boolean);
-    if (discovered) parts.push(`discovered ${this.countFound()} of ${s.discoverable}`);
+    const parts = [placeKind(kind.name), ele >= 0 && kind.name !== 'lake' ? `${ele} m` : ''].filter(Boolean);
+    if (discovered) parts.push(tr(`discovered ${this.countFound()} of ${s.discoverable}`, `fundið ${this.countFound()} af ${s.discoverable}`));
     this.title.textContent = s.names[i];
     this.sub.textContent = parts.join(' · ');
     this.card.classList.toggle('new', discovered);

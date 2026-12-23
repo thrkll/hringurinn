@@ -35,6 +35,7 @@ export const duster: CarSpec = {
   suspensionTravel: 0.26,
   funChanges: ['On-demand 4x4 shown as permanent all-wheel drive (no lock switch to manage).'],
   paint: 0xc8641e,
+  paintInTexture: true,
   wheelRadius: 0.3685,
   wheelWidth: 0.234,
   wheelX: 0.758,

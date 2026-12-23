@@ -7,6 +7,7 @@
  * every frame but only does work every config.audio.updateInterval seconds, and never allocates.
  */
 import { config } from '../config.ts';
+import { tr } from '../ui/i18n.ts';
 import type { DriveInput, VehiclePhysics } from '../vehicle/VehiclePhysics.ts';
 import { crunchNoise, rumbleNoise, whiteNoise } from './buffers.ts';
 import { Gearbox } from './Gearbox.ts';
@@ -120,13 +121,13 @@ export class AudioEngine {
   toggleMute(): void {
     this.muted = !this.muted;
     this.applyRunning();
-    this.onMessage(this.muted ? 'Sound off (N)' : 'Sound on');
+    this.onMessage(this.muted ? tr('Sound off (N)', 'Hljóð af (N)') : tr('Sound on', 'Hljóð á'));
   }
 
   /** R: radio on, next station, off after the last. */
   radioNext(): void {
     if (this.radio) this.radio.next();
-    else this.onMessage('Sound is not available in this browser');
+    else this.onMessage(tr('Sound is not available in this browser', 'Hljóð er ekki í boði í þessum vafra'));
   }
 
   /** Shift+R. */

@@ -10,7 +10,7 @@ for (const [w, h] of [[1280, 720], [820, 600]]) {
   await page.goto('http://localhost:5173/');
   await page.waitForFunction(() => window.app?.state === 'driving', null, { timeout: 60000 });
   if (w === 1280) {
-    await page.click('button.menu-btn:text-is("Settings")');
+    await page.click('button.menu-btn:text-matches("^(Settings|Stillingar)$")');
     await page.waitForTimeout(300);
     await page.$eval('.menu-scroll', (e) => (e.scrollTop = 1000));
     await page.screenshot({ path: `${out}/ui-10-settings-sound.png` });
@@ -19,9 +19,9 @@ for (const [w, h] of [[1280, 720], [820, 600]]) {
       set(els[3], 2); set(els[4], 0.5); set(els[5], 0.25); set(els[6], 0.4);
     });
     console.log(JSON.stringify(await page.evaluate(() => { const s = window.app.settings.values; return { sens: s.mouseSensitivity, vol: s.volume, fx: s.effectsVolume, radio: s.radioVolume, saved: localStorage.getItem('hringurinn.settings.v1') }; })));
-    await page.click('button.menu-btn:text-is("Back")');
+    await page.click('button.menu-btn:text-matches("^(Back|Til baka)$")');
   }
-  await page.click('button.menu-btn:text-is("Drive")');
+  await page.click('button.menu-btn:text-matches("^(Drive|Aka)$")');
   await page.keyboard.down('KeyW');
   await page.waitForTimeout(2500);
   await page.keyboard.up('KeyW');

@@ -9,6 +9,7 @@
  */
 import type Hls from 'hls.js';
 import { config } from '../config.ts';
+import { tr } from '../ui/i18n.ts';
 import type { AmbientStation } from './AmbientStation.ts';
 
 export type RadioStation = (typeof config.audio.radio.stations)[number];
@@ -55,10 +56,10 @@ export class Radio {
     this.stopCurrent();
     this.station = i;
     if (i < 0) {
-      this.notify('Radio off');
+      this.notify(tr('Radio off', 'Slökkt á útvarpi'));
       return;
     }
-    this.notify(`Radio: ${this.name(i)}`);
+    this.notify(`${tr('Radio', 'Útvarp')}: ${this.name(i)}`);
     if (i === 0) {
       import('./AmbientStation.ts')
         .then((m) => {
@@ -105,7 +106,7 @@ export class Radio {
         .then(({ default: HlsClass }) => {
           if (gen !== this.generation) return;
           if (!HlsClass.isSupported()) {
-            this.notify(`Radio: ${s.name} cannot play in this browser`);
+            this.notify(tr(`Radio: ${s.name} cannot play in this browser`, `Útvarp: ekki hægt að spila ${s.name} í þessum vafra`));
             return;
           }
           const hls = new HlsClass({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30 });
@@ -137,6 +138,6 @@ export class Radio {
   private unavailable(): void {
     if (this.station <= 0 || this.reported === this.generation) return;
     this.reported = this.generation;
-    this.notify(`Radio: ${this.name(this.station)} is not available right now`);
+    this.notify(tr(`Radio: ${this.name(this.station)} is not available right now`, `Útvarp: ${this.name(this.station)} er ekki í boði núna`));
   }
 }

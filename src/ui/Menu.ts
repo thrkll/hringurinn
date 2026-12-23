@@ -2,28 +2,41 @@
  * Start and pause menu: a DOM overlay over the running scene (plain DOM, no framework).
  * The title screen's markup is in index.html so it shows before the script has loaded; this
  * module renders every screen (main, settings, controls, credits) into #menu-screen.
+ * All text is in Icelandic and English (src/ui/i18n.ts); a language change re-renders.
  *
  * `mode` is 'title' (start menu), 'pause' or null (closed). The app reads it every frame.
  */
-import { cars, type CarId } from '../config.ts';
+import { cars, config, type CarId } from '../config.ts';
 import { carRatings, type Ratings } from '../cars/ratings.ts';
 import type { TerrainManifest } from '../terrain/manifest.ts';
 import { gamepadControls, keyboardControls, type ControlEntry } from './controls.ts';
 import { assetCredits, radioCredits, softwareCredits, type Credit } from './credits.ts';
+import { LANGUAGES, drivetrainName, kmh, language, onLanguage, placeKind, setLanguage, tr, type Language } from './i18n.ts';
 import type { Settings, SettingsStore } from './settings.ts';
 
 export type MenuMode = 'title' | 'pause';
 type Screen = 'main' | 'cars' | 'settings' | 'controls' | 'places' | 'credits';
 
-const DRIVE = { fwd: 'front-wheel drive', rwd: 'rear-wheel drive', awd: 'all-wheel drive', '4x4': '4x4 with low range' };
-const RATING_NAMES: [keyof Ratings, string][] = [['speed', 'Speed'], ['acceleration', 'Acceleration'], ['handling', 'Handling'], ['offroad', 'Off-road']];
+/** A choice: the stored value, then its English and Icelandic names. */
+export type Choice = [string, string, string];
+
+const SCREEN_TITLES: Record<Exclude<Screen, 'main'>, [string, string]> = {
+  cars: ['Cars', 'Bílar'],
+  settings: ['Settings', 'Stillingar'],
+  controls: ['Controls', 'Stjórntæki'],
+  places: ['Places', 'Staðir'],
+  credits: ['Credits', 'Heimildir'],
+};
+const RATING_NAMES: [keyof Ratings, string, string][] = [
+  ['speed', 'Speed', 'Hraði'], ['acceleration', 'Acceleration', 'Hröðun'], ['handling', 'Handling', 'Aksturseiginleikar'], ['offroad', 'Off-road', 'Torfærur'],
+];
 
 interface Option {
   key: keyof Settings;
-  label: string;
-  section: string;
+  label: [string, string];
+  section: [string, string];
   type: 'select' | 'range' | 'toggle';
-  choices?: [string, string][];
+  choices?: Choice[];
   min?: number;
   max?: number;
   step?: number;
@@ -31,79 +44,83 @@ interface Option {
 }
 
 /** Time of day and weather choices (T and Y cycle through them while driving). */
-export const TIME_CHOICES: [string, string][] = [
-  ['auto', 'Real time'], ['5', 'Early morning'], ['9', 'Morning'], ['13', 'Midday'], ['17', 'Afternoon'],
-  ['21', 'Evening'], ['23.5', 'Midnight sun'],
+export const TIME_CHOICES: Choice[] = [
+  ['auto', 'Real time', 'Rauntími'], ['5', 'Early morning', 'Snemma morguns'], ['9', 'Morning', 'Morgunn'], ['13', 'Midday', 'Hádegi'],
+  ['17', 'Afternoon', 'Síðdegi'], ['21', 'Evening', 'Kvöld'], ['23.5', 'Midnight sun', 'Miðnætursól'],
 ];
-export const WEATHER_CHOICES: [string, string][] = [
-  ['clear', 'Clear'], ['cloudy', 'Cloudy'], ['fog', 'Fog'], ['rain', 'Rain'], ['snow', 'Snow'],
+export const WEATHER_CHOICES: Choice[] = [
+  ['clear', 'Clear', 'Heiðskírt'], ['cloudy', 'Cloudy', 'Skýjað'], ['fog', 'Fog', 'Þoka'], ['rain', 'Rain', 'Rigning'], ['snow', 'Snow', 'Snjókoma'],
 ];
+
+/** The name of a choice in the current language. */
+export const choiceName = (c: Choice): string => tr(c[1], c[2]);
+
+const GRAPHICS: [string, string] = ['Graphics', 'Grafík'];
+const WORLD: [string, string] = ['World', 'Heimur'];
+const INTERFACE: [string, string] = ['Interface', 'Viðmót'];
+const SOUND: [string, string] = ['Sound', 'Hljóð'];
+const percent = (v: number) => `${Math.round(v * 100)}%`;
 
 const OPTIONS: Option[] = [
   {
     key: 'quality',
-    label: 'Quality',
-    section: 'Graphics',
+    label: ['Quality', 'Gæði'],
+    section: GRAPHICS,
     type: 'select',
     choices: [
-      ['auto', 'Auto'],
-      ['low', 'Low'],
-      ['medium', 'Medium'],
-      ['high', 'High'],
-      ['custom', 'Custom'],
+      ['auto', 'Auto', 'Sjálfvirkt'],
+      ['low', 'Low', 'Lítil'],
+      ['medium', 'Medium', 'Miðlungs'],
+      ['high', 'High', 'Mikil'],
+      ['custom', 'Custom', 'Sérsniðið'],
     ],
   },
-  { key: 'view', label: 'View distance', section: 'Graphics', type: 'range', min: 4000, max: 30000, step: 1000, format: (v) => `${v / 1000} km` },
-  { key: 'lod', label: 'Terrain detail', section: 'Graphics', type: 'range', min: 0.6, max: 2, step: 0.1, format: (v) => v.toFixed(1) },
-  { key: 'dpr', label: 'Max pixel ratio', section: 'Graphics', type: 'range', min: 0.5, max: 2, step: 0.25, format: (v) => `${v.toFixed(2)}×` },
-  { key: 'detail', label: 'Ground texture', section: 'Graphics', type: 'toggle' },
+  { key: 'view', label: ['View distance', 'Sjónlengd'], section: GRAPHICS, type: 'range', min: 4000, max: 30000, step: 1000, format: (v) => `${v / 1000} km` },
+  { key: 'lod', label: ['Terrain detail', 'Nákvæmni landslags'], section: GRAPHICS, type: 'range', min: 0.6, max: 2, step: 0.1, format: (v) => v.toFixed(1) },
+  { key: 'dpr', label: ['Max pixel ratio', 'Hámark pixlahlutfalls'], section: GRAPHICS, type: 'range', min: 0.5, max: 2, step: 0.25, format: (v) => `${v.toFixed(2)}×` },
+  { key: 'detail', label: ['Ground texture', 'Áferð jarðar'], section: GRAPHICS, type: 'toggle' },
   {
     key: 'roadlod',
-    label: 'Roads drawn',
-    section: 'Graphics',
+    label: ['Roads drawn', 'Vegir sýndir'],
+    section: GRAPHICS,
     type: 'select',
     choices: [
-      ['-1', 'None'],
-      ['0', 'Near'],
-      ['1', 'Medium'],
-      ['2', 'Far'],
-      ['3', 'Very far'],
+      ['-1', 'None', 'Engir'],
+      ['0', 'Near', 'Nálægt'],
+      ['1', 'Medium', 'Miðlungs'],
+      ['2', 'Far', 'Langt'],
+      ['3', 'Very far', 'Mjög langt'],
     ],
   },
-  { key: 'rocks', label: 'Rocks drawn to', section: 'Graphics', type: 'range', min: 60, max: 800, step: 20, format: (v) => `${v} m` },
-  { key: 'trees', label: 'Trees drawn to', section: 'Graphics', type: 'range', min: 0, max: 1200, step: 50, format: (v) => (v ? `${v} m` : 'Off') },
-  { key: 'buildings', label: 'Buildings drawn to', section: 'Graphics', type: 'range', min: 500, max: 6000, step: 250, format: (v) => `${(v / 1000).toFixed(v % 1000 ? 2 : 0)} km` },
+  { key: 'rocks', label: ['Rocks drawn to', 'Grjót sýnt að'], section: GRAPHICS, type: 'range', min: 60, max: 800, step: 20, format: (v) => `${v} m` },
+  { key: 'trees', label: ['Trees drawn to', 'Tré sýnd að'], section: GRAPHICS, type: 'range', min: 0, max: 1200, step: 50, format: (v) => (v ? `${v} m` : tr('Off', 'Engin')) },
+  { key: 'buildings', label: ['Buildings drawn to', 'Hús sýnd að'], section: GRAPHICS, type: 'range', min: 500, max: 6000, step: 250, format: (v) => `${(v / 1000).toFixed(v % 1000 ? 2 : 0)} km` },
+  { key: 'timeOfDay', label: ['Time of day (T)', 'Tími dags (T)'], section: WORLD, type: 'select', choices: TIME_CHOICES },
+  { key: 'weather', label: ['Weather (Y)', 'Veður (Y)'], section: WORLD, type: 'select', choices: WEATHER_CHOICES },
   {
-    key: 'timeOfDay',
-    label: 'Time of day (T)',
-    section: 'World',
+    key: 'language',
+    label: ['Language', 'Tungumál'],
+    section: INTERFACE,
     type: 'select',
-    choices: TIME_CHOICES,
-  },
-  {
-    key: 'weather',
-    label: 'Weather (Y)',
-    section: 'World',
-    type: 'select',
-    choices: WEATHER_CHOICES,
+    choices: LANGUAGES.map(([id, name]) => [id, name, name] as Choice),
   },
   {
     key: 'units',
-    label: 'Speed',
-    section: 'Interface',
+    label: ['Speed', 'Hraði'],
+    section: INTERFACE,
     type: 'select',
     choices: [
-      ['kmh', 'km/h'],
-      ['mph', 'mph'],
+      ['kmh', 'km/h', 'km/klst'],
+      ['mph', 'mph', 'mílur/klst'],
     ],
   },
-  { key: 'showHud', label: 'Show HUD', section: 'Interface', type: 'toggle' },
-  { key: 'showMap', label: 'Show map (M)', section: 'Interface', type: 'toggle' },
-  { key: 'mouseSensitivity', label: 'Mouse sensitivity', section: 'Interface', type: 'range', min: 0.3, max: 3, step: 0.1, format: (v) => `${v.toFixed(1)}×` },
-  { key: 'invertY', label: 'Invert mouse look', section: 'Interface', type: 'toggle' },
-  { key: 'volume', label: 'Master volume', section: 'Sound', type: 'range', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
-  { key: 'effectsVolume', label: 'Effects', section: 'Sound', type: 'range', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
-  { key: 'radioVolume', label: 'Radio', section: 'Sound', type: 'range', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
+  { key: 'showHud', label: ['Show HUD', 'Sýna mælaborð'], section: INTERFACE, type: 'toggle' },
+  { key: 'showMap', label: ['Show map (M)', 'Sýna kort (M)'], section: INTERFACE, type: 'toggle' },
+  { key: 'mouseSensitivity', label: ['Mouse sensitivity', 'Næmni músar'], section: INTERFACE, type: 'range', min: 0.3, max: 3, step: 0.1, format: (v) => `${v.toFixed(1)}×` },
+  { key: 'invertY', label: ['Invert mouse look', 'Öfug mús upp og niður'], section: INTERFACE, type: 'toggle' },
+  { key: 'volume', label: ['Master volume', 'Heildarhljóðstyrkur'], section: SOUND, type: 'range', min: 0, max: 1, step: 0.05, format: percent },
+  { key: 'effectsVolume', label: ['Effects', 'Hljóðbrellur'], section: SOUND, type: 'range', min: 0, max: 1, step: 0.05, format: percent },
+  { key: 'radioVolume', label: ['Radio', 'Útvarp'], section: SOUND, type: 'range', min: 0, max: 1, step: 0.05, format: percent },
 ];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -121,6 +138,8 @@ function link(text: string, href: string): HTMLAnchorElement {
   return a;
 }
 
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+
 export class Menu {
   /** 'title', 'pause', or null when closed. */
   mode: MenuMode | null = 'title';
@@ -132,6 +151,8 @@ export class Menu {
   onSettings: () => void = () => {};
 
   onCar?: (id: CarId) => Promise<void>;
+  /** A colour was chosen for a car (already saved): an id of config.carPaints. */
+  onPaint?: (id: CarId) => void;
   /** Pause menu: put the car back on the nearest road. */
   onRoadReset?: () => void;
   private loadingCar: CarId | null = null;
@@ -140,8 +161,7 @@ export class Menu {
   private readonly subtitle = document.getElementById('menu-sub')!;
   private readonly body = document.getElementById('menu-screen')!;
   private readonly note = document.getElementById('menu-note')!;
-  private readonly titleText = this.subtitle.textContent ?? '';
-  private credits: HTMLElement[] = [];
+  private manifest: TerrainManifest | null = null;
   /** The discoverable places and their state (see setPlaces). */
   private places: (() => { name: string; kind: string; found: boolean }[]) | null = null;
 
@@ -149,9 +169,7 @@ export class Menu {
   setPlaces(list: () => { name: string; kind: string; found: boolean }[]): void {
     this.places = list;
     if (this.screen !== 'main') return;
-    const focused = this.root.contains(document.activeElement);
-    this.render();
-    if (focused) this.focusFirst(); // the re-render replaced the focused button
+    this.rerender();
   }
   /** Settings controls by key, for refresh(). */
   private readonly inputs = new Map<keyof Settings, HTMLInputElement | HTMLSelectElement>();
@@ -161,6 +179,7 @@ export class Menu {
 
   constructor(settings: SettingsStore) {
     this.settings = settings;
+    onLanguage(() => this.rerender());
     this.render();
     document.body.classList.add('menu-open');
     this.focusFirst(); // Enter or Space starts driving
@@ -212,29 +231,7 @@ export class Menu {
 
   /** Data-source credits from the manifest (required by the CC BY licences). */
   setCredits(m: TerrainManifest): void {
-    const rows: HTMLElement[] = [];
-    const s = m.source;
-    rows.push(this.creditRow('Elevation', s.attribution, s.url, s.license, s.licenseUrl));
-    if (m.landcover) {
-      const lc = m.landcover;
-      rows.push(this.creditRow('Land cover', lc.attribution, lc.url, lc.license, lc.licenseUrl));
-    }
-    if (m.roads) {
-      const rd = m.roads;
-      rows.push(this.creditRow('Roads', `${rd.attribution} (${rd.downloaded})`, rd.url, rd.license, rd.licenseUrl));
-    }
-    if (m.buildings) {
-      const bd = m.buildings;
-      rows.push(this.creditRow('Buildings', `${bd.attribution} (${bd.downloaded})`, bd.url, bd.license, bd.licenseUrl));
-    }
-    if (m.places) {
-      const pl = m.places;
-      rows.push(this.creditRow('Place names', `${pl.attribution} (${pl.downloaded})`, pl.url, pl.license, pl.licenseUrl));
-    }
-    rows.push(this.creditRow('Vehicle', '2012 Polo GTI by giuffrida.rosario (adapted)',
-      'https://sketchfab.com/3d-models/volkswagen-polo-gti-mk5-typ-6r-2012-021de920b682415c9de3737154cddedb',
-      'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'));
-    this.credits = rows;
+    this.manifest = m;
     if (this.screen === 'credits') this.render();
   }
 
@@ -252,11 +249,12 @@ export class Menu {
     const quality = this.inputs.get('quality') as HTMLSelectElement | undefined;
     if (quality) {
       const auto = quality.options[0];
-      auto.textContent = v.quality === 'auto' ? `Auto (${v.autoLevel[0].toUpperCase()}${v.autoLevel.slice(1)})` : 'Auto';
+      const level = { low: tr('Low', 'Lítil'), medium: tr('Medium', 'Miðlungs'), high: tr('High', 'Mikil') }[v.autoLevel];
+      auto.textContent = v.quality === 'auto' ? `${tr('Auto', 'Sjálfvirkt')} (${level})` : tr('Auto', 'Sjálfvirkt');
       quality.options[4].disabled = v.quality !== 'custom';
     }
     const detailNote = this.outputs.get('detail');
-    if (detailNote) detailNote.textContent = v.detail && !this.settings.detailAvailable ? 'after reload' : '';
+    if (detailNote) detailNote.textContent = v.detail && !this.settings.detailAvailable ? tr('after reload', 'eftir endurræsingu') : '';
   }
 
   // ---- gamepad navigation -------------------------------------------------------------------
@@ -309,6 +307,14 @@ export class Menu {
     this.focusFirst();
   }
 
+  /** Renders again, keeping the focus in the menu if it was there (by position). */
+  private rerender(): void {
+    const items = this.focusables();
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    this.render();
+    if (at >= 0) (this.focusables()[at] ?? this.focusables()[0])?.focus({ preventScroll: true });
+  }
+
   private focusables(): HTMLElement[] {
     return Array.from(this.body.querySelectorAll<HTMLElement>('button, input, select, a'));
   }
@@ -321,31 +327,56 @@ export class Menu {
     this.inputs.clear();
     this.outputs.clear();
     this.root.classList.toggle('wide', this.screen !== 'main');
-    this.subtitle.textContent = this.mode === 'pause' && this.screen === 'main' ? 'Paused' : this.titleText;
+    this.subtitle.textContent = this.mode === 'pause' && this.screen === 'main'
+      ? tr('Paused', 'Hlé')
+      : tr('Drive around Iceland at true scale, on real elevation data', 'Aktu um Ísland í réttum hlutföllum, á raunverulegum hæðargögnum');
     const items: HTMLElement[] = [];
     if (this.screen === 'main') {
       const pause = this.mode === 'pause';
       items.push(
-        this.button(pause ? 'Resume' : 'Drive', () => this.drive(), 'primary'),
-        ...(pause ? [this.button('Back to the road', () => { this.onRoadReset?.(); this.drive(); })] : []),
-        this.button('Cars', () => this.show('cars')),
-        this.button('Settings', () => this.show('settings')),
-        this.button('Controls', () => this.show('controls')),
-        ...(this.places ? [this.button('Places', () => this.show('places'))] : []),
-        pause ? this.button('Back to menu', () => this.open('title')) : this.button('Credits', () => this.show('credits')),
+        this.button(pause ? tr('Resume', 'Halda áfram') : tr('Drive', 'Aka'), () => this.drive(), 'primary'),
+        ...(pause ? [this.button(tr('Back to the road', 'Aftur á veginn'), () => { this.onRoadReset?.(); this.drive(); })] : []),
+        this.button(tr('Cars', 'Bílar'), () => this.show('cars')),
+        this.button(tr('Settings', 'Stillingar'), () => this.show('settings')),
+        this.button(tr('Controls', 'Stjórntæki'), () => this.show('controls')),
+        ...(this.places ? [this.button(tr('Places', 'Staðir'), () => this.show('places'))] : []),
+        pause ? this.button(tr('Back to menu', 'Aðalvalmynd'), () => this.open('title')) : this.button(tr('Credits', 'Heimildir'), () => this.show('credits')),
+        this.languageSwitch(),
       );
     } else {
-      items.push(el('h2', 'menu-heading', this.screen[0].toUpperCase() + this.screen.slice(1)));
+      const [en, is] = SCREEN_TITLES[this.screen];
+      items.push(el('h2', 'menu-heading', tr(en, is)));
       const content = el('div', 'menu-scroll');
       if (this.screen === 'cars') this.renderCars(content);
       else if (this.screen === 'settings') this.renderSettings(content);
       else if (this.screen === 'controls') this.renderControls(content);
       else if (this.screen === 'places') this.renderPlaces(content);
       else this.renderCredits(content);
-      items.push(content, this.button('Back', () => this.show('main')));
+      items.push(content, this.button(tr('Back', 'Til baka'), () => this.show('main')));
     }
     this.body.replaceChildren(...items);
     if (this.screen === 'settings') this.refresh();
+  }
+
+  /** Íslenska · English: each language named in itself. */
+  private languageSwitch(): HTMLElement {
+    const row = el('div', 'menu-lang');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', tr('Language', 'Tungumál'));
+    for (const [id, name] of LANGUAGES) {
+      const b = this.button(name, () => this.setLanguage(id), 'menu-lang-btn');
+      b.lang = id;
+      b.setAttribute('aria-pressed', String(language() === id));
+      row.append(b);
+    }
+    return row;
+  }
+
+  private setLanguage(id: Language): void {
+    if (language() === id) return;
+    this.settings.set('language', id);
+    setLanguage(id);
+    this.onSettings();
   }
 
   private button(text: string, action: () => void, cls = ''): HTMLButtonElement {
@@ -358,19 +389,21 @@ export class Menu {
   private renderCars(parent: HTMLElement): void {
     const message = el('div', 'car-status');
     message.setAttribute('role', 'status');
+    const loading = (id: CarId) => tr(`Loading the ${cars[id].name}…`, `Sæki ${cars[id].name}…`);
+    parent.append(this.paintPicker());
     for (const id of Object.keys(cars) as CarId[]) {
       const car = cars[id];
       const selected = this.settings.values.car === id;
       const button = this.button('', async () => {
         if (this.loadingCar || !this.onCar) return;
         this.loadingCar = id;
-        message.textContent = `Loading ${car.name}...`;
+        message.textContent = loading(id);
         try {
           await this.onCar(id);
           if (this.isOpen && this.screen === 'cars') this.show('main');
         } catch (error) {
           console.error(error);
-          message.textContent = 'Could not load the car. Please try again.';
+          message.textContent = tr('Could not load the car. Please try again.', 'Ekki tókst að sækja bílinn. Reyndu aftur.');
         } finally {
           this.loadingCar = null;
         }
@@ -380,41 +413,76 @@ export class Menu {
       image.src = `${import.meta.env.BASE_URL}models/${id}.webp`;
       image.alt = '';
       const label = el('span', 'car-label', car.name);
-      label.append(el('small', '', `${car.year} \u00b7 ${Math.round(car.powerKw * 1.341)} hp \u00b7 ${DRIVE[car.drivetrain]}`));
+      label.append(el('small', '', `${car.year} \u00b7 ${Math.round(car.powerKw * 1.341)} ${tr('hp', 'hö')} \u00b7 ${drivetrainName(car.drivetrain)}`));
       const ratings = carRatings(car);
       const bars = el('span', 'car-ratings');
-      for (const [key, text] of RATING_NAMES) {
-        const row = el('span', 'car-rating', text);
+      for (const [key, en, is] of RATING_NAMES) {
+        const row = el('span', 'car-rating', tr(en, is));
         const bar = el('i');
         bar.style.setProperty('--v', String(ratings[key] / 10));
         row.append(bar);
         bars.append(row);
       }
-      bars.setAttribute('aria-label', RATING_NAMES.map(([k, t]) => `${t} ${ratings[k]} of 10`).join(', '));
+      bars.setAttribute('aria-label', RATING_NAMES.map(([k, en, is]) => `${tr(en, is)} ${ratings[k]} ${tr('of', 'af')} 10`).join(', '));
       label.append(bars);
       button.append(image, label);
-      if (selected) button.append(el('span', 'car-selected', 'Selected'));
+      if (selected) button.append(el('span', 'car-selected', tr('Selected', 'Valinn')));
       parent.append(button);
     }
-    if (this.loadingCar) message.textContent = `Loading ${cars[this.loadingCar].name}...`;
+    if (this.loadingCar) message.textContent = loading(this.loadingCar);
     parent.append(message);
+  }
+
+  /** Colour swatches for the selected car (saved per car). */
+  private paintPicker(): HTMLElement {
+    const id = this.settings.values.car;
+    const chosen = this.settings.values.paints[id] ?? 'original';
+    const box = el('div', 'paint-picker');
+    const name = el('span', 'paint-name');
+    const list = el('div', 'paint-swatches');
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-label', tr(`Colour of the ${cars[id].name}`, `Litur á ${cars[id].name}`));
+    for (const p of config.carPaints) {
+      const colour = p.colour < 0 ? cars[id].paint : p.colour;
+      const b = el('button', 'paint-swatch');
+      b.type = 'button';
+      b.style.setProperty('--c', hex(colour));
+      b.title = tr(p.en, p.is);
+      b.setAttribute('aria-label', b.title);
+      b.setAttribute('aria-pressed', String(p.id === chosen));
+      if (p.id === 'original') b.classList.add('original');
+      b.addEventListener('click', () => {
+        this.settings.set('paints', { ...this.settings.values.paints, [id]: p.id });
+        this.onPaint?.(id);
+        for (const s of list.children) s.setAttribute('aria-pressed', String(s === b));
+        name.textContent = tr(p.en, p.is);
+      });
+      list.append(b);
+    }
+    const current = config.carPaints.find((p) => p.id === chosen)!;
+    name.textContent = tr(current.en, current.is);
+    const head = el('div', 'paint-head');
+    head.append(el('span', 'menu-label', tr('Colour', 'Litur')), name);
+    box.append(head, list);
+    return box;
   }
 
   private renderSettings(parent: HTMLElement): void {
     let section = '';
     for (const opt of OPTIONS) {
-      if (opt.section !== section) {
-        section = opt.section;
+      const sectionName = tr(...opt.section);
+      if (sectionName !== section) {
+        section = sectionName;
         parent.append(el('h3', 'menu-section', section));
       }
       const row = el('label', 'menu-row');
-      row.append(el('span', 'menu-label', opt.label));
+      row.append(el('span', 'menu-label', tr(...opt.label)));
       let input: HTMLInputElement | HTMLSelectElement;
       if (opt.type === 'select') {
         const select = el('select');
-        for (const [value, text] of opt.choices!) {
-          const o = el('option', undefined, text);
-          o.value = value;
+        for (const c of opt.choices!) {
+          const o = el('option', undefined, choiceName(c));
+          o.value = c[0];
           select.append(o);
         }
         input = select;
@@ -441,11 +509,16 @@ export class Menu {
       row.append(control);
       parent.append(row);
     }
-    parent.append(el('p', 'menu-hint', 'Settings are saved in this browser. Auto adjusts the quality to keep driving smooth.'));
+    parent.append(el('p', 'menu-hint', tr('Settings are saved in this browser. Auto adjusts the quality to keep driving smooth.',
+      'Stillingarnar vistast í þessum vafra. Sjálfvirkt stillir gæðin svo aksturinn verði mjúkur.')));
   }
 
   private change(opt: Option, input: HTMLInputElement | HTMLSelectElement): void {
     const s = this.settings;
+    if (opt.key === 'language') {
+      this.setLanguage(input.value as Language);
+      return;
+    }
     if (input instanceof HTMLInputElement && input.type === 'checkbox') s.set(opt.key, input.checked as never);
     else if (opt.type === 'range' || opt.key === 'roadlod') s.set(opt.key, Number(input.value) as never);
     else s.set(opt.key, input.value as never);
@@ -458,16 +531,17 @@ export class Menu {
       const t = el('table', 'menu-table');
       let group = '';
       for (const c of rows) {
-        if (c.group !== group) {
-          group = c.group;
-          const tr = el('tr');
-          tr.append(el('th', undefined, group));
-          tr.lastElementChild!.setAttribute('colspan', '2');
-          t.append(tr);
+        const name = tr(...c.group);
+        if (name !== group) {
+          group = name;
+          const tr_ = el('tr');
+          tr_.append(el('th', undefined, group));
+          tr_.lastElementChild!.setAttribute('colspan', '2');
+          t.append(tr_);
         }
-        const tr = el('tr');
-        tr.append(el('td', 'menu-keys', c.keys), el('td', undefined, c.action));
-        t.append(tr);
+        const row = el('tr');
+        row.append(el('td', 'menu-keys', tr(...c.keys)), el('td', undefined, tr(...c.action)));
+        t.append(row);
       }
       return t;
     };
@@ -485,30 +559,48 @@ export class Menu {
     const list = this.places?.() ?? [];
     const found = list.filter((p) => p.found).length;
     parent.append(el('p', 'menu-places', list.length
-      ? `${found} of ${list.length} places discovered in this region. Drive close to a town, peak, waterfall, hot spring or lake to discover it.`
-      : 'No place names for this region.'));
+      ? tr(`${found} of ${list.length} places discovered in this region. Drive close to a town, peak, waterfall, hot spring or lake to discover it.`,
+        `${found} af ${list.length} stöðum fundnir á svæðinu. Aktu nálægt bæ, tindi, fossi, hver eða vatni til að finna hann.`)
+      : tr('No place names for this region.', 'Engin örnefni fyrir þetta svæði.')));
     const kinds = [...new Set(list.map((p) => p.kind))];
     for (const kind of kinds) {
       const of = list.filter((p) => p.kind === kind);
       const got = of.filter((p) => p.found);
-      parent.append(el('h3', 'menu-section', `${kind[0].toUpperCase()}${kind.slice(1)}s · ${got.length} of ${of.length}`));
+      const plural = placeKind(kind, true);
+      parent.append(el('h3', 'menu-section', `${plural[0].toUpperCase()}${plural.slice(1)} · ${got.length} ${tr('of', 'af')} ${of.length}`));
       if (got.length) parent.append(el('p', 'menu-places', got.map((p) => p.name).sort((a, b) => a.localeCompare(b, 'is')).join(' · ')));
     }
   }
 
   private renderCredits(parent: HTMLElement): void {
-    parent.append(el('h3', 'menu-section', 'Data'), ...this.credits.map((c) => c.cloneNode(true)));
+    const m = this.manifest;
+    parent.append(el('h3', 'menu-section', tr('Data', 'Gögn')));
+    if (m) {
+      const s = m.source;
+      parent.append(this.creditRow(tr('Elevation', 'Hæðargögn'), s.attribution, s.url, s.license, s.licenseUrl));
+      const lc = m.landcover;
+      if (lc) parent.append(this.creditRow(tr('Land cover', 'Vistgerðir'), lc.attribution, lc.url, lc.license, lc.licenseUrl));
+      const rd = m.roads;
+      if (rd) parent.append(this.creditRow(tr('Roads', 'Vegir'), `${rd.attribution} (${rd.downloaded})`, rd.url, rd.license, rd.licenseUrl));
+      const bd = m.buildings;
+      if (bd) parent.append(this.creditRow(tr('Buildings', 'Byggingar'), `${bd.attribution} (${bd.downloaded})`, bd.url, bd.license, bd.licenseUrl));
+      const pl = m.places;
+      if (pl) parent.append(this.creditRow(tr('Place names', 'Örnefni'), `${pl.attribution} (${pl.downloaded})`, pl.url, pl.license, pl.licenseUrl));
+    }
     const list = (title: string, items: Credit[]) => {
       if (!items.length) return;
       parent.append(el('h3', 'menu-section', title));
       for (const c of items) {
         const p = el('p', 'menu-credit');
-        p.append(link(c.name, c.url), ` · ${c.detail}`);
+        p.append(link(c.name, c.url), ` · ${tr(...c.detail)}`);
         parent.append(p);
       }
     };
-    list('Software', softwareCredits);
-    list('Models and sounds', assetCredits);
-    list('Radio', radioCredits);
+    list(tr('Software', 'Hugbúnaður'), softwareCredits);
+    list(tr('Models and sounds', 'Líkön og hljóð'), assetCredits);
+    list(tr('Radio', 'Útvarp'), radioCredits);
   }
 }
+
+/** Speed unit for the current language and setting (used by the HUD). */
+export const speedUnit = (units: 'kmh' | 'mph'): string => (units === 'mph' ? 'mph' : kmh());

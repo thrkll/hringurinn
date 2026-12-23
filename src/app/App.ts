@@ -31,7 +31,8 @@ import { SurfaceModel } from '../vehicle/Surfaces.ts';
 import { WaterModel } from '../vehicle/Water.ts';
 import { Minimap } from '../ui/Minimap.ts';
 import { SkyController, type Weather, weathers } from '../render/SkyController.ts';
-import { TIME_CHOICES, WEATHER_CHOICES } from '../ui/Menu.ts';
+import { choiceName, TIME_CHOICES, WEATHER_CHOICES, type Choice } from '../ui/Menu.ts';
+import { kmh, tr } from '../ui/i18n.ts';
 import { PlaceGuide } from '../ui/PlaceGuide.ts';
 import { VehiclePhysics, type DriveInput } from '../vehicle/VehiclePhysics.ts';
 import { VehicleView } from '../vehicle/VehicleView.ts';
@@ -139,10 +140,12 @@ export class App {
     const initial = settings.values.car;
     const ready = Promise.all([rapier, app.view.load(initial)]).then(([R]) => {
       app.garage.set(initial, app.view);
+      app.view.setPaint(app.paintColour(initial));
       app.initPhysics(R);
     });
     ready.catch((err) => app.fatal(err));
     menu.onRoadReset = () => app.resetToRoad();
+    menu.onPaint = (id) => app.garage.get(id)?.setPaint(app.paintColour(id));
     menu.onCar = async (id) => {
       await ready;
       await app.switchCar(id);
@@ -197,7 +200,7 @@ export class App {
     this.audio.setSurfaceKeys(this.surfaces.keys);
     this.wheelKick = Uint8Array.from(this.surfaces.keys, (k) => config.effects.dust.includes(k) ? 2 : config.effects.grit.includes(k) ? 3 : 0);
     this.audio.onMessage = (text) => this.hud.notice(text, config.audio.radio.messageSeconds);
-    this.hud.setStatus('Loading terrain…');
+    this.hud.setStatus(tr('Loading terrain…', 'Hleð landslagi…'));
 
     const heightAt = (x: number, z: number) => this.terrain.sampler.heightAt(x, z);
     this.chase = new CameraRig(this.env.camera, canvas, heightAt);
@@ -241,7 +244,7 @@ export class App {
     this.env.scene.add(this.view.root);
     this.env.scene.add(this.effects.group);
 
-    document.title = `${m.title} · Iceland Terrain Explorer`;
+    document.title = `${m.title} · ${tr('Iceland Terrain Explorer', 'Landkönnuður Íslands')}`;
     (window as unknown as { app: App }).app = this; // handy for debugging and smoke tests
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -256,11 +259,18 @@ export class App {
     return cars[id as CarId];
   }
 
+  /** The saved paint colour for a car, or null for its original paint. */
+  private paintColour(id: CarId): number | null {
+    const p = config.carPaints.find((c) => c.id === this.settings.values.paints[id]);
+    return p && p.colour >= 0 ? p.colour : null;
+  }
+
   private async switchCar(id: CarId): Promise<void> {
     let next = this.garage.get(id);
     if (!next) {
       next = new VehicleView();
       await next.load(id);
+      next.setPaint(this.paintColour(id));
       this.garage.set(id, next);
     }
     if (next === this.view) return;
@@ -313,7 +323,7 @@ export class App {
     if (this.health.health < health) {
       this.audio.bang(Math.min(1, this.health.lastDamage / 40));
       if (this.health.stage !== before && this.health.stage !== 'exploded') {
-        const text = { ok: '', lightSmoke: 'The car is damaged', heavySmoke: 'The car is badly damaged', fire: 'The car is on fire! Get out of trouble', exploded: '' }[this.health.stage];
+        const text = { ok: '', lightSmoke: tr('The car is damaged', 'Bíllinn er skemmdur'), heavySmoke: tr('The car is badly damaged', 'Bíllinn er illa skemmdur'), fire: tr('The car is on fire! Get out of trouble', 'Það logar í bílnum! Komdu þér burt'), exploded: '' }[this.health.stage];
         if (text) this.hud.notice(text, 2.5);
       }
     }
@@ -324,18 +334,18 @@ export class App {
       const m = v.massKg;
       v.body.applyImpulse({ x: 0, y: m * 6, z: 0 }, true);
       v.body.applyTorqueImpulse({ x: m * 1.5, y: 0, z: m * 0.8 }, true);
-      this.hud.notice('The car exploded', 3);
+      this.hud.notice(tr('The car exploded', 'Bíllinn sprakk'), 3);
     }
     if (respawn) {
       this.repair();
       this.resetToRoad();
-      this.hud.notice('A new car, on the nearest road', 2.5);
+      this.hud.notice(tr('A new car, on the nearest road', 'Nýr bíll, á næsta vegi'), 2.5);
     }
   }
 
   private fatal(err: unknown): void {
     console.error(err);
-    this.hud.setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    this.hud.setStatus(`${tr('Error', 'Villa')}: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   // ---- loop ------------------------------------------------------------------------------
@@ -475,7 +485,7 @@ export class App {
     const ready = physics.groundReady(p.x, p.z);
     if (ready !== !this.paused) {
       this.paused = !ready;
-      this.hud.setStatus(this.paused ? 'Loading terrain…' : null);
+      this.hud.setStatus(this.paused ? tr('Loading terrain…', 'Hleð landslagi…') : null);
     }
     if (ready && this.pendingPlace.active) {
       const q = this.pendingPlace;
@@ -657,11 +667,11 @@ export class App {
     this.drownTime = share > 1 ? this.drownTime + step : Math.max(0, this.drownTime - step);
     if (share > w.warnShare && !this.waterWarned) {
       this.waterWarned = true;
-      this.hud.notice(`Deep water: the ${car.name} can wade about ${Math.round(car.wadingMm / 10)} cm`, 2.5);
+      this.hud.notice(tr(`Deep water: the ${car.name} can wade about ${Math.round(car.wadingMm / 10)} cm`, `Djúpt vatn: ${car.name} kemst um ${Math.round(car.wadingMm / 10)} cm djúpt vað`), 2.5);
     } else if (share < w.warnShare * 0.5) this.waterWarned = false;
     if (this.drownTime >= w.stallSeconds) {
       this.drowned = 0;
-      this.hud.notice(car.motor === 'electric' ? 'Water reached the battery: the car is dead' : 'The engine drowned', w.respawnSeconds);
+      this.hud.notice(car.motor === 'electric' ? tr('Water reached the battery: the car is dead', 'Vatn komst í rafhlöðuna: bíllinn er dauður') : tr('The engine drowned', 'Vélin drukknaði'), w.respawnSeconds);
     }
   }
 
@@ -683,7 +693,7 @@ export class App {
     }
     if (!this.edgeWarned) {
       this.edgeWarned = true;
-      this.hud.notice('The edge of the map', 2.5);
+      this.hud.notice(tr('The edge of the map', 'Brún kortsins'), 2.5);
     }
     const body = this.vehicle!.body;
     const v = body.linvel();
@@ -721,7 +731,7 @@ export class App {
     this.underwater = 0;
     const r = this.lastRoad.valid ? this.lastRoad : this.spawn;
     this.placeVehicle(r.x, r.z, r.heading);
-    this.hud.notice('Back on the road');
+    this.hud.notice(tr('Back on the road', 'Aftur á veginum'));
   }
 
   /** Puts the car on the nearest road, facing along it (the way closest to its heading). */
@@ -737,12 +747,12 @@ export class App {
       // In the right-hand lane (right of heading h is (cos h, sin h) in scene axes).
       const lane = this.laneOffset(roads!.roadClass);
       this.placeVehicle(roads!.nearX + lane * Math.cos(heading), roads!.nearZ + lane * Math.sin(heading), heading);
-      this.hud.notice(roads!.roadName ? `Back on the road: ${roads!.roadName}` : 'Back on the road');
+      this.hud.notice(roads!.roadName ? `${tr('Back on the road', 'Aftur á veginum')}: ${roads!.roadName}` : tr('Back on the road', 'Aftur á veginum'));
       return;
     }
     const r = this.lastRoad.valid ? this.lastRoad : this.spawn;
     this.placeVehicle(r.x, r.z, r.heading);
-    this.hud.notice('Back on the road');
+    this.hud.notice(tr('Back on the road', 'Aftur á veginum'));
   }
 
   /** Distance from the centreline to the middle of the right-hand lane (metres). */
@@ -754,9 +764,9 @@ export class App {
   private toggleLowRange(): void {
     const v = this.vehicle;
     if (!v) return;
-    if (!v.hasLowRange) this.hud.notice(`The ${v.spec.name} has no low range`);
-    else if (!v.setLowRange(!v.lowRange)) this.hud.notice(`Stop to change range (below ${config.vehicle.lowRangeSwitchKmh} km/h)`);
-    else this.hud.notice(v.lowRange ? 'Low range on' : 'Low range off', 1.6);
+    if (!v.hasLowRange) this.hud.notice(tr(`The ${v.spec.name} has no low range`, `${v.spec.name} er ekki með lágt drif`));
+    else if (!v.setLowRange(!v.lowRange)) this.hud.notice(tr(`Stop to change range (below ${config.vehicle.lowRangeSwitchKmh} km/h)`, `Stöðvaðu til að skipta um drif (undir ${config.vehicle.lowRangeSwitchKmh} ${kmh()})`));
+    else this.hud.notice(v.lowRange ? tr('Low range on', 'Lágt drif á') : tr('Low range off', 'Lágt drif af'), 1.6);
   }
 
   private handleKeys(): void {
@@ -882,14 +892,16 @@ export class App {
   // ---- HUD ---------------------------------------------------------------------------------
 
   /** T and Y: the next time of day or weather, saved like any setting. */
-  private cycleWorld(key: 'timeOfDay' | 'weather', choices: [string, string][]): void {
+  private cycleWorld(key: 'timeOfDay' | 'weather', choices: Choice[]): void {
     const now = choices.findIndex(([v]) => v === this.settings.values[key]);
-    const [value, label] = choices[(now + 1) % choices.length];
+    const next = choices[(now + 1) % choices.length];
+    const value = next[0];
+    const label = choiceName(next);
     this.settings.set(key, value);
     config.sky.timeParam = null; // a choice made in the game beats the URL parameter from now on
     config.sky.weatherParam = null;
     this.applySettings();
-    this.hud.notice(key === 'weather' ? `Weather: ${label}` : `Time of day: ${label}`, 2);
+    this.hud.notice(key === 'weather' ? `${tr('Weather', 'Veður')}: ${label}` : `${tr('Time of day', 'Tími dags')}: ${label}`, 2);
   }
 
   /** The saved position for this region, if any (projected coordinates). */
@@ -936,7 +948,7 @@ export class App {
     const p = this.vehiclePos;
     if (this.menu.isOpen) {
       const m = this.terrain.index.manifest;
-      this.menu.setNote(this.state !== 'driving' ? `Loading terrain… ${this.terrain.stats().displayed} tiles` : this.menu.mode === 'title' ? `${m.title} · ready` : m.title);
+      this.menu.setNote(this.state !== 'driving' ? `${tr('Loading terrain…', 'Hleð landslagi…')} ${this.terrain.stats().displayed} ${tr('tiles', 'reitir')}` : this.menu.mode === 'title' ? `${m.title} · ${tr('ready', 'tilbúið')}` : m.title);
     }
     if (this.state === 'driving') {
       const [lon, lat] = this.geo.toLonLat(p.x, p.z);
