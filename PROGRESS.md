@@ -22,16 +22,16 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | 3 Add Duster, Tesla, Pajero | done |
 | 4 Graphics plan | done ([docs/GRAPHICS_PLAN.md](docs/GRAPHICS_PLAN.md)) |
 | 5 Build the graphics plan | done (5a–5c; 5d deferred) |
-| 5.5 Real driving character per car | next |
-| 6 Buildings | not started |
+| 5.5 Real driving character per car | done |
+| 6 Buildings | next |
 | 7 Car health | not started |
 | 8 Icelandic radio | not started |
 | 8b Exploration features | not started |
 | 9 Whole-game test | not started |
 | 10 Iceland scaling plan | not started |
 
-**Exact next step:** task 5.5: one config file per car (`src/cars/`), real figures with sources,
-drivetrain, drag, per-surface grip, low range, reset-to-road.
+**Exact next step:** task 6: buildings. Check OSM / IS open data coverage and licence for Hengill,
+preprocess footprints into the tile pipeline, extrude with colliders.
 
 ## Task 1: what the earlier sessions left (no git history existed)
 
@@ -186,6 +186,57 @@ Known issues:
   spread over frames if it matters on weak CPUs.
 - Dense woodland near the car could create many tree colliders (not seen above ~150).
 - 5d (finer displacement) is not done; the ground between rocks is still the 10 m surface.
+
+## Task 5.5: driving character per car (done)
+
+One file per car in `src/cars/` (same `CarSpec` fields: real figures, sources, estimates list,
+handling model, model geometry, fun changes). The physics now drives each car from it.
+
+Identification (guesses logged in each file): Polo = 6R GTI 1.4 TSI DSG (2010–14);
+Grand Vitara = 3rd gen (JT) 2.0 petrol; Volvo = 850 Estate 2.5 20V; Duster = 2nd gen TCe 150 4x4;
+Tesla = Model S Plaid 2023 on 19" wheels; Pajero = 4th gen LWB 3.2 DI-D automatic.
+
+| Car | kW / Nm | kg | Drive | Clear. | 0–100 real / sim | Top real / sim | 100–0 | Asphalt 1 km | Gravel 500 m | Sand 200 m | Rough lava (3 fields) | Moss heath |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Polo GTI | 132 / 250 | 1194 | FWD | 120 | 6.9 / 6.9 | 229 / 226 | 38 m | 27.3 s | 21.5 s | 41.9 s | stuck (≈63 m) | 2/3 |
+| Grand Vitara | 103 / 183 | 1550 | 4x4 + low | 200 | 11.4 / 11.4 | 175 / 172 | 46 m | 33.0 s | 22.8 s | 16.5 s | 3/3, 27.8 s | 3/3 |
+| Volvo 850 | 125 / 220 | 1420 | FWD | 135 | 9.5 / 9.5 | 210 / 207 | 42 m | 30.5 s | 23.1 s | 38.5 s | stuck (≈66 m) | 3/3 |
+| Duster 4x4 | 110 / 250 | 1320 | AWD | 210 | 10.5 / 10.4 | 198 / 195 | 44 m | 31.6 s | 22.0 s | 16.3 s | 3/3, 29.0 s | 3/3 |
+| Model S Plaid | 760 / 1420 | 2180 | AWD | 130 | 2.1 / 2.5 | 262 / 261 | 37 m | **17.9 s** | 14.1 s | 18.2 s | stuck (≈50 m) | 2/3 |
+| Pajero | 147 / 441 | 2240 | 4x4 + low | 235 | 11.1 / 11.2 | 180 / 177 | 48 m | 32.4 s | 22.3 s | 15.7 s | **3/3, 25.2 s** (low range) | 3/3 |
+
+(From `tests/cars.test.ts`, which asserts these relations. Kerb weights without the 75 kg driver
+the physics adds. Selector ratings speed/accel/handling/off-road: Polo 7/6/8/2, Grand Vitara
+3/2/4/9, Volvo 6/4/6/2, Duster 5/3/6/7, Tesla 9/10/10/4, Pajero 3/3/1/10.)
+
+How it works: drive force = min(torque × first gear × low range / r, available power / v) on the
+driven wheels, with traction control (grip × wheel load); air drag from each car's CdA; rolling
+resistance; brakes in g; mass with driver; suspension stiffness and travel per car; tyre grip on
+asphalt vs loose ground and soft-ground resistance per car; the chassis collider's underside sits at
+the real ground clearance, so low cars catch on rocks that the 4x4s clear. Also: B = back to the
+nearest road (and a pause-menu button), L = low range (Pajero, Grand Vitara), an electric motor
+whine for the Tesla instead of the petrol engine sound.
+
+Decisions (and changes for fun):
+- **Top speeds are the real ones**, so the Tesla does 262 km/h and the Polo 229, above the earlier
+  220 km/h limit the owner set when the Polo was the only car. `?vmax=` still caps all cars.
+- `accelPower` (average share of peak power through the gears) is tuned per car so the
+  simulated 0–100 matches the real figure: the physics has no gearbox.
+- Centre-of-gravity heights are halved (order kept): Rapier's ray-cast vehicle has no roll
+  influence setting, and real heights rolled the cars over in normal bends.
+- The Tesla's 0–100 is 2.5 s, not 2.1 s (traction-limited at 1.15 g; the real figure needs a
+  prepared surface and a 1-foot rollout).
+- Sand rolling resistance lowered from 0.15 to 0.11 so a front-drive car can still get through sand
+  slowly (it stopped dead).
+- Duster's drag area chosen to give its real top speed; its on-demand 4x4 is permanent AWD.
+- Low cars (Polo, Volvo, Tesla) get stuck on rough lava; that is what the brief asked for. They
+  cross the moss-heath field (half the land) at least 2 times out of 3. B gets you out.
+
+Known issues:
+- Approach/departure angles are recorded but only partly modelled (the chassis is one rounded box).
+- In the browser, a straight run across real lava/moss is slow for low cars (4–22 km/h on the
+  ground-test spots against 35 km/h for the Duster and Pajero). Intended, but worth a feel test.
+- Engine sound still uses one shared gearbox model for all petrol/diesel cars.
 
 ## Decisions
 

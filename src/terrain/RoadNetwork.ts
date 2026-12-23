@@ -48,6 +48,11 @@ export class RoadNetwork {
   roadName = '';
   /** Lateral distance of the point from the centreline (metres). */
   distance = Infinity;
+  /** Result of nearest(): closest centreline point (scene coordinates) and the road's heading there. */
+  nearX = 0;
+  nearZ = 0;
+  /** Radians clockwise from north, along the segment's drawn direction. */
+  nearHeading = 0;
 
   private readonly index: TileIndex;
   private readonly fetchFile: RoadFileFetcher;
@@ -215,6 +220,46 @@ export class RoadNetwork {
     this.roadName = best >= 0 ? this.roadNames[best] : '';
     this.distance = bestDist;
     return this.found;
+  }
+
+  /**
+   * Closest point on any loaded road centreline within `radius` of scene (x, z): fills nearX,
+   * nearZ, nearHeading and the road fields. Returns false if there is none.
+   */
+  nearest(x: number, z: number, radius: number): boolean {
+    const gx = x + this.offsetX;
+    const gz = z + this.offsetZ;
+    const c = this.cell;
+    let best = -1;
+    let bestDist = radius;
+    for (let cz = Math.floor((gz - radius) / c); cz <= Math.floor((gz + radius) / c); cz++) {
+      for (let cx = Math.floor((gx - radius) / c); cx <= Math.floor((gx + radius) / c); cx++) {
+        const list = this.hash.get(cellKey(cx, cz));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const d = segmentDistance(gx, gz, this.ax[list[k]], this.az[list[k]], this.bx[list[k]], this.bz[list[k]]);
+          if (d < bestDist) {
+            bestDist = d;
+            best = list[k];
+          }
+        }
+      }
+    }
+    if (best < 0) return false;
+    const ax = this.ax[best], az = this.az[best];
+    const dx = this.bx[best] - ax, dz = this.bz[best] - az;
+    const len2 = dx * dx + dz * dz;
+    const t = len2 > 0 ? Math.min(1, Math.max(0, ((gx - ax) * dx + (gz - az) * dz) / len2)) : 0;
+    this.nearX = ax + dx * t - this.offsetX;
+    this.nearZ = az + dz * t - this.offsetZ;
+    this.nearHeading = Math.atan2(dx, -dz);
+    const r = this.segRoad[best];
+    this.found = true;
+    this.roadId = this.roadIds[r];
+    this.roadClass = this.roadCls[r];
+    this.roadName = this.roadNames[r];
+    this.distance = bestDist;
+    return true;
   }
 
   /** Whether scene (x, z) lies on a road's driven surface (half width + margin); fills the result fields. */

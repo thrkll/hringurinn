@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { config } from '../src/config.ts';
+import { cars, config } from '../src/config.ts';
 import { VehiclePhysics, type DriveInput } from '../src/vehicle/VehiclePhysics.ts';
 
 await RAPIER.init();
@@ -45,7 +45,7 @@ test('settles on its suspension, accelerates forward, reaches but does not excee
   run(world, car, { ...idle, throttle: 1 }, 36);
   const top = car.forwardSpeed * 3.6;
   console.log(`  top speed: ${top.toFixed(1)} km/h`);
-  assert.ok(top <= config.vehicle.maxSpeedKmh + 5 && top > config.vehicle.maxSpeedKmh - 15, `top speed ${top}`);
+  assert.ok(top <= cars.polo.topSpeedKmh + 3 && top > cars.polo.topSpeedKmh - 15, `top speed ${top}`);
   assert.ok(Math.abs(car.heading) < 0.05, `drives straight, heading ${car.heading}`);
 });
 
@@ -86,7 +86,7 @@ test('holds still on and climbs a 20° slope', () => {
   run(world, car, { ...idle, throttle: 1 }, 6);
   const climbed = car.body.translation().y - y0;
   console.log(`  climbed ${climbed.toFixed(1)} m in 6 s on 20°`);
-  assert.ok(climbed > 10);
+  assert.ok(climbed > 6); // the Polo is front-wheel drive: less traction uphill
 });
 
 test('rough, slippery surfaces slow the car down and lengthen braking', () => {
@@ -109,9 +109,9 @@ test('rough, slippery surfaces slow the car down and lengthen braking', () => {
   const paved = drive(1, 0);
   const sand = drive(config.surfaces.table.sand.grip, config.surfaces.table.sand.resist);
   const ice = drive(config.surfaces.table.glacier.grip, 0);
-  console.log(`  4 s: paved ${paved.kmh.toFixed(0)} km/h, sand ${sand.kmh.toFixed(0)} km/h; braking: paved ${paved.brake.toFixed(1)} s, glacier ${ice.brake.toFixed(1)} s`);
+  console.log(`  4 s: paved ${paved.kmh.toFixed(0)} km/h, sand ${sand.kmh.toFixed(0)} km/h; braking: paved ${(paved.kmh / paved.brake).toFixed(0)} km/h/s, glacier ${(ice.kmh / ice.brake).toFixed(0)} km/h/s`);
   assert.equal(paved.contact, 4, 'wheel contact points under the car');
   assert.ok(sand.kmh < paved.kmh - 10, 'sand is slower');
-  assert.ok(sand.kmh > 20, 'but still drivable');
-  assert.ok(ice.brake > paved.brake * 1.3, 'low grip brakes later');
+  assert.ok(sand.kmh > 8, 'but still drivable (in a front-wheel-drive Polo)');
+  assert.ok(ice.kmh / ice.brake < (paved.kmh / paved.brake) / 1.3, 'low grip brakes more gently');
 });

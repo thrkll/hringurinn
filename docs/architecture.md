@@ -142,9 +142,17 @@ camera, so what is drawn under the vehicle is exactly what it drives on.
 
 - **Rapier** (`@dimforge/rapier3d-compat`, a WebAssembly build) provides the rigid body, the
   collision detection and the ray-cast vehicle controller: suspension, wheel friction,
-  engine and brake forces. `VehiclePhysics` maps input to those forces (all-wheel drive, a
-  power-limited engine (force = min(engineForce, enginePower / v)), speed-sensitive steering, a hold brake on slopes, a reverse speed limit) and lowers the centre
-  of mass for stability. The tuning values are in `config.vehicle`.
+  engine and brake forces. `VehiclePhysics` maps input to those forces from each car's file in
+  `src/cars/` (one `CarSpec` per car, real figures with sources): drive force
+  min(torque × first gear / r, power / v) on the driven wheels (front, rear or all), capped by
+  traction (grip × the wheel's share of the weight), air drag ½ρC<sub>d</sub>A·v² and rolling
+  resistance, brakes in g, weight with driver, a scaled centre-of-gravity height, suspension
+  stiffness and travel, tyre grip on asphalt versus loose ground, a low range for the 4x4s and
+  a chassis collider whose underside is at the real ground clearance (low cars catch on rocks).
+  `src/cars/derived.ts` holds the shared derived values and `ratings.ts` the selector ratings.
+  Shared values are in `config.vehicle`. `tests/cars.test.ts` drives every car on asphalt,
+  gravel, sand, rough lava and moss-heath rock fields and checks 0–100, top speed and braking
+  against the real figures.
 - **Fixed timestep** of 60 Hz with an accumulator (`App.updateVehicle`). The vehicle is drawn by
   interpolating between the last two physics states, so movement is frame-rate independent and
   smooth.

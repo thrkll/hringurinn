@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { cars, config, type CarId } from '../config.ts';
+import { restWheelY } from '../cars/derived.ts';
 import type { VehiclePhysics } from './VehiclePhysics.ts';
 
 export class VehicleView {
@@ -34,7 +35,7 @@ export class VehicleView {
       const roll = new THREE.Group();
       steer.name = id;
       steer.position.set(i % 2 === 0 ? v.wheelX : -v.wheelX,
-        v.wheelY - v.suspensionRestLength * 0.78, i < 2 ? v.wheelFrontZ : v.wheelRearZ);
+        restWheelY(v), i < 2 ? v.wheelFrontZ : v.wheelRearZ);
       steer.add(roll);
       this.root.add(steer);
       this.wheels.push(steer);

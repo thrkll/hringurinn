@@ -3,6 +3,8 @@
  * Values here are deliberately plain data so they can be tweaked in one place.
  */
 
+import { carSpecs, type CarSpec } from './cars/index.ts';
+
 // Guarded so the module can also be imported by Node-based tests.
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 const num = (key: string, fallback: number): number => {
@@ -312,7 +314,7 @@ export const config = {
       grass: { grip: 0.58, resist: 0.05 },
       farmland: { grip: 0.58, resist: 0.06 },
       riverbed: { grip: 0.6, resist: 0.07 },
-      sand: { grip: 0.5, resist: 0.15 },
+      sand: { grip: 0.5, resist: 0.11 },
       wetland: { grip: 0.45, resist: 0.15 },
       water: { grip: 0.35, resist: 0.25 },
       glacier: { grip: 0.3, resist: 0.02 },
@@ -357,47 +359,59 @@ export const config = {
     seaResetSeconds: 1.5,
   },
 
-  /** Shared vehicle physics and default dimensions for the Polo. See cars below. */
+  /**
+   * Vehicle physics shared by every car. Each car's own figures (power, weight, drivetrain,
+   * tyres, suspension, model dimensions) are in src/cars/<id>.ts; see `cars` below.
+   */
   vehicle: {
-    mass: 1250,
-    halfExtents: [0.86, 0.42, 1.98] as const, // chassis collider half width, height, length (m)
-    centreOfMassY: -0.45, // below the chassis centre: keeps the car upright
-    wheelRadius: 0.32,
-    wheelWidth: 0.22,
-    wheelX: 0.75,
-    wheelFrontZ: 1.27,
-    wheelRearZ: -1.28,
+    /** Driver added to each car's kerb weight (kg). */
+    driverKg: 75,
     wheelY: -0.12,
     suspensionRestLength: 0.36,
-    maxSuspensionTravel: 0.3,
-    suspensionStiffness: 28,
     suspensionCompression: 4.5,
     suspensionRelaxation: 3.0,
     maxSuspensionForce: 60000,
+    /** Rapier friction limit on asphalt for a tyre with tyreGrip 1 (multiplied by surface and tyre grip). */
     frictionSlip: 2.0,
     sideFrictionStiffness: 1.0,
-    engineForce: 1700, // per wheel at low speed, all-wheel drive
-    /** Total drive power (W): above enginePower / (4 × engineForce) the force falls as 1/speed. */
-    enginePower: 165000,
-    bodyLift: 0,
-    paint: 0xf2f3f1,
+    /** Share of engine power that reaches the wheels. */
+    drivelineEfficiency: 0.9,
+    /** Traction control: the drive force per driven wheel stays below this × grip × its share of the weight. */
+    tractionLimit: 1.0,
+    /** Rolling resistance coefficient on asphalt (soft ground adds config.surfaces resist). */
+    rollingResistance: 0.012,
+    /** Air density (kg/m³). */
+    airDensity: 1.225,
+    /**
+     * Centre-of-gravity heights are scaled by this: Rapier's ray-cast vehicle applies the side
+     * forces at the contact patch with no roll-influence setting, so real heights roll cars over
+     * in ordinary bends. The order between the cars is kept.
+     */
+    cogScale: 0.5,
+    /** Reverse pull (g) and reverse speed limit. */
+    reverseG: 0.35,
+    maxReverseKmh: 25,
+    /** Speed limit in low range = top speed / ratio × this. */
+    lowRangeSpeedFactor: 0.6,
+    /** Search radii (m) for the nearest road when resetting to a road (B). */
+    roadResetRadii: [60, 300, 1500],
+    /** Low range can be switched only below this speed (km/h). */
+    lowRangeSwitchKmh: 10,
+    /** Rear-wheel handbrake, brake that holds the car when stopped, engine braking (g). */
+    handbrakeG: 1.5,
+    holdBrakeG: 0.8,
+    engineBrakeG: 0.04,
+    /** Global speed limit for testing (km/h); each car stops at its own top speed. */
+    maxSpeedKmh: num('vmax', 400),
     windows: 0x253647,
     lenses: 0xc3d2de,
     lensOpacity: 0.32,
     tailLenses: 0xb00915,
     tailOpacity: 0.68,
-    reverseForce: 1500,
-    brakeForce: 45,
-    handbrakeForce: 80,
-    rollingBrakeForce: 2,
-    holdBrakeForce: 40,
-    maxSpeedKmh: num('vmax', 220),
-    maxReverseKmh: 25,
     maxSteer: 0.55, // radians at standstill
     steerAtSpeed: 0.12, // radians at steerFadeKmh and above
     steerFadeKmh: 140, // steering narrows from maxSteer to steerAtSpeed up to this speed
     steerRate: 2.6, // rad/s towards the target steering angle
-    linearDamping: 0.03, // simple air drag (Rapier damping is linear in speed)
     angularDamping: 0.6,
     spawnHeightAboveGround: 1.5,
   },
@@ -520,25 +534,8 @@ export const config = {
 
 export type Config = typeof config;
 
-/** Axle and collider dimensions in metres. All three use the same arcade drivetrain. */
-export const cars = {
-  polo: { name: 'Volkswagen Polo GTI', year: '2012', ...config.vehicle },
-  suzuki: { name: 'Suzuki Grand Vitara', year: '2005\u20132014', ...config.vehicle, paint: 0x78152f, bodyLift: 0.105,
-    wheelRadius: 0.36, wheelWidth: 0.235, wheelX: 0.78, wheelFrontZ: 1.32, wheelRearZ: -1.32,
-    halfExtents: [0.9, 0.48, 2.15] as const },
-  volvo: { name: 'Volvo 850 Estate', year: '1996', ...config.vehicle, paint: 0x44647d,
-    wheelRadius: 0.31, wheelWidth: 0.21, wheelX: 0.75, wheelFrontZ: 1.34, wheelRearZ: -1.34,
-    halfExtents: [0.87, 0.42, 2.29] as const },
-  // Wheel centres, tyre sizes and body sizes below are measured from the prepared models
-  // (scripts/prepare-car.mjs), so the models are not stretched to fit.
-  duster: { name: 'Dacia Duster 4x4', year: '2018\u20132024', ...config.vehicle, paint: 0xc8641e,
-    wheelRadius: 0.3685, wheelWidth: 0.234, wheelX: 0.758, wheelFrontZ: 1.3355, wheelRearZ: -1.3355,
-    halfExtents: [0.88, 0.5, 2.12] as const },
-  tesla: { name: 'Tesla Model S Plaid', year: '2023', ...config.vehicle, paint: 0x9f1820,
-    wheelRadius: 0.3515, wheelWidth: 0.245, wheelX: 0.834, wheelFrontZ: 1.4775, wheelRearZ: -1.4775,
-    halfExtents: [0.95, 0.4, 2.44] as const },
-  pajero: { name: 'Mitsubishi Pajero', year: '2006\u20132021', ...config.vehicle, paint: 0xa7acb0,
-    wheelRadius: 0.388, wheelWidth: 0.268, wheelX: 0.79, wheelFrontZ: 1.345, wheelRearZ: -1.345,
-    halfExtents: [0.92, 0.55, 2.32] as const },
-};
+/** The selectable cars: shared vehicle settings plus each car's own file (src/cars/). */
+export const cars = Object.fromEntries(
+  Object.entries(carSpecs).map(([id, spec]) => [id, { ...config.vehicle, ...spec }]),
+) as { [K in keyof typeof carSpecs]: typeof config.vehicle & CarSpec };
 export type CarId = keyof typeof cars;

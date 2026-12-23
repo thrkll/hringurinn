@@ -1,16 +1,22 @@
 /**
- * Arcade off-road vehicle on Rapier's ray-cast vehicle controller (suspension, wheel friction,
- * engine and brake forces are Rapier's). This module only maps driver input to wheel forces and
- * tunes the car to be forgiving. Chassis frame: +x = left, +y = up, +z = forward.
+ * Vehicle on Rapier's ray-cast vehicle controller (suspension, wheel friction, engine and brake
+ * impulses are Rapier's). This module maps driver input to wheel forces from each car's own
+ * figures (src/cars/): power and torque through the driven wheels, traction, air drag and
+ * rolling resistance, brakes, weight, centre of gravity, suspension, ground clearance and low
+ * range. Chassis frame: +x = left, +y = up, +z = forward.
  * No Three.js dependency, so it can run in Node tests.
  */
 import type * as RAPIER from '@dimforge/rapier3d-compat';
-import { config, type cars, type CarId } from '../config.ts';
+import { cars, config, type CarId } from '../config.ts';
+import { carMass, centreOfMassY, chassisBox, speedLimitKmh } from '../cars/derived.ts';
 import type { Rapier } from '../physics/PhysicsWorld.ts';
-
 
 /** Corner rounding of the chassis collider (m); the half extents include it. */
 const CHASSIS_ROUNDING = 0.1;
+const G = 9.81;
+/** Surface grip at or below which ground counts as fully loose (between it and 1 the tyre factors blend). */
+const LOOSE_GRIP = 0.65;
+
 export interface DriveInput {
   /** 0..1 forward pedal. */
   throttle: number;
@@ -21,95 +27,133 @@ export interface DriveInput {
   handbrake: boolean;
 }
 
-type VehicleConfig = typeof config.vehicle;
+type Car = typeof cars[CarId];
 
 export class VehiclePhysics {
   readonly body: RAPIER.RigidBody;
   readonly controller: RAPIER.DynamicRayCastVehicleController;
   readonly wheelCount = 4;
-  private readonly cfg: VehicleConfig;
+  private car: Car;
+  private mass = 0;
   private steering = 0;
-  /** Per wheel: grip multiplier and extra rolling-resistance coefficient of the surface (see setWheelSurface). */
+  private low = false;
+  /** Per wheel: whether the engine drives it. */
+  private readonly driven = [true, true, true, true];
+  private drivenCount = 4;
+  /** Per wheel: surface grip and resistance as given, and after the car's tyre factors. */
+  private readonly surfaceGrip = new Float64Array(4).fill(1);
+  private readonly surfaceResist = new Float64Array(4);
   private readonly grip = new Float64Array(4).fill(1);
   private readonly resist = new Float64Array(4);
   private resistSpeed = 10;
 
-  constructor(R: Rapier, world: RAPIER.World, cfg: VehicleConfig = config.vehicle) {
-    this.cfg = cfg;
-    const [hx, hy, hz] = cfg.halfExtents;
+  constructor(R: Rapier, world: RAPIER.World, car: Car = cars.polo) {
+    this.car = car;
     this.body = world.createRigidBody(
       R.RigidBodyDesc.dynamic()
-        .setLinearDamping(cfg.linearDamping)
-        .setAngularDamping(cfg.angularDamping)
+        .setLinearDamping(0) // air drag is applied from each car's drag area (update)
+        .setAngularDamping(config.vehicle.angularDamping)
         .setCanSleep(false)
         .setCcdEnabled(true),
     );
-    // Box inertia, with the centre of mass lowered for stability.
-    const m = cfg.mass;
-    const inertia = {
-      x: (m / 12) * (4 * hy * hy + 4 * hz * hz),
-      y: (m / 12) * (4 * hx * hx + 4 * hz * hz),
-      z: (m / 12) * (4 * hx * hx + 4 * hy * hy),
-    };
     // A rounded box: its edges glance off rocks and terrain steps instead of catching on them
     // (a sharp box edge hitting a rock gave a rolling kick that could flip a low car).
     const br = CHASSIS_ROUNDING;
-    world.createCollider(
-      R.ColliderDesc.roundCuboid(hx - br, hy - br, hz - br, br)
-        .setMassProperties(m, { x: 0, y: cfg.centreOfMassY, z: 0 }, inertia, { w: 1, x: 0, y: 0, z: 0 })
-        .setFriction(0.25)
-        .setRestitution(0),
-      this.body,
-    );
+    world.createCollider(R.ColliderDesc.roundCuboid(0.5, 0.5, 0.5, br).setFriction(0.25).setRestitution(0), this.body);
 
     const c = world.createVehicleController(this.body);
     c.indexUpAxis = 1;
     c.setIndexForwardAxis = 2;
-    const positions = [
-      [cfg.wheelX, cfg.wheelFrontZ], // front left
-      [-cfg.wheelX, cfg.wheelFrontZ], // front right
-      [cfg.wheelX, cfg.wheelRearZ], // rear left
-      [-cfg.wheelX, cfg.wheelRearZ], // rear right
-    ];
-    positions.forEach(([x, z], i) => {
-      c.addWheel({ x, y: cfg.wheelY, z }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, cfg.suspensionRestLength, cfg.wheelRadius);
-      c.setWheelSuspensionStiffness(i, cfg.suspensionStiffness);
-      c.setWheelSuspensionCompression(i, cfg.suspensionCompression);
-      c.setWheelSuspensionRelaxation(i, cfg.suspensionRelaxation);
-      c.setWheelMaxSuspensionTravel(i, cfg.maxSuspensionTravel);
-      c.setWheelMaxSuspensionForce(i, cfg.maxSuspensionForce);
-      c.setWheelFrictionSlip(i, cfg.frictionSlip);
-      c.setWheelSideFrictionStiffness(i, cfg.sideFrictionStiffness);
-    });
+    const v = config.vehicle;
+    for (let i = 0; i < 4; i++) {
+      c.addWheel({ x: 0, y: v.wheelY, z: 0 }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, v.suspensionRestLength, car.wheelRadius);
+      c.setWheelSuspensionCompression(i, v.suspensionCompression);
+      c.setWheelSuspensionRelaxation(i, v.suspensionRelaxation);
+      c.setWheelMaxSuspensionForce(i, v.maxSuspensionForce);
+      c.setWheelSideFrictionStiffness(i, v.sideFrictionStiffness);
+    }
     this.controller = c;
+    this.fitCar(car);
   }
 
-  /** Change the contact geometry in place, preserving pose, velocity and suspension state. */
-  fitCar(car: typeof cars[CarId]): void {
-    const [x, y, z] = car.halfExtents;
+  /** The car being driven. */
+  get spec(): Car {
+    return this.car;
+  }
+
+  /** Switches to another car in place, preserving pose and velocity. */
+  fitCar(car: Car): void {
+    this.car = car;
+    const [hx, , hz] = car.halfExtents;
+    const box = chassisBox(car);
     const br = CHASSIS_ROUNDING;
-    this.body.collider(0).setHalfExtents({ x: x - br, y: y - br, z: z - br });
+    const collider = this.body.collider(0);
+    collider.setHalfExtents({ x: hx - br, y: box.halfY - br, z: hz - br });
+    collider.setTranslationWrtParent({ x: 0, y: box.centreY, z: 0 });
+    // Box inertia of the body (about 1.4 m tall), centre of mass from the scaled CoG height.
+    const m = carMass(car);
+    const hy = 0.7;
+    this.mass = m;
+    collider.setMassProperties(m, { x: 0, y: centreOfMassY(car) - box.centreY, z: 0 }, {
+      x: (m / 12) * (4 * hy * hy + 4 * hz * hz),
+      y: (m / 12) * (4 * hx * hx + 4 * hz * hz),
+      z: (m / 12) * (4 * hx * hx + 4 * hy * hy),
+    }, { w: 1, x: 0, y: 0, z: 0 });
+
+    const c = this.controller;
     for (let i = 0; i < 4; i++) {
-      this.controller.setWheelRadius(i, car.wheelRadius);
-      this.controller.setWheelChassisConnectionPointCs(i, {
-        x: i % 2 === 0 ? car.wheelX : -car.wheelX, y: car.wheelY,
+      c.setWheelRadius(i, car.wheelRadius);
+      c.setWheelChassisConnectionPointCs(i, {
+        x: i % 2 === 0 ? car.wheelX : -car.wheelX, y: config.vehicle.wheelY,
         z: i < 2 ? car.wheelFrontZ : car.wheelRearZ,
       });
+      c.setWheelSuspensionStiffness(i, car.suspensionStiffness);
+      c.setWheelMaxSuspensionTravel(i, car.suspensionTravel);
+      this.driven[i] = car.drivetrain === 'fwd' ? i < 2 : car.drivetrain === 'rwd' ? i >= 2 : true;
     }
+    this.drivenCount = car.drivetrain === 'fwd' || car.drivetrain === 'rwd' ? 2 : 4;
+    if (car.lowRange <= 1) this.low = false;
+    for (let i = 0; i < 4; i++) this.applySurface(i);
+  }
+
+  /** Whether the car has a low range, and whether it is engaged. */
+  get hasLowRange(): boolean {
+    return this.car.lowRange > 1;
+  }
+
+  get lowRange(): boolean {
+    return this.low;
+  }
+
+  /** Engages or releases the low range; refused (false) without one or above lowRangeSwitchKmh. */
+  setLowRange(on: boolean): boolean {
+    if (!this.hasLowRange || Math.abs(this.forwardSpeed) * 3.6 > config.vehicle.lowRangeSwitchKmh) return false;
+    this.low = on;
+    return true;
   }
 
   /**
-   * Surface properties under wheel i. `grip` multiplies cfg.frictionSlip (Rapier's friction
-   * limit, which in practice governs cornering) and, up to 1, the brakes (Rapier's forward
-   * friction limit is far above the brake impulses, so low grip would not lengthen braking
-   * otherwise). `resist` is an extra rolling-resistance coefficient
-   * (force = resist · m·g / wheels · (1 + speed / resistSpeed)).
+   * Surface properties under wheel i. `grip` multiplies the tyre's friction limit (Rapier's
+   * frictionSlip, which governs cornering and wheelspin) and, up to 1, the brakes (Rapier's
+   * forward friction limit is far above the brake impulses, so low grip would not lengthen
+   * braking otherwise). `resist` is an extra rolling-resistance coefficient
+   * (force = resist · m·g / wheels · (1 + speed / resistSpeed)). The car's tyres change both:
+   * road tyres grip best on asphalt, off-road tyres on loose ground.
    */
   setWheelSurface(i: number, grip: number, resist: number, resistSpeed: number): void {
-    this.controller.setWheelFrictionSlip(i, this.cfg.frictionSlip * grip);
-    this.grip[i] = grip;
-    this.resist[i] = resist;
+    this.surfaceGrip[i] = grip;
+    this.surfaceResist[i] = resist;
     this.resistSpeed = resistSpeed;
+    this.applySurface(i);
+  }
+
+  private applySurface(i: number): void {
+    const car = this.car;
+    const grip = this.surfaceGrip[i];
+    const loose = Math.min(1, Math.max(0, (1 - grip) / (1 - LOOSE_GRIP)));
+    this.grip[i] = grip * (car.tyreGrip + (car.looseGrip - car.tyreGrip) * loose);
+    this.resist[i] = this.surfaceResist[i] * (1 + (car.softResist - 1) * loose);
+    this.controller.setWheelFrictionSlip(i, config.vehicle.frictionSlip * this.grip[i]);
   }
 
   /** World-space contact point of wheel i written into `target`; false if the wheel is in the air. */
@@ -142,48 +186,74 @@ export class VehiclePhysics {
     return Math.atan2(fx, -fz);
   }
 
+  /**
+   * Total drive force at the wheels (N) at speed v (m/s) with full throttle, before traction:
+   * constant at low speed (torque through first gear, or low range), then the power available
+   * (an average share of peak power while accelerating through the gears, all of it at top speed).
+   */
+  driveForce(v: number): number {
+    const car = this.car;
+    const eta = config.vehicle.drivelineEfficiency;
+    const ratio = this.low ? car.lowRange : 1;
+    const pull = (car.torqueNm * car.firstGear * ratio * eta) / car.wheelRadius;
+    const share = car.accelPower + (1 - car.accelPower) * Math.min(1, Math.abs(v) / (car.topSpeedKmh / 3.6));
+    return Math.min(pull, (car.powerKw * 1000 * eta * share) / Math.max(Math.abs(v), 0.5));
+  }
+
   /** Applies driver input and advances the vehicle controller by one fixed step. */
   update(input: DriveInput, dt: number): void {
-    const cfg = this.cfg;
+    const car = this.car;
+    const cfg = config.vehicle;
     const c = this.controller;
+    const m = this.mass;
     const v = this.forwardSpeed;
-    const vmax = cfg.maxSpeedKmh / 3.6;
+    const speed = Math.abs(v);
+    const vmax = speedLimitKmh(car, this.low) / 3.6;
     const vrev = cfg.maxReverseKmh / 3.6;
+    const wheelWeight = (m * G) / this.wheelCount;
+    // Brake impulse per wheel and step for a deceleration of 1 g.
+    const brake1g = wheelWeight * dt;
 
-    let engine = 0;
+    let engine = 0; // total drive force (N), shared by the driven wheels
     let brake = 0;
     if (input.throttle > 0) {
-      // Constant force at low speed, then constant power (the force falls as 1/speed).
-      if (v < vmax) engine = Math.min(cfg.engineForce, cfg.enginePower / (this.wheelCount * Math.max(v, 1))) * input.throttle;
-      if (v < -2) brake = cfg.brakeForce * input.throttle; // reversing fast: brake as well
+      // The governor fades the force over the last 1 m/s below the speed limit.
+      if (v < vmax) engine = this.driveForce(v) * input.throttle * Math.min(1, vmax - v);
+      if (v < -2) brake = car.brakeG * brake1g * input.throttle; // reversing fast: brake as well
     }
     if (input.brake > 0) {
-      if (v > 1) brake = Math.max(brake, cfg.brakeForce * input.brake);
-      else if (v > -vrev) engine = -cfg.reverseForce * input.brake;
+      if (v > 1) brake = Math.max(brake, car.brakeG * brake1g * input.brake);
+      else if (v > -vrev) engine = -Math.min(this.driveForce(0), cfg.reverseG * m * G) * input.brake;
     }
     if (input.throttle === 0 && input.brake === 0) {
       // Engine braking when rolling; hold the car still on slopes when (almost) stopped.
-      brake = Math.abs(v) < 4 ? cfg.holdBrakeForce : cfg.rollingBrakeForce;
+      brake = (speed < 4 ? cfg.holdBrakeG : cfg.engineBrakeG) * brake1g;
     }
 
-    const speedFactor = Math.min(1, (Math.abs(v) * 3.6) / cfg.steerFadeKmh);
+    const speedFactor = Math.min(1, (speed * 3.6) / cfg.steerFadeKmh);
     const target = input.steer * (cfg.maxSteer + (cfg.steerAtSpeed - cfg.maxSteer) * speedFactor);
     const maxDelta = cfg.steerRate * dt;
     this.steering += Math.max(-maxDelta, Math.min(maxDelta, target - this.steering));
 
-    // Rolling resistance of the surface: opposes the engine while driving, brakes while coasting
-    // (Rapier ignores a wheel's brake while it has an engine force; brakes are impulses per step).
-    const weight = (cfg.mass * -config.physics.gravity) / this.wheelCount;
-    const speed = Math.abs(v);
-    const resistScale = weight * (1 + speed / this.resistSpeed);
-    const resistDir = Math.sign(v) * Math.min(1, speed);
+    // Resistance per wheel: air drag and rolling resistance on asphalt, plus the surface's extra
+    // rolling resistance. It opposes the engine on a driven wheel and acts as a brake on the
+    // others (Rapier ignores a wheel's brake while it has an engine force; brakes are impulses).
+    const common = (0.5 * cfg.airDensity * car.dragArea * v * v + cfg.rollingResistance * m * G) / this.wheelCount;
+    const soft = wheelWeight * (1 + speed / this.resistSpeed);
+    const dir = Math.sign(v);
     for (let i = 0; i < this.wheelCount; i++) {
       const front = i < 2;
-      const resist = this.resist[i] * resistScale;
-      c.setWheelEngineForce(i, engine === 0 ? 0 : engine - resist * resistDir);
+      const resist = (common + this.resist[i] * soft) * Math.min(1, speed);
+      let drive = 0;
+      if (engine !== 0 && this.driven[i]) {
+        // Traction control: no more than the tyre can transmit on this surface.
+        const limit = cfg.tractionLimit * this.grip[i] * wheelWeight;
+        drive = Math.max(-limit, Math.min(limit, engine / this.drivenCount));
+      }
+      c.setWheelEngineForce(i, drive === 0 ? 0 : drive - resist * dir);
       c.setWheelSteering(i, front ? this.steering : 0);
-      const brakes = brake + (!front && input.handbrake ? cfg.handbrakeForce : 0);
-      c.setWheelBrake(i, brakes * Math.min(1, this.grip[i]) + resist * dt);
+      const brakes = brake + (!front && input.handbrake ? cfg.handbrakeG * brake1g : 0);
+      c.setWheelBrake(i, brakes * Math.min(1, this.grip[i]) + (drive === 0 ? resist * dt : 0));
     }
     c.updateVehicle(dt);
   }

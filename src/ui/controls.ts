@@ -17,6 +17,8 @@ export const keyboardControls: ControlEntry[] = [
   { group: 'Driving', keys: 'A D / ← →', action: 'Steer', hint: 'A/D steer' },
   { group: 'Driving', keys: 'Space', action: 'Handbrake' },
   { group: 'Driving', keys: 'F', action: 'Put the car back upright where it is' },
+  { group: 'Driving', keys: 'B', action: 'Back to the nearest road', hint: 'B road' },
+  { group: 'Driving', keys: 'L', action: 'Low range on/off (Pajero and Grand Vitara; when stopped)' },
   { group: 'Driving', keys: 'Backspace', action: 'Back to the start point' },
   { group: 'Camera', keys: 'Mouse · wheel', action: 'Look around (click the view to capture the mouse; drag works too) · zoom' },
   { group: 'Camera', keys: 'V', action: 'Next camera (chase, hood, drone)', hint: 'V camera' },
@@ -39,6 +41,8 @@ export const gamepadControls: ControlEntry[] = [
   { group: 'Gamepad', keys: 'A', action: 'Handbrake (in menus: select)' },
   { group: 'Gamepad', keys: 'B', action: 'Back (in menus)' },
   { group: 'Gamepad', keys: 'Y', action: 'Put the car back upright' },
+  { group: 'Gamepad', keys: 'Back / View', action: 'Back to the nearest road' },
+  { group: 'Gamepad', keys: 'X', action: 'Low range on/off' },
   { group: 'Gamepad', keys: 'Start', action: 'Pause menu' },
   { group: 'Gamepad', keys: 'D-pad', action: 'Move between menu items, change values' },
 ];

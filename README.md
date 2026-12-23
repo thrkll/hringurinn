@@ -26,6 +26,8 @@ is to make the whole of Iceland explorable, including the seabed.
 - Six cars (Volkswagen Polo GTI, Suzuki Grand Vitara, Volvo 850 Estate, Dacia Duster, Tesla
   Model S Plaid, Mitsubishi Pajero) on Rapier's ray-cast vehicle
   controller, driving on heightfield colliders built from the same elevation data as the visible terrain.
+  Each car drives from its own real figures (`src/cars/`): power, torque, weight, drivetrain,
+  top speed, ground clearance, tyres and low range.
 - Chase (mouse orbit and zoom), hood and drone cameras, a photo mode, an optional free camera, a minimal HUD (speed, elevation, latitude/longitude, road and surface)
   and a developer overlay with performance figures.
 - An offline Python pipeline (Rasterio/GDAL) that turns any GeoTIFF DEM, plus an optional
@@ -50,8 +52,10 @@ draws roads; −1 = no roads), `volume` (master volume, 0–1) and `mute=1`.
 ### Menu and settings
 
 Choose **Cars** at the start or while paused to switch vehicles. The game remembers your choice
-in this browser. Switching preserves position and velocity. Each car has its own wheel placement,
-tyre size and collision box. All three share the same engine and suspension tuning.
+in this browser. Switching preserves position and velocity. Each car has its own file in
+`src/cars/` with the real figures and their sources (estimates are marked), and the selector's
+speed, acceleration, handling and off-road ratings are computed from them. The Pajero and the
+Grand Vitara have a low range (L, when stopped).
 
 The game opens on a start menu while the terrain streams in behind it: **Drive** (or W / ↑)
 starts, **Esc** pauses (the simulation stops; also when the tab is hidden). **Settings** are saved in
@@ -71,6 +75,8 @@ in step with it.
 | S / ↓ | Brake, then reverse |
 | A D / ← → | Steer |
 | Space | Handbrake |
+| B | Back to the nearest road (also in the pause menu) |
+| L | Low range on/off (Pajero, Grand Vitara; when stopped) |
 | Backspace | Back to the spawn point |
 | F | Put the vehicle back upright where it is |
 | R | Radio: on, next station, off after the last (Shift+R: off) |
@@ -98,7 +104,7 @@ between items and changes values, A selects, B goes back.
 | `view` | View distance in metres | from the preset (Medium: `12000`) |
 | `lod` | LOD split factor (lower is faster and coarser) | from the preset (Medium: `1.0`) |
 | `dpr` | Maximum device pixel ratio | from the preset (Medium: `1.25`) |
-| `vmax` | Maximum vehicle speed in km/h | `220` |
+| `vmax` | Speed limit in km/h on top of each car's own top speed | `400` |
 | `roadlod` | Coarsest tile level that draws roads (−1 = none) | from the preset (Medium: `2`) |
 
 URL parameters override the saved settings for that visit without changing them.

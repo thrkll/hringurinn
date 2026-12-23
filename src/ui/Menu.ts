@@ -6,6 +6,7 @@
  * `mode` is 'title' (start menu), 'pause' or null (closed). The app reads it every frame.
  */
 import { cars, type CarId } from '../config.ts';
+import { carRatings, type Ratings } from '../cars/ratings.ts';
 import type { TerrainManifest } from '../terrain/manifest.ts';
 import { gamepadControls, keyboardControls, type ControlEntry } from './controls.ts';
 import { assetCredits, softwareCredits, type Credit } from './credits.ts';
@@ -13,6 +14,9 @@ import type { Settings, SettingsStore } from './settings.ts';
 
 export type MenuMode = 'title' | 'pause';
 type Screen = 'main' | 'cars' | 'settings' | 'controls' | 'credits';
+
+const DRIVE = { fwd: 'front-wheel drive', rwd: 'rear-wheel drive', awd: 'all-wheel drive', '4x4': '4x4 with low range' };
+const RATING_NAMES: [keyof Ratings, string][] = [['speed', 'Speed'], ['acceleration', 'Acceleration'], ['handling', 'Handling'], ['offroad', 'Off-road']];
 
 interface Option {
   key: keyof Settings;
@@ -103,6 +107,8 @@ export class Menu {
   onSettings: () => void = () => {};
 
   onCar?: (id: CarId) => Promise<void>;
+  /** Pause menu: put the car back on the nearest road. */
+  onRoadReset?: () => void;
   private loadingCar: CarId | null = null;
   private screen: Screen = 'main';
   private readonly root = document.getElementById('menu')!;
@@ -276,6 +282,7 @@ export class Menu {
       const pause = this.mode === 'pause';
       items.push(
         this.button(pause ? 'Resume' : 'Drive', () => this.drive(), 'primary'),
+        ...(pause ? [this.button('Back to the road', () => { this.onRoadReset?.(); this.drive(); })] : []),
         this.button('Cars', () => this.show('cars')),
         this.button('Settings', () => this.show('settings')),
         this.button('Controls', () => this.show('controls')),
@@ -325,8 +332,19 @@ export class Menu {
       const image = el('img');
       image.src = `${import.meta.env.BASE_URL}models/${id}.webp`;
       image.alt = '';
-      const label = el('span', '', car.name);
-      label.append(el('small', '', car.year));
+      const label = el('span', 'car-label', car.name);
+      label.append(el('small', '', `${car.year} \u00b7 ${Math.round(car.powerKw * 1.341)} hp \u00b7 ${DRIVE[car.drivetrain]}`));
+      const ratings = carRatings(car);
+      const bars = el('span', 'car-ratings');
+      for (const [key, text] of RATING_NAMES) {
+        const row = el('span', 'car-rating', text);
+        const bar = el('i');
+        bar.style.setProperty('--v', String(ratings[key] / 10));
+        row.append(bar);
+        bars.append(row);
+      }
+      bars.setAttribute('aria-label', RATING_NAMES.map(([k, t]) => `${t} ${ratings[k]} of 10`).join(', '));
+      label.append(bars);
       button.append(image, label);
       if (selected) button.append(el('span', 'car-selected', 'Selected'));
       parent.append(button);

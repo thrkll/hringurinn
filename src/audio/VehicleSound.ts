@@ -58,6 +58,10 @@ export class VehicleSound {
   private category = new Int8Array(0);
   private readonly share = new Float64Array(3);
   private load = 0;
+  /** Electric car: no combustion engine; a quiet motor whine rising with speed instead. */
+  electric = false;
+  private readonly whine: OscillatorNode;
+  private readonly whineGain: GainNode;
 
   constructor(ctx: AudioContext, buses: VehicleSoundBuses, buffers: VehicleSoundBuffers) {
     this.ctx = ctx;
@@ -87,6 +91,11 @@ export class VehicleSound {
     this.intakeGain = gain(0, this.engineGain);
     this.intakeFilter = filter('bandpass', 600, 1.4, this.intakeGain);
     loopSource(ctx, buffers.white, 0).connect(this.intakeFilter);
+    this.whineGain = gain(0, buses.engine);
+    this.whine = ctx.createOscillator();
+    this.whine.type = 'triangle';
+    this.whine.connect(filter('lowpass', 2500, 0.7, this.whineGain));
+    this.whine.start();
 
 
     // ---- tyres ----
@@ -164,9 +173,13 @@ export class VehicleSound {
       if (weight > 0) loop.source.playbackRate.setTargetAtTime(rpm / pitch, t, 0.025);
     }
     this.engineFilter.frequency.setTargetAtTime(Math.min(9000, 160 + f * (2.5 + 7 * l)), t, 0.05);
-    this.engineGain.gain.setTargetAtTime((0.3 + 0.7 * l) * (0.55 + 0.45 * rpmFraction), t, 0.06);
+    const combustion = this.electric ? 0 : 1;
+    this.engineGain.gain.setTargetAtTime(combustion * (0.3 + 0.7 * l) * (0.55 + 0.45 * rpmFraction), t, 0.06);
     this.intakeFilter.frequency.setTargetAtTime(Math.min(6000, 300 + f * 5), t, 0.05);
     this.intakeGain.gain.setTargetAtTime(0.08 * l * (0.3 + rpmFraction), t, 0.08);
+    // The motor whine follows the motor speed (fixed gear: proportional to road speed).
+    this.whine.frequency.setTargetAtTime(90 + 22 * s, t, 0.05);
+    this.whineGain.gain.setTargetAtTime(this.electric ? 0.03 * (0.25 + 0.75 * l) * Math.min(1, s / 4) : 0, t, 0.08);
 
     // Tyres: share of wheels on each kind of surface (wheels in the air make no sound).
     const sh = this.share;
@@ -192,6 +205,7 @@ export class VehicleSound {
   silence(): void {
     const t = this.ctx.currentTime;
     this.engineGain.gain.setTargetAtTime(0, t, 0.2);
+    this.whineGain.gain.setTargetAtTime(0, t, 0.2);
     for (const g of this.tyreGain) g.gain.setTargetAtTime(0, t, 0.1);
     this.windGain.gain.setTargetAtTime(0, t, 0.2);
   }

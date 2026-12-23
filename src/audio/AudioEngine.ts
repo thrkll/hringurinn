@@ -60,6 +60,7 @@ export class AudioEngine {
       return;
     }
     this.vehicleActive = true;
+    vs.electric = vehicle.spec.motor === 'electric';
     const speed = vehicle.forwardSpeed;
     // The brake pedal reverses once (nearly) stopped: then it is the throttle.
     const load = speed < 0.5 && drive.brake > 0 && drive.throttle === 0 ? drive.brake : drive.throttle;

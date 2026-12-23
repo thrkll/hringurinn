@@ -95,6 +95,7 @@ export class App {
       app.initPhysics(R);
     });
     ready.catch((err) => app.fatal(err));
+    menu.onRoadReset = () => app.resetToRoad();
     menu.onCar = async (id) => {
       await ready;
       await app.switchCar(id);
@@ -406,6 +407,33 @@ export class App {
     this.hud.notice('Back on the road');
   }
 
+  /** Puts the car on the nearest road, facing along it (the way closest to its heading). */
+  resetToRoad(): void {
+    if (!this.vehicle) return;
+    const roads = this.roads;
+    const p = this.currPos;
+    for (const radius of roads ? config.vehicle.roadResetRadii : []) {
+      if (!roads!.nearest(p.x, p.z, radius)) continue;
+      let heading = roads!.nearHeading;
+      const diff = Math.abs(((this.vehicle.heading - heading + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+      if (diff > Math.PI / 2) heading += Math.PI;
+      this.placeVehicle(roads!.nearX, roads!.nearZ, heading);
+      this.hud.notice(roads!.roadName ? `Back on the road: ${roads!.roadName}` : 'Back on the road');
+      return;
+    }
+    const r = this.lastRoad.valid ? this.lastRoad : this.spawn;
+    this.placeVehicle(r.x, r.z, r.heading);
+    this.hud.notice('Back on the road');
+  }
+
+  private toggleLowRange(): void {
+    const v = this.vehicle;
+    if (!v) return;
+    if (!v.hasLowRange) this.hud.notice(`The ${v.spec.name} has no low range`);
+    else if (!v.setLowRange(!v.lowRange)) this.hud.notice(`Stop to change range (below ${config.vehicle.lowRangeSwitchKmh} km/h)`);
+    else this.hud.notice(v.lowRange ? 'Low range on' : 'Low range off', 1.6);
+  }
+
   private handleKeys(): void {
     const i = this.input;
     if (i.wasPressed('F3') || i.wasPressed('Backquote')) this.hud.toggleDev();
@@ -426,6 +454,8 @@ export class App {
     }
     if (this.state !== 'driving') return;
     if (i.wasPressed('Backspace')) this.placeVehicle(this.spawn.x, this.spawn.z, this.spawn.heading);
+    if (i.wasPressed('KeyB') || i.padPressed(PAD.BACK)) this.resetToRoad();
+    if (i.wasPressed('KeyL') || i.padPressed(PAD.X)) this.toggleLowRange();
     if (i.wasPressed('KeyF') || i.padPressed(PAD.Y)) this.placeVehicle(this.currPos.x, this.currPos.z, this.vehicle!.heading);
     if (i.wasPressed('KeyC')) {
       if (this.free.enabled) {
