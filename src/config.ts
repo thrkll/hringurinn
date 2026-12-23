@@ -554,6 +554,37 @@ export const config = {
     jumpGrace: 6,
   },
 
+  /**
+   * Christmas mode (Settings; also switches to winter): a fir tree tied to the roof of every car,
+   * far too big for it. The tree is built in metres (src/vehicle/ChristmasTree.ts), then scaled
+   * to each car: `length` × its body length, `width` × its body width.
+   */
+  christmas: {
+    /** Tree length as a multiple of the car's body length, and width as one of its width. */
+    length: 1.25,
+    width: 0.95,
+    /** How far the trunk's cut end reaches ahead of the front of the roof (m). */
+    frontOverhang: 0.35,
+    tree: {
+      length: 5, // m, cut end to tip
+      radius: 0.8, // m, the widest branches
+      squash: 0.78, // height / width of the cross-section (pressed flat by the ropes)
+      bareTrunk: 0.3, // m of trunk in front of the lowest branches
+      trunkRadius: 0.07,
+      tiers: 9,
+      branches: 11, // branch tips around each tier
+      ropes: [0.12, 0.4, 0.68], // rope bands, as a share of the foliage length from its front
+      ropeThickness: 0.022,
+      green: 0x2b5e33,
+      greenDark: 0x1c4426,
+      snow: 0xe6eef2,
+      snowAmount: 0.35,
+      bark: 0x5a3d24,
+      cutWood: 0xd2ad74,
+      rope: 0xb9a27a,
+    },
+  },
+
   /** Particles thrown up by the wheels (src/render/CarEffects.ts): surfaces that make dust or dark grit. */
   effects: {
     dust: ['gravel', 'track', 'sand', 'riverbed', 'shore', 'geothermal'],

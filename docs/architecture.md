@@ -286,6 +286,12 @@ chassis inertia, so it is the same for every car) plus a yaw-only damping, so th
 `CarHealth` ends an impact once it has taken away all the car's speed, so a car wedged against a
 wall still takes its damage.
 
+**Christmas mode.** `settings.christmas` puts an oversized fir on every car's roof
+(`src/vehicle/ChristmasTree.ts`): cones with ragged rims, a trunk stub and rope bands, merged into
+one vertex-coloured geometry shared by all cars (one draw call), sized from `config.christmas` and
+placed by `VehicleView.measureRoof` (a height profile along the middle line, so spoilers and roof
+boxes are ignored). Turning it on sets the season to winter. The tree has no collider.
+
 **Car colours.** `config.carPaints` lists the palette; `settings.paints` keeps a palette id per
 car. `VehicleView.setPaint` changes the `paint` group's material colour; for a car whose paint is
 in its texture (`CarSpec.paintInTexture`, the Duster), a small patch of `map_fragment` moves texels

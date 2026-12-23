@@ -100,6 +100,7 @@ const OPTIONS: Option[] = [
   { key: 'timeOfDay', label: ['Time of day (T)', 'Tími dags (T)'], section: WORLD, type: 'select', choices: TIME_CHOICES },
   { key: 'weather', label: ['Weather (Y)', 'Veður (Y)'], section: WORLD, type: 'select', choices: WEATHER_CHOICES },
   { key: 'season', label: ['Season (U)', 'Árstíð (U)'], section: WORLD, type: 'select', choices: SEASON_CHOICES },
+  { key: 'christmas', label: ['Christmas mode: a tree on the roof, and winter', 'Jólahamur: jólatré á þakinu, og vetur'], section: WORLD, type: 'toggle' },
   {
     key: 'language',
     label: ['Language', 'Tungumál'],

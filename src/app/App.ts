@@ -153,6 +153,7 @@ export class App {
     const ready = Promise.all([rapier, app.view.load(initial)]).then(([R]) => {
       app.garage.set(initial, app.view);
       app.view.setPaint(app.paintColour(initial));
+      app.view.setChristmas(settings.values.christmas);
       app.initPhysics(R);
     });
     ready.catch((err) => app.fatal(err));
@@ -288,6 +289,7 @@ export class App {
       next = new VehicleView();
       await next.load(id);
       next.setPaint(this.paintColour(id));
+      next.setChristmas(this.settings.values.christmas);
       this.garage.set(id, next);
     }
     if (next === this.view) return;
@@ -969,6 +971,9 @@ export class App {
   // ---- settings ----------------------------------------------------------------------------
 
   /** Applies the player settings without a reload (at start, from the menu and from Auto). */
+  /** Christmas mode as last applied (null before the first time). */
+  private christmas: boolean | null = null;
+
   private applySettings(): void {
     const v = this.settings.values;
     this.terrain.renderDistance = config.render.renderDistance = v.view;
@@ -991,6 +996,15 @@ export class App {
     if (this.minimap) this.updatePicking();
     const time = config.sky.timeParam ?? v.timeOfDay;
     const weather = (config.sky.weatherParam ?? v.weather) as Weather;
+    if (v.christmas !== this.christmas) {
+      // Turning Christmas mode on brings winter (the season can still be changed afterwards).
+      if (v.christmas && this.christmas !== null) {
+        this.settings.set('season', 'winter');
+        config.sky.seasonParam = null;
+      }
+      this.christmas = v.christmas;
+      for (const view of this.garage.values()) view.setChristmas(v.christmas);
+    }
     const season = (config.sky.seasonParam ?? v.season) as Season;
     this.sky.set(time === 'auto' ? 'auto' : Number(time), weathers.includes(weather) ? weather : 'clear', seasons.includes(season) ? season : 'summer');
     this.menu.refresh();

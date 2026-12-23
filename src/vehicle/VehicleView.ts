@@ -5,6 +5,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { cars, config, type CarId } from '../config.ts';
 import { restWheelY } from '../cars/derived.ts';
 import type { VehiclePhysics } from './VehiclePhysics.ts';
+import { christmasTreeGeometry } from './ChristmasTree.ts';
 
 /** Shared by the textured parts of a car whose colour is in its texture (CarSpec.paintInTexture). */
 interface TexturePaint {
@@ -156,10 +157,66 @@ export class VehicleView {
       (part.name.startsWith('wheel') ? this.spin : this.wheels)[i].add(mesh);
     }
     this.addUnderbody(body, v);
+    this.measureRoof(body);
     this.root.traverse((o) => {
       const m = (o as THREE.Mesh).material;
       if (m) for (const x of Array.isArray(m) ? m : [m]) patchCarSun(x);
     });
+  }
+
+  /** Body size and roof (root frame), for the Christmas tree. */
+  private readonly bodyBox = new THREE.Box3();
+  private roofY = 0;
+  private roofFront = 0;
+  private tree: THREE.Mesh | null = null;
+
+  /**
+   * The body's bounds and roof, from a height profile along the middle line: the roof top is the
+   * highest point over the middle of the car (not a spoiler or a roof box at the back), its front
+   * the frontmost point within 15 cm of that.
+   */
+  private measureRoof(body: THREE.Group): void {
+    this.root.updateMatrixWorld(true);
+    const box = this.bodyBox.setFromObject(body);
+    const bin = 0.1;
+    const profile = new Float32Array(Math.ceil((box.max.z - box.min.z) / bin) + 1).fill(-Infinity);
+    const p = new THREE.Vector3();
+    body.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const pos = o.geometry.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        p.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+        if (Math.abs(p.x) > 0.35) continue; // the middle line, not rails or mirrors
+        const k = Math.round((p.z - box.min.z) / bin);
+        profile[k] = Math.max(profile[k], p.y);
+      }
+    });
+    let top = -Infinity;
+    for (let k = Math.round(profile.length * 0.2); k < Math.round(profile.length * 0.65); k++) top = Math.max(top, profile[k]);
+    let front = profile.length - 1;
+    while (front > 0 && !(profile[front] > top - 0.15)) front--;
+    this.roofY = Number.isFinite(top) ? top : box.max.y;
+    this.roofFront = box.min.z + front * bin;
+  }
+
+  /** Christmas mode: the tree on the roof (made on first use). */
+  setChristmas(on: boolean): void {
+    if (!on && !this.tree) return;
+    if (!this.tree) {
+      const c = config.christmas;
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+      patchCarSun(material);
+      const tree = (this.tree = new THREE.Mesh(christmasTreeGeometry(), material));
+      tree.name = 'christmasTree';
+      const size = this.bodyBox.getSize(new THREE.Vector3());
+      const across = (c.width * size.x) / (2 * c.tree.radius);
+      tree.scale.set(across, across, (c.length * size.z) / c.tree.length);
+      tree.position.set(0, this.roofY - 0.03, this.roofFront + c.frontOverhang);
+      this.root.add(tree);
+      material.userData.colour = 0xffffff; // what setCharred restores
+      if (this.charred) material.color.setHex(0x1c1a18);
+    }
+    this.tree.visible = on;
   }
 
   /** Closes the body from below between the wheels (see config.vehicle.underbody). */

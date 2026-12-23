@@ -39,6 +39,8 @@ export interface Settings {
   weather: string;
   /** 'summer' or 'winter' (SkyController). */
   season: string;
+  /** Christmas mode: a tree on the roof; turning it on also sets the season to winter. */
+  christmas: boolean;
   invertY: boolean;
   /** Cheats: Alt jumps, a click on the large map moves the car there. */
   cheats: boolean;
@@ -61,7 +63,7 @@ const radioMix = config.audio.volume.radio;
 
 function defaults(): Settings {
   const start = config.ui.auto.start;
-  return { car: 'polo', paints: {}, language: 'is', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, timeOfDay: 'auto', weather: 'clear', season: 'summer', invertY: false, cheats: false,
+  return { car: 'polo', paints: {}, language: 'is', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, timeOfDay: 'auto', weather: 'clear', season: 'summer', christmas: false, invertY: false, cheats: false,
     mouseSensitivity: 1, volume: config.audio.volume.master, effectsVolume: 1, radioVolume: 1 };
 }
 
