@@ -24,10 +24,10 @@
   "tile_cells": 128,
   "levels": 5,
   "spawn_lonlat": [
-    -21.42671,
-    64.03044
+    -21.9223,
+    64.1470
   ],
-  "spawn_heading_deg": 129,
+  "spawn_heading_deg": 100,
   "landcover": "landcover/vistgerdir.json",
   "roads": "roads/vegagerdin.json",
   "streets": "roads/osm-streets.json",
