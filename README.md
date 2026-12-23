@@ -105,7 +105,8 @@ in step with it.
 | N | Sound on/off |
 | Mouse / wheel | Click Drive or the view once to look around freely. Scroll to zoom. Drag if pointer lock is unavailable. |
 | V | Next camera: chase, hood, drone |
-| M | Map on/off |
+| M | Map: small, large, off |
+| Alt | Jump high (with **Cheats** on in Settings; then a click on the large map also takes the car there) |
 | T | Time of day: next |
 | Y | Weather: next (clear, cloudy, fog, rain, snow) |
 | P | Photo mode (hides the HUD); K or Enter saves a PNG |
@@ -143,6 +144,11 @@ npm run build        # type-checks, then writes dist/
 node scripts/check-cars.mjs  # test switching and driving all three cars in dist/
 npm run preview      # serves dist/ locally
 ```
+
+**GitHub Pages:** `.github/workflows/pages.yml` tests, builds and publishes `dist/` on every push
+to `main` (Settings → Pages → Source: GitHub Actions). `public/CNAME` sets the custom domain
+(`hringurinn.thorkell.lv`), so the DNS needs a CNAME record from `hringurinn` to
+`<github-user>.github.io`.
 
 `dist/` is a self-contained static site with relative paths, so it can be served from any
 directory of any ordinary web server (for example nginx, GitHub Pages, S3, or

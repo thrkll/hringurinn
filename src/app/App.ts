@@ -76,6 +76,12 @@ export class App {
   private readonly prevRot = new THREE.Quaternion();
   private readonly currRot = new THREE.Quaternion();
   private readonly vehiclePos = new THREE.Vector3();
+  /** Streaming focus: the camera moved ahead along the smoothed vehicle velocity (config.terrain.lookahead*). */
+  private readonly focusAhead = new THREE.Vector3();
+  private readonly lastVehiclePos = new THREE.Vector3();
+  private readonly smoothVel = new THREE.Vector3();
+  /** The cover over the view while the ground streams in (at start and after a jump). */
+  private readonly fade = { el: document.getElementById('fade'), covering: true, until: 0 };
   // Driving surfaces: per-wheel surface index and the blended grip and rolling resistance.
   private readonly roads: RoadNetwork | null;
   private readonly scatter: GroundScatter;
@@ -106,8 +112,10 @@ export class App {
   private readonly bay = new THREE.Vector3();
   private chassis = -1;
   private readonly onContact = (h1: number, h2: number, force: number): void => {
-    if (this.vehicle && (h1 === this.chassis || h2 === this.chassis)) this.health.contact(force, config.physics.timestep, this.vehicle.massKg);
+    if (this.vehicle && this.jumpGrace <= 0 && (h1 === this.chassis || h2 === this.chassis)) this.health.contact(force, config.physics.timestep, this.vehicle.massKg);
   };
+  /** Seconds left without crash damage after a cheat jump. */
+  private jumpGrace = 0;
   private underwater = 0;
   /** Time of day and weather. */
   private readonly sky: SkyController;
@@ -137,6 +145,7 @@ export class App {
     const rapier = loadRapier(); // in parallel with the manifest
     const manifest = await loadManifest(baseUrl);
     const app = new App(canvas, new TileIndex(manifest, baseUrl), menu, settings);
+    app.coverGround(); // in the sky's colour until the ground near the car is drawn
     const initial = settings.values.car;
     const ready = Promise.all([rapier, app.view.load(initial)]).then(([R]) => {
       app.garage.set(initial, app.view);
@@ -190,6 +199,7 @@ export class App {
     menu.setPlaces(() => this.places.list());
     this.minimap = new Minimap(m.landcover?.materials ?? [], (x, z) => this.surfaces.materialAt(x, z), (x, z) => this.terrain.sampler.heightAt(x, z), this.roads, this.places);
     this.minimap.setVisible(settings.values.showMap);
+    this.minimap.onPick = (x, z) => this.jumpTo(x, z);
     this.water = new WaterModel(this.surfaces, (x, z) => this.terrain.sampler.heightAt(x, z), m.seaLevel, m.landcover?.materials ?? []);
     this.bounds = m.grid.bounds;
     this.buildings = new Buildings(index, this.geo, this.terrain.sampler, this.env.atmosphere);
@@ -354,6 +364,7 @@ export class App {
     requestAnimationFrame((t) => this.frame(t));
     const dt = this.last ? Math.min((now - this.last) / 1000, 0.1) : 1 / 60;
     this.last = now;
+    if (this.jumpGrace > 0) this.jumpGrace -= dt;
     this.perf.frame(dt);
     this.perf.beginCpu();
     this.input.pollGamepad();
@@ -369,9 +380,11 @@ export class App {
     if (this.free.enabled) this.free.update();
     else if (this.state === 'driving') this.chase.update(dt, this.vehiclePos, this.view.root.quaternion, this.vehicle!.heading, this.vehicle!.forwardSpeed, this.drive.steer);
 
-    this.terrain.update(dt, this.env.camera.position);
-    this.scatter.update(dt, this.env.camera.position, this.state === 'driving' ? this.vehiclePos : null);
-    this.buildings.update(dt, this.env.camera.position, this.state === 'driving' ? this.vehiclePos : null);
+    const focusAhead = this.updateFocus(dt);
+    this.terrain.update(dt, focusAhead);
+    this.scatter.update(dt, focusAhead, this.state === 'driving' ? this.vehiclePos : null);
+    this.buildings.update(dt, focusAhead, this.state === 'driving' ? this.vehiclePos : null);
+    this.updateFade(now);
     this.env.render();
     this.photo.afterRender(this.env.renderer.domElement); // same frame as the render
     this.perf.afterRender(this.env.renderer);
@@ -441,6 +454,59 @@ export class App {
       this.physics!.step();
     }
     return false;
+  }
+
+  /** Covers the view (haze colour) until the ground around the car has loaded: start, jumps. */
+  coverGround(): void {
+    const f = this.fade;
+    if (!f.el) return;
+    f.el.style.background = `#${(this.env.scene.background as THREE.Color).getHexString(THREE.SRGBColorSpace)}`;
+    f.el.style.transition = 'none';
+    f.el.classList.remove('clear');
+    void f.el.offsetWidth; // apply at once, then fade out with the transition
+    f.el.style.transition = '';
+    f.covering = true;
+    f.until = 0;
+  }
+
+  /** Fades the cover out once no terrain is loading near the car (at most 4 s after driving starts). */
+  private updateFade(now: number): void {
+    const f = this.fade;
+    if (!f.covering || this.state !== 'driving' || this.paused) return;
+    if (!f.until) f.until = now + 4000;
+    const s = this.terrain.stats(); // allocates, but only for these few seconds
+    if ((s.loading === 0 && s.queued === 0) || now > f.until) {
+      f.el?.classList.add('clear');
+      f.covering = false;
+    }
+  }
+
+  /** The camera, moved ahead along the car's smoothed velocity when driving fast. */
+  private updateFocus(dt: number): THREE.Vector3 {
+    const cam = this.env.camera.position;
+    const out = this.focusAhead.copy(cam);
+    if (this.state !== 'driving' || this.free.enabled || dt <= 0) {
+      this.smoothVel.set(0, 0, 0);
+      return out;
+    }
+    const p = this.vehiclePos;
+    const dx = p.x - this.lastVehiclePos.x, dz = p.z - this.lastVehiclePos.z;
+    this.lastVehiclePos.copy(p);
+    if (dx * dx + dz * dz > 50 * 50) { // teleport or re-centred origin
+      this.smoothVel.set(0, 0, 0);
+      return out;
+    }
+    const k = Math.min(1, dt * 2); // about half a second of smoothing
+    this.smoothVel.x += (dx / dt - this.smoothVel.x) * k;
+    this.smoothVel.z += (dz / dt - this.smoothVel.z) * k;
+    const t = config.terrain;
+    const len = Math.hypot(this.smoothVel.x, this.smoothVel.z) * t.lookaheadSeconds;
+    if (len > 1) {
+      const s = Math.min(len, t.lookaheadMax) / len * t.lookaheadSeconds;
+      out.x += this.smoothVel.x * s;
+      out.z += this.smoothVel.z * s;
+    }
+    return out;
   }
 
   private updateVehicle(dt: number): void {
@@ -735,6 +801,32 @@ export class App {
   }
 
   /** Puts the car on the nearest road, facing along it (the way closest to its heading). */
+  /** With cheats on and the large map open, the mouse is free for picking a place on it. */
+  private updatePicking(): void {
+    const on = this.settings.values.cheats && this.minimap.isLarge && this.minimap.shown;
+    this.minimap.setPicking(on);
+    if (on) this.chase.input.releaseLock();
+  }
+
+  /** Cheat: moves the car to scene (x, z), onto the nearest road within 300 m if there is one. */
+  private jumpTo(x: number, z: number): void {
+    if (!this.vehicle || this.state !== 'driving') return;
+    let heading = this.vehicle.heading;
+    const roads = this.roads;
+    if (roads) roads.update(x, z);
+    if (roads?.nearest(x, z, 300)) {
+      heading = roads.nearHeading;
+      const lane = this.laneOffset(roads.roadClass);
+      x = roads.nearX + lane * Math.cos(heading);
+      z = roads.nearZ + lane * Math.sin(heading);
+    }
+    this.minimap.setLarge(false);
+    this.updatePicking();
+    this.coverGround();
+    this.placeVehicle(x, z, heading);
+    this.repair();
+  }
+
   resetToRoad(): void {
     if (!this.vehicle) return;
     const roads = this.roads;
@@ -808,9 +900,19 @@ export class App {
     if (i.wasPressed('KeyT')) this.cycleWorld('timeOfDay', TIME_CHOICES);
     if (i.wasPressed('KeyY')) this.cycleWorld('weather', WEATHER_CHOICES);
     if (i.wasPressed('KeyM')) {
-      this.settings.set('showMap', !this.settings.values.showMap);
-      this.minimap.setVisible(this.settings.values.showMap);
-      this.menu.refresh();
+      // Small map, large map, off.
+      if (this.settings.values.showMap && !this.minimap.isLarge) this.minimap.setLarge(true);
+      else {
+        this.minimap.setLarge(false);
+        this.settings.set('showMap', !this.settings.values.showMap);
+        this.minimap.setVisible(this.settings.values.showMap);
+        this.menu.refresh();
+      }
+      this.updatePicking();
+    }
+    if ((i.wasPressed('AltLeft') || i.wasPressed('AltRight')) && this.settings.values.cheats && this.vehicle && this.state === 'driving' && !this.paused && !this.menu.isOpen) {
+      this.vehicle.jump(config.cheats.jumpSpeed);
+      this.jumpGrace = config.cheats.jumpGrace;
     }
     if (i.wasPressed('KeyV')) {
       if (this.free.enabled) {
@@ -872,6 +974,7 @@ export class App {
     this.hud.units = v.units;
     document.body.classList.toggle('hud-off', !v.showHud);
     this.minimap?.setVisible(v.showMap); // undefined during the constructor's first call
+    if (this.minimap) this.updatePicking();
     const time = config.sky.timeParam ?? v.timeOfDay;
     const weather = (config.sky.weatherParam ?? v.weather) as Weather;
     this.sky.set(time === 'auto' ? 'auto' : Number(time), weathers.includes(weather) ? weather : 'clear');

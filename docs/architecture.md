@@ -255,6 +255,17 @@ markup and calls the `onLanguage` listeners (the menu re-renders, the HUD rebuil
 line). Texts read at the moment they are shown (notices, the place card) need no listener. Names
 from the data (places, roads, licensor credits in the manifest) are shown as they are.
 
+**Loading cover and look-ahead.** `#fade` covers the view in the sky's colour until no terrain
+tile is loading or queued (at most 4 s after driving starts), then fades out; a jump covers it
+again. Terrain, scatter and buildings are chosen around the camera moved ahead along the car's
+smoothed velocity (`config.terrain.lookaheadSeconds`, at most `lookaheadMax` m), so they load
+before a fast car arrives; rocks and trees grow in over the outer fifth of their drawing radius.
+
+**Large map and cheats.** M cycles the map: small, large (7 km radius; land cover where it is
+loaded, plain land or sea by the coarse height elsewhere), off. With `settings.cheats`, Alt adds
+`config.cheats.jumpSpeed` upwards (no crash damage for `jumpGrace` s) and a click on the large map
+moves the car there (onto a road within 300 m when one is loaded), behind the loading cover.
+
 **Car colours.** `config.carPaints` lists the palette; `settings.paints` keeps a palette id per
 car. `VehicleView.setPaint` changes the `paint` group's material colour; for a car whose paint is
 in its texture (`CarSpec.paintInTexture`, the Duster), a small patch of `map_fragment` moves texels

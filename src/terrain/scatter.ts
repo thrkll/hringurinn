@@ -39,9 +39,13 @@ export interface RockRule {
   bury?: number;
 }
 
-/** Per-material tree rule: trees per m², height range (m), share of spruce (planted). */
+/**
+ * Per-material tree rule: trees per m² near buildings (gardens, farms, summer houses) and away
+ * from them (`wild`), height range (m), share of spruce (planted).
+ */
 export interface TreeRule {
   density: number;
+  wild: number;
   height: readonly [number, number];
   spruce: number;
 }
@@ -53,6 +57,8 @@ export interface TreeConfig {
   slopeMax: number;
   cluster: number;
   roadMargin: number;
+  /** Within this distance (m) of a building, the rule's `density` applies; elsewhere `wild`. */
+  settlement: number;
   rules: Record<string, TreeRule>;
 }
 
@@ -86,6 +92,8 @@ export interface ScatterGround {
   height(gx: number, gz: number): number | null;
   /** Whether (gx, gz) is on or within `margin` metres of a road. */
   onRoad(gx: number, gz: number, margin: number): boolean;
+  /** Whether a building is within `radius` metres of (gx, gz) (none: no settlement trees). */
+  nearBuilding?(gx: number, gz: number, radius: number): boolean;
 }
 
 /** 32-bit integer hash of a cell and a salt (a small, well-mixed variant of PCG / xxHash). */
@@ -189,9 +197,11 @@ function scatterTrees(cx: number, cz: number, cfg: ScatterConfig, ground: Scatte
       const name = ground.material(gx + (rand(ix, iz, 103) - 0.5) * cfg.jitter, gz + (rand(ix, iz, 104) - 0.5) * cfg.jitter);
       if (name === null) return -1;
       const rule = t.rules[name];
-      if (!rule || rule.density <= 0) continue;
+      if (!rule || (rule.density <= 0 && rule.wild <= 0)) continue;
       const v = valueNoise(gx / t.cluster, gz / t.cluster, 112);
-      if (rand(ix, iz, 105) >= rule.density * 3 * v * v * cell * cell) continue;
+      // u < wild: a tree anywhere; wild <= u < density: only near a building.
+      const u = rand(ix, iz, 105) / (3 * v * v * cell * cell);
+      if (u >= rule.wild && (u >= rule.density || !ground.nearBuilding?.(gx, gz, t.settlement))) continue;
       const h = ground.height(gx, gz);
       const hx = ground.height(gx + step, gz);
       const hz = ground.height(gx, gz + step);

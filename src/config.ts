@@ -69,6 +69,13 @@ export const config = {
      *  axis) from the scene origin, onto its position rounded to recentreStep metres. */
     recentreDistance: 4000,
     recentreStep: 1000,
+    /**
+     * Streaming looks ahead when driving fast: terrain, rocks, trees and buildings are chosen
+     * around a point this many seconds ahead of the camera along the car's velocity (at most
+     * lookaheadMax m), so they load before the car gets there.
+     */
+    lookaheadSeconds: 2.5,
+    lookaheadMax: 160,
   },
 
   colours: {
@@ -249,8 +256,10 @@ export const config = {
       sand: { density: 0.0008, size: [0.3, 1.0], moss: 0.0, kinds: [1.0, 0.3, 0.3] },
     } as Record<string, { density: number; size: readonly [number, number]; moss: number; kinds: readonly [number, number, number]; bury?: number }>,
     /**
-     * Trees (same chunks, own grid): downy birch where the land cover is woodland, a little scrub
-     * in heath and lupine fields, a share of planted spruce. Not on lava, steep ground or high up.
+     * Trees (same chunks, own grid): downy birch where the land cover is woodland; elsewhere
+     * mostly planted, so in gardens, around farms and summer houses (within `settlement` m of a
+     * building, `density`), and hardly any in open country (`wild`). Not on lava, steep ground
+     * or high up.
      */
     trees: {
       cell: 4,
@@ -258,14 +267,16 @@ export const config = {
       slopeMax: 0.7,
       cluster: 30,
       roadMargin: 1.5,
+      settlement: 70,
       rules: {
-        woodland: { density: 0.014, height: [1.5, 6.5], spruce: 0.15 },
-        heath: { density: 0.0006, height: [0.8, 2.5], spruce: 0 },
-        lupine: { density: 0.0015, height: [1.0, 3.5], spruce: 0.15 },
-        grass: { density: 0.0004, height: [1.5, 5], spruce: 0.3 },
-        farmland: { density: 0.0003, height: [2, 8], spruce: 0.5 },
-        urban: { density: 0.002, height: [2, 9], spruce: 0.4 },
-      } as Record<string, { density: number; height: readonly [number, number]; spruce: number }>,
+        woodland: { density: 0.016, wild: 0.012, height: [1.5, 6.5], spruce: 0.15 },
+        heath: { density: 0.002, wild: 0, height: [1.5, 6], spruce: 0.3 },
+        moss: { density: 0.0015, wild: 0, height: [1.5, 6], spruce: 0.4 },
+        lupine: { density: 0.003, wild: 0.00003, height: [1.0, 4.5], spruce: 0.3 },
+        grass: { density: 0.004, wild: 0.00002, height: [2, 9], spruce: 0.4 },
+        farmland: { density: 0.003, wild: 0.00002, height: [2, 10], spruce: 0.5 },
+        urban: { density: 0.006, wild: 0.0004, height: [2, 11], spruce: 0.4 },
+      } as Record<string, { density: number; wild: number; height: readonly [number, number]; spruce: number }>,
       /** Drawing radius (m; the quality preset's `trees`, ?trees=); 0 = none. */
       radius: num('trees', 400),
       /** Beyond this distance the low-detail shapes are used. */
@@ -500,10 +511,21 @@ export const config = {
     resampleDistance: 150,
     resampleSeconds: 3,
     landColour: [0.5, 0.55, 0.45],
+    seaColour: [0.25, 0.39, 0.46],
     roadColour: 'rgba(255, 246, 225, 0.9)',
     placeColour: 'rgba(255, 214, 102, 0.95)',
     foundColour: 'rgba(255, 214, 102, 0.95)',
     carColour: '#ff5a3c',
+    /** The large map (M a second time): radius (m), background samples, redraw and resampling. */
+    large: { radius: 7000, samples: 176, interval: 0.25, resampleDistance: 600, resampleSeconds: 8 },
+  },
+
+  /** Cheats (Settings): Alt jumps, a click on the large map moves the car there. */
+  cheats: {
+    /** Upward speed added by a jump (m/s): about 16 m high. */
+    jumpSpeed: 18,
+    /** Seconds without crash damage after a jump (the landing). */
+    jumpGrace: 6,
   },
 
   /** Particles thrown up by the wheels (src/render/CarEffects.ts): surfaces that make dust or dark grit. */

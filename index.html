@@ -9,6 +9,8 @@
   </head>
   <body class="menu-open">
     <canvas id="view"></canvas>
+    <!-- Covers the view until the ground near the car has streamed in, then fades out (App.updateFade). -->
+    <div id="fade"></div>
     <div id="hud" class="panel hidden">
       <div class="hud-row"><span class="label" data-tr="Speed|Hraði">Hraði</span><span id="hud-speed" class="value">0 km/h</span></div>
       <div class="hud-row"><span class="label" data-tr="Elevation|Hæð">Hæð</span><span id="hud-elev" class="value">–</span></div>

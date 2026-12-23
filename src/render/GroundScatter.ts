@@ -149,6 +149,7 @@ export class GroundScatter {
       },
       onRoad: (gx, gz, margin) => (!!this.roads && this.roads.onRoad(this.geo.localX(grid.originX + gx), this.geo.localZ(grid.originY - gz), margin))
         || (!!this.buildings?.set && this.buildings.set.contains(gx, gz, config.buildings.scatterMargin)),
+      nearBuilding: (gx, gz, radius) => !!this.buildings?.set && this.buildings.set.near(gx, gz, radius),
     };
     this.scratch = new Float32Array(chunkCapacity(c) * ROCK_STRIDE);
     this.hullScratch = new Float32Array(0); // sized to the largest hull below
@@ -441,14 +442,14 @@ export class GroundScatter {
   // ---- drawing ------------------------------------------------------------------------------
 
   /** Transform of rock i of a chunk into this.m (scene coordinates). */
-  private compose(d: Float32Array, o: number): void {
+  private compose(d: Float32Array, o: number, scale = 1): void {
     const { grid } = this.index.manifest;
     this.p.set(this.geo.localX(grid.originX + d[o + R_GX]), d[o + R_Y], this.geo.localZ(grid.originY - d[o + R_GZ]));
     this.n.set(d[o + R_NX], 0, d[o + R_NZ]);
     this.n.y = Math.sqrt(Math.max(0, 1 - this.n.x * this.n.x - this.n.z * this.n.z));
     this.qTilt.setFromUnitVectors(this.up, this.n);
     this.q.setFromAxisAngle(this.yAxis, d[o + R_YAW]).premultiply(this.qTilt);
-    this.s.set(d[o + R_SX], d[o + R_SY], d[o + R_SZ]);
+    this.s.set(d[o + R_SX] * scale, d[o + R_SY] * scale, d[o + R_SZ] * scale);
     this.m.compose(this.p, this.q, this.s);
   }
 
@@ -479,7 +480,10 @@ export class GroundScatter {
         const n = counts[slot];
         if (n >= max) continue;
         const mesh = isNear ? this.near[kind] : this.far[kind];
-        this.compose(d, o);
+        // Grow in over the outer 20 % of the reach instead of popping up.
+        const dist = Math.sqrt(dist2);
+        const edge = Math.min(1, (reach - dist) / (0.2 * reach));
+        this.compose(d, o, edge * edge * (3 - 2 * edge));
         mesh.setMatrixAt(n, this.m);
         this.colour.setRGB(chunk.colours[i * 3], chunk.colours[i * 3 + 1], chunk.colours[i * 3 + 2]);
         mesh.setColorAt(n, this.colour);

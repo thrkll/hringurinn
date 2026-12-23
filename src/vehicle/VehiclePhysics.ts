@@ -191,6 +191,12 @@ export class VehiclePhysics {
   }
 
   /** Heading of the chassis, radians clockwise from north. */
+  /** Cheat: adds `speed` m/s upwards (on top of any upward speed it has). */
+  jump(speed: number): void {
+    const v = this.body.linvel();
+    this.body.setLinvel({ x: v.x, y: Math.max(v.y, 0) + speed, z: v.z }, true);
+  }
+
   get heading(): number {
     const q = this.body.rotation();
     // Forward (+z) rotated by q, projected on the ground plane.

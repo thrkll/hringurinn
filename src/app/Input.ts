@@ -27,11 +27,14 @@ export class Input {
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
-      if ((e.code === 'F3' || e.code.startsWith('Arrow') || e.code === 'Space') && !isFormControl(e.target)) e.preventDefault();
+      if ((e.code === 'F3' || e.code.startsWith('Arrow') || e.code === 'Space' || e.altKey) && !isFormControl(e.target)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
       this.down.add(e.code);
     });
-    target.addEventListener('keyup', (e) => this.down.delete(e.code));
+    target.addEventListener('keyup', (e) => {
+      if (e.key === 'Alt') e.preventDefault(); // Alt alone would focus the browser's menu bar
+      this.down.delete(e.code);
+    });
     target.addEventListener('blur', () => this.down.clear());
     target.addEventListener('gamepadconnected', () => (this.padConnected = true));
   }

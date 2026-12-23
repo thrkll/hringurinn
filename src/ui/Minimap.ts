@@ -1,6 +1,7 @@
 /**
- * A small north-up map around the car (M toggles it): land cover with hill shading from the
- * loaded terrain, the roads, the landmarks (filled once discovered) and the car. Redrawn a few
+ * A small north-up map around the car (M: small, large, off): land cover with hill shading from
+ * the loaded terrain, the roads, the landmarks (filled once discovered) and the car. The large
+ * map covers config.minimap.large.radius; with cheats on, a click there picks a place to go. Redrawn a few
  * times a second on a 2D canvas, never in the render loop's hot path; the background is
  * re-sampled only after the car has moved.
  */
@@ -11,16 +12,23 @@ import type { PlaceGuide } from './PlaceGuide.ts';
 export class Minimap {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly bg: HTMLCanvasElement;
-  private readonly bgCtx: CanvasRenderingContext2D;
-  private readonly image: ImageData;
-  private readonly heights: Float32Array;
+  private bg!: HTMLCanvasElement;
+  private bgCtx!: CanvasRenderingContext2D;
+  private image!: ImageData;
+  private heights!: Float32Array;
   private readonly materialRgb: Uint8Array;
   private readonly materialAt: (x: number, z: number) => number;
   private readonly heightAt: (x: number, z: number) => number | null;
   private readonly roads: RoadNetwork | null;
   private readonly places: PlaceGuide;
-  private readonly roadWidth: number[];
+  private roadWidth: number[] = [];
+  private readonly halfWidths: readonly number[];
+  private large = false;
+  /** The car's scene position at the last draw (for clicks on the large map). */
+  private carX = 0;
+  private carZ = 0;
+  /** Called with a scene point when the large map is clicked (cheats); null: clicks pass through. */
+  onPick: ((x: number, z: number) => void) | null = null;
   private timer = 0;
   private bgX = Infinity;
   private bgZ = Infinity;
@@ -49,15 +57,16 @@ export class Minimap {
   ) {
     const cfg = config.minimap;
     this.canvas = document.getElementById('minimap') as HTMLCanvasElement;
-    const px = Math.round(cfg.sizePx * Math.min(2, window.devicePixelRatio || 1));
-    this.canvas.width = this.canvas.height = px;
     this.ctx = this.canvas.getContext('2d')!;
-    const n = cfg.samples;
-    this.bg = document.createElement('canvas');
-    this.bg.width = this.bg.height = n;
-    this.bgCtx = this.bg.getContext('2d')!;
-    this.image = this.bgCtx.createImageData(n, n);
-    this.heights = new Float32Array((n + 2) * (n + 2));
+    this.halfWidths = roads?.halfWidths ?? [];
+    this.canvas.addEventListener('click', (e) => {
+      if (!this.large || !this.onPick) return;
+      const r = this.canvas.getBoundingClientRect();
+      const radius = config.minimap.large.radius;
+      const u = (e.clientX - r.left) / r.width - 0.5, v = (e.clientY - r.top) / r.height - 0.5;
+      this.onPick(this.carX + u * 2 * radius, this.carZ + v * 2 * radius);
+    });
+    this.resize();
     this.materialRgb = new Uint8Array((materials.length + 1) * 3);
     const colours = config.materialColours as Record<string, number[][]>;
     materials.forEach((m, i) => {
@@ -68,12 +77,46 @@ export class Minimap {
     this.heightAt = heightAt;
     this.roads = roads;
     this.places = places;
-    this.roadWidth = (roads?.halfWidths ?? []).map((w) => Math.max(1.2, Math.min(3.5, w * 0.35)) * (px / cfg.sizePx));
   }
 
   setVisible(on: boolean): void {
     this.visible = on;
     this.canvas.classList.toggle('hidden', !on);
+  }
+
+  /** The large map (centred over the view) or the small one. */
+  setLarge(on: boolean): void {
+    if (on === this.large) return;
+    this.large = on;
+    this.canvas.classList.toggle('large', on);
+    this.resize();
+  }
+
+  get isLarge(): boolean {
+    return this.large;
+  }
+
+  /** Clicks on the large map pick a place (cheats). */
+  setPicking(on: boolean): void {
+    this.canvas.classList.toggle('picking', on);
+  }
+
+  /** Canvas and background buffers for the current size (allocates; only on a mode change). */
+  private resize(): void {
+    const cfg = config.minimap;
+    const css = this.large ? Math.min(window.innerWidth, window.innerHeight) * 0.82 : cfg.sizePx;
+    const px = Math.round(css * Math.min(2, window.devicePixelRatio || 1));
+    this.canvas.width = this.canvas.height = px;
+    const n = this.large ? cfg.large.samples : cfg.samples;
+    this.bg = document.createElement('canvas');
+    this.bg.width = this.bg.height = n;
+    this.bgCtx = this.bg.getContext('2d')!;
+    this.image = this.bgCtx.createImageData(n, n);
+    this.heights = new Float32Array((n + 2) * (n + 2));
+    const k = this.large ? px / cfg.sizePx / 2.2 : px / cfg.sizePx;
+    this.roadWidth = this.halfWidths.map((w) => Math.max(1.2, Math.min(3.5, w * 0.35)) * k);
+    this.bgX = this.bgZ = Infinity;
+    this.timer = 0;
   }
 
   get shown(): boolean {
@@ -87,11 +130,14 @@ export class Minimap {
   update(dt: number, x: number, z: number, heading: number, gx: number, gz: number): void {
     if (!this.visible || (this.timer -= dt) > 0) return;
     const cfg = config.minimap;
-    this.timer = cfg.interval;
-    this.bgAge += cfg.interval;
+    const mode = this.large ? cfg.large : cfg;
+    this.timer = mode.interval;
+    this.bgAge += mode.interval;
+    this.carX = x;
+    this.carZ = z;
     const size = this.canvas.width;
-    const radius = cfg.radius;
-    if (Math.hypot(x - this.bgX, z - this.bgZ) > cfg.resampleDistance || this.bgAge > cfg.resampleSeconds) this.sampleBackground(x, z);
+    const radius = mode.radius;
+    if (Math.hypot(x - this.bgX, z - this.bgZ) > mode.resampleDistance || this.bgAge > mode.resampleSeconds) this.sampleBackground(x, z);
     const c = this.ctx;
     this.scale = size / (2 * radius);
     this.half = size / 2;
@@ -106,8 +152,9 @@ export class Minimap {
     // Landmarks.
     const p = this.places.set;
     if (p) {
-      const r = 2.6 * (size / cfg.sizePx);
-      c.lineWidth = 1.5 * (size / cfg.sizePx);
+      const ui = this.large ? size / cfg.sizePx / 2 : size / cfg.sizePx;
+      const r = 2.6 * ui;
+      c.lineWidth = 1.5 * ui;
       for (let i = 0; i < p.count; i++) {
         if (!p.kinds[p.kind[i]].discover) continue;
         const px = this.half + (p.x[i] - gx) * s;
@@ -125,7 +172,7 @@ export class Minimap {
       }
     }
     // The car: an arrow at the centre.
-    const a = 6 * (size / cfg.sizePx);
+    const a = 6 * (this.large ? size / cfg.sizePx / 2 : size / cfg.sizePx);
     c.save();
     c.translate(this.half, this.half);
     c.rotate(heading);
@@ -145,7 +192,8 @@ export class Minimap {
 
   /** Land cover and hill shading on a samples × samples grid around scene (x, z). */
   private sampleBackground(x: number, z: number): void {
-    const cfg = config.minimap;
+    const cfg = this.large ? config.minimap.large : config.minimap;
+    const cfg2 = config.minimap;
     const n = cfg.samples;
     const step = (2 * cfg.radius) / n;
     const h = this.heights;
@@ -167,9 +215,14 @@ export class Minimap {
         const k = (j + 1) * w + i + 1;
         const dx = h[k + 1] - h[k - 1];
         const dz = h[k + w] - h[k - w];
-        const shade = Number.isNaN(dx + dz) ? 1 : Math.max(0.55, Math.min(1.35, 1 + (-dx - dz) * cfg.shading / step));
+        const shade = Number.isNaN(dx + dz) ? 1 : Math.max(0.55, Math.min(1.35, 1 + (-dx - dz) * config.minimap.shading / step));
         if (m < 0) {
-          d[o] = d[o + 1] = d[o + 2] = 70 * shade;
+          // No land cover loaded here (far away): plain land or sea, by the coarse height.
+          const hc = h[k];
+          const c = Number.isNaN(hc) ? null : hc <= 0.5 ? cfg2.seaColour : cfg2.landColour;
+          d[o] = c ? Math.round(Math.pow(c[0], 1 / 1.15) * 255) * shade : 70 * shade;
+          d[o + 1] = c ? Math.round(Math.pow(c[1], 1 / 1.15) * 255) * shade : 70 * shade;
+          d[o + 2] = c ? Math.round(Math.pow(c[2], 1 / 1.15) * 255) * shade : 70 * shade;
         } else {
           d[o] = rgb[m * 3] * shade;
           d[o + 1] = rgb[m * 3 + 1] * shade;

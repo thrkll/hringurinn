@@ -38,6 +38,8 @@ export interface Settings {
   timeOfDay: string;
   weather: string;
   invertY: boolean;
+  /** Cheats: Alt jumps, a click on the large map moves the car there. */
+  cheats: boolean;
   /** Mouse-look speed multiplier. */
   mouseSensitivity: number;
   /** Volumes, 0–1: master gain, sound effects (engine, tyres, wind) and radio. */
@@ -57,7 +59,7 @@ const radioMix = config.audio.volume.radio;
 
 function defaults(): Settings {
   const start = config.ui.auto.start;
-  return { car: 'polo', paints: {}, language: 'is', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, timeOfDay: 'auto', weather: 'clear', invertY: false,
+  return { car: 'polo', paints: {}, language: 'is', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, timeOfDay: 'auto', weather: 'clear', invertY: false, cheats: false,
     mouseSensitivity: 1, volume: config.audio.volume.master, effectsVolume: 1, radioVolume: 1 };
 }
 

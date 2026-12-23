@@ -118,6 +118,7 @@ const OPTIONS: Option[] = [
   { key: 'showMap', label: ['Show map (M)', 'Sýna kort (M)'], section: INTERFACE, type: 'toggle' },
   { key: 'mouseSensitivity', label: ['Mouse sensitivity', 'Næmni músar'], section: INTERFACE, type: 'range', min: 0.3, max: 3, step: 0.1, format: (v) => `${v.toFixed(1)}×` },
   { key: 'invertY', label: ['Invert mouse look', 'Öfug mús upp og niður'], section: INTERFACE, type: 'toggle' },
+  { key: 'cheats', label: ['Cheats: Alt jumps; click the large map (M M) to go there', 'Svindl: Alt stekkur; smelltu á stóra kortið (M M) til að fara þangað'], section: INTERFACE, type: 'toggle' },
   { key: 'volume', label: ['Master volume', 'Heildarhljóðstyrkur'], section: SOUND, type: 'range', min: 0, max: 1, step: 0.05, format: percent },
   { key: 'effectsVolume', label: ['Effects', 'Hljóðbrellur'], section: SOUND, type: 'range', min: 0, max: 1, step: 0.05, format: percent },
   { key: 'radioVolume', label: ['Radio', 'Útvarp'], section: SOUND, type: 'range', min: 0, max: 1, step: 0.05, format: percent },

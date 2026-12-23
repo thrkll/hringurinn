@@ -14,6 +14,18 @@ body {
   height: 100vh;
 }
 
+#fade {
+  position: fixed;
+  inset: 0;
+  background: #c9d3d9;
+  pointer-events: none;
+  transition: opacity 1.2s ease-out;
+}
+
+#fade.clear {
+  opacity: 0;
+}
+
 .panel {
   position: absolute;
   background: rgba(20, 28, 34, 0.55);
@@ -489,6 +501,20 @@ body.menu-open #attribution {
   border-radius: 50%;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 0 0 2px rgba(255, 255, 255, 0.35);
   pointer-events: none;
+}
+#minimap.large {
+  top: 50%;
+  left: 50%;
+  right: auto;
+  width: min(82vw, 82vh);
+  height: min(82vw, 82vh);
+  border-radius: 10px;
+  transform: translate(-50%, -50%);
+  opacity: 0.94;
+}
+#minimap.large.picking {
+  pointer-events: auto;
+  cursor: crosshair;
 }
 body.menu-open #minimap, #dev:not(.hidden) ~ #minimap, body.hud-off #minimap { display: none; }
 @media (max-width: 700px), (max-height: 480px) {

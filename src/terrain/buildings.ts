@@ -82,6 +82,25 @@ export class BuildingSet {
     return false;
   }
 
+  /** Whether a building's bounding box is within `radius` metres of (gx, gz) (radius ≤ cellSize). */
+  near(gx: number, gz: number, radius: number): boolean {
+    const c = this.cellSize;
+    const cx = Math.floor(gx / c), cz = Math.floor(gz / c);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const cell = this.cells.get(cellKey(cx + dx, cz + dz));
+        if (!cell) continue;
+        for (let k = 0; k < cell.length; k++) {
+          const b = cell[k] * 4;
+          const ex = Math.max(this.box[b] - gx, 0, gx - this.box[b + 2]);
+          const ez = Math.max(this.box[b + 1] - gz, 0, gz - this.box[b + 3]);
+          if (ex * ex + ez * ez <= radius * radius) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private inside(i: number, x: number, z: number, margin: number): boolean {
     const b = i * 4;
     if (x < this.box[b] - margin || x > this.box[b + 2] + margin || z < this.box[b + 1] - margin || z > this.box[b + 3] + margin) return false;
