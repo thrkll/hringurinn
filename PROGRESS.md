@@ -1,0 +1,91 @@
+# Progress log (overnight session, 2026-12-23)
+
+Branch: `overnight-2026-12-23` (from `main`, which holds a snapshot of the project as found).
+One commit per finished task step. Nothing is pushed or deployed.
+
+## How to run and test
+
+```bash
+npm install
+npm run dev                                   # http://localhost:5173/  (?menu=0 skips the menu)
+npm run typecheck && npm test                 # before every commit
+npm run build && npx vite preview --port 4173 # production build for measurements
+node scripts/baseline.mjs --label <name>      # fixed test route → test-results/route-<name>.json + screenshots
+```
+
+## Status
+
+| Task | Status |
+| --- | --- |
+| 1 Get up to date, baseline | done |
+| 2 Car sinking into the landscape | next |
+| 3 Add Duster, Tesla, Pajero | not started |
+| 4 Graphics plan | not started |
+| 5 Build the graphics plan | not started |
+| 5.5 Real driving character per car | not started |
+| 6 Buildings | not started |
+| 7 Car health | not started |
+| 8 Icelandic radio | not started |
+| 8b Exploration features | not started |
+| 9 Whole-game test | not started |
+| 10 Iceland scaling plan | not started |
+
+**Exact next step:** task 2: measure, in the browser, the visible wheel/tyre bottom against the
+drawn surface (terrain mesh at its LOD + road ribbon) and the physics surface.
+
+## Task 1: what the earlier sessions left (no git history existed)
+
+There was no git repository, so there is no history to read. `main` has one snapshot commit of
+the tree as found. From the files and docs, after the Claude session ended (power cut, then the
+usage limit), Codex and the interrupted agents left:
+
+- **Cars:** a car selector (menu → Cars, thumbnails) with a Volkswagen Polo GTI Mk5 (CC BY),
+  Suzuki Grand Vitara Mk2 (CC BY) and Volvo 850 Estate (Sketchfab Standard licence, so it is
+  embedded as encoded geometry in `src/vehicle/estateData.ts` rather than shipped as a .glb).
+  `scripts/prepare-*.mjs` turn the original Sketchfab downloads into small meshopt .glb files.
+  All cars share one engine and suspension tune; only wheels, tyres and collision box differ.
+- **Roads:** circular bends replace the sharp corners of the survey lines (`config.roads.bends`).
+- **Camera:** mouse look with pointer lock (GTA-style), recentring while driving, look into turns.
+- **Sound:** sample-based engine loops (`src/audio/engineLoops.ts`, `public/sounds/engine-idle.mp3`),
+  tyre/wind sounds, generative "Hringurinn FM". **No live radio stations** (list is empty).
+- **UI:** start/pause menu, settings with quality presets (Low/Medium/High/Auto) and volumes,
+  credits, gamepad support.
+- **Terrain:** format v3 (per-root manifests, floating origin, `tests/origin.test.ts`).
+- Typecheck clean, 31/31 tests pass.
+
+### Problems found
+
+- `public/terrain/sw/` was an **interrupted build** of a larger SW-Iceland world (no manifest, so
+  the game cannot load it), but it added 21 MB to every build. Moved to
+  `data/partial-builds/sw/` (local, not in git). Hengill stays the default and the test area.
+- `scripts/cam-tmp.mjs` and `scripts/ui-tmp.mjs` were leftover temporary scripts: removed.
+- The Rapier bundle is 4.3 MB (1.7 MB gzipped), the largest download by far.
+- The Volvo is a 840 kB JS chunk (base64 inside JS): works, but is larger than a .glb would be.
+- The Polo still shows the VW badge and a German number plate (owner's chosen model; kept).
+
+## Baseline (task 1)
+
+Fixed route: `scripts/baseline.mjs` (spawn with 20 s weaving drive, then four fixed spots with
+8 s full throttle each; Hengill, quality High, 1280×720, headless Edge, production build).
+Machine: AMD Radeon RX 580 (a desktop GPU, faster than the integrated laptop target).
+Full figures: `docs/perf/route-baseline.json`; screenshots: `docs/screenshots/route-baseline-*.jpg`.
+
+| Metric | Baseline |
+| --- | --- |
+| Load to driving / fully settled | 1.3 s / 2.1 s |
+| Download at start / after the route | 5.7 MB / 9.1 MB (297 requests) |
+| FPS (vsync-capped) | 59.9 average; frame p50 16.7 ms, worst p99 16.8 ms |
+| CPU (main thread) per frame | 1.30 ms average |
+| GPU per frame | 1.85 ms average (0.5–2.5) |
+| Draw calls / triangles | max 63 / max 1.32 M |
+| JS heap / terrain GPU memory | ≤ 16 MB / ≤ 46 MB |
+| Build size (without terrain) | ~9.6 MB on disk; JS 923 kB + Rapier 4.3 MB + Volvo 842 kB; models 3.1 MB |
+
+## Decisions
+
+- Initialised git myself (the owner asked for a branch and commits; there was no repository).
+  Original Sketchfab downloads in the project root stay out of git (`.gitignore`).
+
+## Known issues
+
+(see each task)
