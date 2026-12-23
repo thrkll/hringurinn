@@ -297,13 +297,19 @@ export class TerrainManager {
     };
   }
 
+  /** Height of road ribbons above the terrain of a tile with this sample spacing (metres). */
+  roadLift(cellSize: number): number {
+    const r = config.roads;
+    return r.lift + r.liftPerCell * (cellSize - this.index.manifest.grid.resolution);
+  }
+
   private roadParams(info: TileInfo): { url: string; params: RoadMeshParams } | null {
     if (!this.roadMaterial || info.level > config.roads.maxLevel) return null;
     const url = this.index.roadFileUrl(info);
     if (!url) return null;
     const { grid, tiling } = this.index.manifest;
     const r = config.roads;
-    const lift = r.lift + r.liftPerCell * info.cellSize;
+    const lift = this.roadLift(info.cellSize);
     return {
       url,
       params: {

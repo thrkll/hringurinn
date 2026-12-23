@@ -191,6 +191,8 @@ npm run typecheck
 npm run dev          # then, in another terminal:
 npm run smoke        # drives in a real browser (installed Edge or Chrome), saves screenshots to test-results/
 npm run perf         # teleports across the region and reports frame-time percentiles plus CPU and GPU ms
+npm run test:ground  # every car drives varied terrain; fails if a visible wheel sinks into the drawn ground
+npm run route -- --label x  # fixed test route (use with vite preview on :4173): load, download, frame times, screenshots
 ```
 
 ## Project layout

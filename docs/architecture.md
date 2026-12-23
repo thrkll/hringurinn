@@ -237,11 +237,14 @@ once per frame in `Input.ts` (standard mapping), only after one has connected. O
     circular arcs before clipping or indexing. Trim is limited to half either adjacent segment
     and the offset from the surveyed corner is capped (`roads.bends`). Line endpoints stay fixed.
     Markings and grip use the same rounded path, with dash distances measured along it.
-  - It clips the centrelines to the tile and resamples them every 3.5 m (level 0) to 14 m
+  - It clips the centrelines to the tile and resamples them every 2 m (level 0) to 8 m
     (level 2), with three vertices across (left edge, centre, right edge).
   - Vertex heights come from the **tile's own height grid** (`sampleGrid`) plus a small lift, so
     a ribbon lies on exactly the surface that is drawn at every level of detail. Normals are
-    taken from the terrain.
+    taken from the terrain. The lift is 3 cm on level 0, where the car drives (more on coarse
+    levels), and the polygon offset hides the rest. The physics surface is the terrain itself,
+    so App draws the car 3 cm higher while its wheels are on a road: the tyres sit on the
+    asphalt (`scripts/ground-test.mjs` checks this; the old 11 cm lift made cars look sunk).
   - The pipeline has already rebuilt the road corridors (a smooth, robustly fitted profile;
     every grid triangle under the road is level across it). So the surface across a road is
     level and smooth along it, for the ribbon and for the physics heightfield alike.

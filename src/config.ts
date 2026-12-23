@@ -161,11 +161,17 @@ export const config = {
     /** Ribbons are built for tiles up to this level (0 = 10 m samples); coarser tiles show none (?roadlod=). */
     maxLevel: num('roadlod', 2),
     /** Cross-section spacing = max(minSpacing, spacingPerCell × sample spacing). */
-    spacingPerCell: 0.35,
+    spacingPerCell: 0.2,
     minSpacing: 2,
-    /** Height above the terrain surface = lift + liftPerCell × sample spacing (metres). */
-    lift: 0.05,
-    liftPerCell: 0.006,
+    /**
+     * Height above the terrain surface = lift + liftPerCell × (sample spacing − base spacing), so
+     * lift on the base level, where the car drives. The physics surface is the terrain itself: a
+     * zero-lift ribbon has the terrain poking through on 0.2 % of its area (pipeline-flattened
+     * corridors, 2 m spacing); 3 cm leaves 0.1 %, which the polygon offset hides. The car is
+     * drawn this much higher while its wheels are on a road (App), so tyres sit on the asphalt.
+     */
+    lift: 0.03,
+    liftPerCell: 0.008,
     /** Width (metres) beyond the driven surface over which a ribbon fades into the terrain. */
     softEdge: { paved: 0.35, gravel: 0.9, track: 1.0 } as Record<string, number>,
     /** Gravel shoulder drawn beyond the driven edge (metres); the land cover beside roads is

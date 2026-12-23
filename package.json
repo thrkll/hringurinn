@@ -11,7 +11,9 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests",
     "smoke": "node scripts/smoke.mjs",
     "test": "node --test tests/",
-    "perf": "node scripts/perf.mjs"
+    "perf": "node scripts/perf.mjs",
+    "test:ground": "node scripts/ground-test.mjs",
+    "route": "node scripts/baseline.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

@@ -65,6 +65,10 @@ export class App {
   private readonly wheelResist = new Float64Array(4);
   private readonly wheelPoint = { x: 0, y: 0, z: 0 };
   private surfaceTimer = Infinity; // sample on the first step
+  // Share of wheels on a road, and the eased height the car is drawn above its physics pose so
+  // its tyres sit on the road ribbon (drawn config.roads.lift above the physics surface).
+  private roadShare = 0;
+  private drawLift = 0;
   // Last position on a road (scene x, z, heading): where a vehicle that sinks in the sea is put back.
   private readonly lastRoad = { x: 0, z: 0, heading: 0, valid: false };
   private underwater = 0;
@@ -165,6 +169,11 @@ export class App {
     document.title = `${m.title} · Iceland Terrain Explorer`;
     (window as unknown as { app: App }).app = this; // handy for debugging and smoke tests
     requestAnimationFrame((t) => this.frame(t));
+  }
+
+  /** Ids of the selectable cars (for browser test scripts). */
+  get carIds(): string[] {
+    return Object.keys(cars);
   }
 
   private async switchCar(id: CarId): Promise<void> {
@@ -284,6 +293,9 @@ export class App {
     const alpha = this.accumulator / step;
     this.vehiclePos.lerpVectors(this.prevPos, this.currPos, alpha);
     this.view.root.position.copy(this.vehiclePos);
+    const lift = this.roads && config.roads.maxLevel >= 0 ? this.roadShare * config.roads.lift : 0;
+    this.drawLift += (lift - this.drawLift) * Math.min(1, dt * 8);
+    this.view.root.position.y += this.drawLift;
     this.view.root.quaternion.slerpQuaternions(this.prevRot, this.currRot, alpha);
     this.view.updateWheels(vehicle);
   }
@@ -308,6 +320,7 @@ export class App {
           if (s.onRoad) onRoad++;
         }
       }
+      this.roadShare = onRoad / vehicle.wheelCount;
       if (onRoad === vehicle.wheelCount) {
         this.lastRoad.x = this.currPos.x;
         this.lastRoad.z = this.currPos.z;
