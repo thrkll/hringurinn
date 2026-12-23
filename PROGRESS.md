@@ -353,7 +353,8 @@ harsh; `config.damage.scale` is the knob.
   Car, settings and discoveries were already saved / are saved on change.
 - Browser check (Edge): Hveragerði shows "Hveragerði · town · discovered 1 of 55"; Hengill summit
   "Hengill · peak · 805 m · discovered 2 of 55"; after a reload the car starts on Hengill with 2
-  found; M hides the map. Console clean. Screenshots `docs/screenshots/task8b-{place,map}.jpg`.
+  found; M hides the map; the menu's Places screen lists what was found per kind (the rest only
+  counted). Console clean. Screenshots `docs/screenshots/task8b-{place,map,places-menu}.jpg`.
 
 ## Decisions
 

@@ -13,7 +13,7 @@ import { assetCredits, radioCredits, softwareCredits, type Credit } from './cred
 import type { Settings, SettingsStore } from './settings.ts';
 
 export type MenuMode = 'title' | 'pause';
-type Screen = 'main' | 'cars' | 'settings' | 'controls' | 'credits';
+type Screen = 'main' | 'cars' | 'settings' | 'controls' | 'places' | 'credits';
 
 const DRIVE = { fwd: 'front-wheel drive', rwd: 'rear-wheel drive', awd: 'all-wheel drive', '4x4': '4x4 with low range' };
 const RATING_NAMES: [keyof Ratings, string][] = [['speed', 'Speed'], ['acceleration', 'Acceleration'], ['handling', 'Handling'], ['offroad', 'Off-road']];
@@ -119,6 +119,14 @@ export class Menu {
   private readonly note = document.getElementById('menu-note')!;
   private readonly titleText = this.subtitle.textContent ?? '';
   private credits: HTMLElement[] = [];
+  /** The discoverable places and their state (see setPlaces). */
+  private places: (() => { name: string; kind: string; found: boolean }[]) | null = null;
+
+  /** Adds the Places screen (the app calls this once it has the place list). */
+  setPlaces(list: () => { name: string; kind: string; found: boolean }[]): void {
+    this.places = list;
+    if (this.screen === 'main') this.render();
+  }
   /** Settings controls by key, for refresh(). */
   private readonly inputs = new Map<keyof Settings, HTMLInputElement | HTMLSelectElement>();
   private readonly outputs = new Map<keyof Settings, HTMLElement>();
@@ -296,6 +304,7 @@ export class Menu {
         this.button('Cars', () => this.show('cars')),
         this.button('Settings', () => this.show('settings')),
         this.button('Controls', () => this.show('controls')),
+        ...(this.places ? [this.button('Places', () => this.show('places'))] : []),
         pause ? this.button('Back to menu', () => this.open('title')) : this.button('Credits', () => this.show('credits')),
       );
     } else {
@@ -304,6 +313,7 @@ export class Menu {
       if (this.screen === 'cars') this.renderCars(content);
       else if (this.screen === 'settings') this.renderSettings(content);
       else if (this.screen === 'controls') this.renderControls(content);
+      else if (this.screen === 'places') this.renderPlaces(content);
       else this.renderCredits(content);
       items.push(content, this.button('Back', () => this.show('main')));
     }
@@ -441,6 +451,22 @@ export class Menu {
     const p = el('p', 'menu-credit');
     p.append(el('span', 'menu-label', what), ' ', link(name, url), ' · ', link(license, licenseUrl));
     return p;
+  }
+
+  /** Discovered places by kind; the rest are counted, not named (finding them is the game). */
+  private renderPlaces(parent: HTMLElement): void {
+    const list = this.places?.() ?? [];
+    const found = list.filter((p) => p.found).length;
+    parent.append(el('p', 'menu-places', list.length
+      ? `${found} of ${list.length} places discovered in this region. Drive close to a town, peak, waterfall, hot spring or lake to discover it.`
+      : 'No place names for this region.'));
+    const kinds = [...new Set(list.map((p) => p.kind))];
+    for (const kind of kinds) {
+      const of = list.filter((p) => p.kind === kind);
+      const got = of.filter((p) => p.found);
+      parent.append(el('h3', 'menu-section', `${kind[0].toUpperCase()}${kind.slice(1)}s · ${got.length} of ${of.length}`));
+      if (got.length) parent.append(el('p', 'menu-places', got.map((p) => p.name).sort((a, b) => a.localeCompare(b, 'is')).join(' · ')));
+    }
   }
 
   private renderCredits(parent: HTMLElement): void {

@@ -443,3 +443,5 @@ body.menu-open #minimap, #dev:not(.hidden) ~ #minimap, body.hud-off #minimap { d
 #place .place-sub { font: 15px/1.4 system-ui, sans-serif; opacity: 0.9; }
 #place.new .place-sub { color: #ffd666; }
 body.menu-open #place { display: none; }
+
+.menu-places { margin: 2px 0 10px; line-height: 1.5; opacity: 0.92; }

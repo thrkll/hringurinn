@@ -1,3 +1,8 @@
+/**
+ * Converts screenshots to JPEG for docs/screenshots (no image library needed: the browser does it):
+ *   node scripts/png-to-jpeg.mjs in.png out.jpg [in2.png out2.jpg ...]
+ * Images up to 1280 × 720 (the viewport).
+ */
 import { chromium } from 'playwright-core';
 import { readFileSync } from 'node:fs';
 const browser = await chromium.launch({ channel: 'msedge' });

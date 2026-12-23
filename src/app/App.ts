@@ -170,6 +170,7 @@ export class App {
     this.places = new PlaceGuide(config.region, (gx, gz) => this.terrain.sampler.heightAt(gx - this.surfaces.offsetX, gz - this.surfaces.offsetZ));
     if (m.places) this.places.load(new URL(m.places.path, index.baseUrl).href).catch((err) => console.warn('Place names unavailable', err));
     this.places.onDiscover = () => this.audio.chime();
+    menu.setPlaces(() => this.places.list());
     this.minimap = new Minimap(m.landcover?.materials ?? [], (x, z) => this.surfaces.materialAt(x, z), (x, z) => this.terrain.sampler.heightAt(x, z), this.roads, this.places);
     this.minimap.setVisible(settings.values.showMap);
     this.water = new WaterModel(this.surfaces, (x, z) => this.terrain.sampler.heightAt(x, z), m.seaLevel, m.landcover?.materials ?? []);
