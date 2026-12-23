@@ -99,6 +99,21 @@ export interface TerrainManifest {
     roots: [number, number, number][];
     count: number;
   };
+  /** Town ground areas (pipeline/build_ground.py): lawns, paved and gravel areas from OSM. */
+  ground?: {
+    dataset: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    url: string;
+    downloaded: string;
+    /** Path relative to the manifest, with {x} and {y} for the root tile. */
+    path: string;
+    classes: string[];
+    /** Root tiles with a file and their area counts: [x, y, count]. */
+    roots: [number, number, number][];
+    count: number;
+  };
   places?: {
     dataset: string;
     attribution: string;

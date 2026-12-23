@@ -180,6 +180,11 @@ export class Atmosphere {
     /** Street-lamp light map (StreetLights sets both; inactive until then). */
     uLampMap: { value: blackPixel() as THREE.Texture },
     uLampRect: { value: new THREE.Vector4(0, 0, 1, 0) },
+    // Town ground map (GroundMap): lawn, paved, gravel weights and contact shade; rect x0, z0, 1 / size, on.
+    uGroundMap: { value: blackPixel() as THREE.Texture },
+    uGroundRect: { value: new THREE.Vector4(0, 0, 1, 0) },
+    // The same map's corner in grid metres (exact: snapped to whole texels), for patterns fixed to the ground.
+    uGroundGrid: { value: new THREE.Vector2() },
     /** Headlights (App, each frame): position, unit direction, colour × intensity (0 = off), cone. */
     uHeadPos: { value: new THREE.Vector3() },
     uHeadDir: { value: new THREE.Vector3(0, 0, -1) },

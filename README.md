@@ -25,7 +25,10 @@ is to make the whole of Iceland explorable, including the seabed.
 - The capital area (Reykjavík, Seltjarnarnes, Kópavogur, Garðabær, Hafnarfjörður, Mosfellsbær)
   with its streets from OpenStreetMap, sidewalks and kerbs.
 - Buildings from OpenStreetMap (72,900 in the Reykjavík and Golden Circle world, 2,100 in
-  Hengill): extruded footprints with gable or flat roofs in Icelandic colours, solid to drive into.
+  Hengill): extruded footprints with gable or flat roofs, solid to drive into. Walls of painted
+  corrugated iron, plaster, concrete panels or timber, windows and doors, shop fronts with sign
+  bands where OSM maps shops and cafés, and greenhouses that glow under their grow lights at
+  night. Lawns, gardens, car parks and yards from OSM on the ground around them.
 - Real roads from Vegagerðin, from the Ring Road to F-road tracks. Asphalt carries Icelandic
   markings; gravel roads and tracks have their own look. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
@@ -186,8 +189,10 @@ from OpenStreetMap, by `pipeline/build_places.py`; Landmælingar's official plac
 (Örnefnagrunnur, CC BY 4.0) is richer and the natural next source.
 Street lamps are OpenStreetMap `highway=street_lamp` nodes, written by
 `pipeline/build_features.py` (kinds in `pipeline/features/osm.json`) into one small file per root
-tile. Run `build_buildings.py`, `build_places.py` and `build_features.py` after `build_terrain.py`,
-which replaces the region's folder.
+tile. Town ground (parks, lawns, car parks, paved squares, industrial lots) comes from OSM areas,
+by `pipeline/build_ground.py` (`pipeline/ground/osm.json`). Run `build_buildings.py`,
+`build_places.py`, `build_features.py` and `build_ground.py` after `build_terrain.py`, which
+replaces the region's folder.
 
 ```bash
 python -m venv .venv
@@ -196,6 +201,7 @@ python -m venv .venv
 .venv/Scripts/python pipeline/build_buildings.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_places.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_features.py pipeline/regions/sw.json
+.venv/Scripts/python pipeline/build_ground.py pipeline/regions/sw.json
 ```
 
 To add a region, copy a file in `pipeline/regions/`, change the centre, spawn point and output

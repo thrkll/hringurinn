@@ -11,9 +11,23 @@
 export interface BuildingFile {
   version: number;
   kinds: string[];
-  /** [kind, height_dm, roof_dm, x0, z0, x1, z1, ...] in decimetres. */
+  /** Wall claddings tagged in OSM (version 3; flags bits 2–4 index them from 1). */
+  claddings?: string[];
+  /**
+   * Version 3: [kind, height_dm, roof_dm, flags, wall, roof, x0, z0, x1, z1, ...] in decimetres;
+   * flags bit 0: a shop front on the first wall, bit 1: on every wall, bits 2–4: cladding;
+   * wall and roof: tagged colours 0xRRGGBB or -1. Version 2: [kind, height_dm, roof_dm, x0, z0, ...].
+   */
   buildings: number[][];
 }
+
+/** Wall claddings the building shader draws (the `skin` attribute's x on walls). */
+export const CLADDINGS = ['metal', 'plaster', 'concrete', 'wood', 'brick', 'glass'] as const;
+/** Roof skins (the `skin` attribute's x on roofs): pitched corrugated iron, flat. */
+export const ROOF_PITCHED = 10;
+export const ROOF_FLAT = 11;
+/** Glass roofs (greenhouses: buildings clad in glass). */
+export const ROOF_GLASS = 12;
 
 /** The footprints of a file as typed arrays (transferable from a worker; see parseBuildings). */
 export interface BuildingData {
@@ -22,6 +36,11 @@ export interface BuildingData {
   kind: Uint8Array;
   height: Float32Array;
   roof: Float32Array;
+  /** Flags (see BuildingFile), with bits 2–4 mapped onto CLADDINGS (1-based, 0 = untagged). */
+  flags: Uint8Array;
+  /** Tagged wall and roof colours (0xRRGGBB), or -1. */
+  wallColour: Int32Array;
+  roofColour: Int32Array;
   /** Ring of building i: points start[i] .. start[i + 1] - 1 in xs/zs. */
   start: Int32Array;
   xs: Float32Array;
@@ -34,10 +53,14 @@ export interface BuildingData {
 export function parseBuildings(file: BuildingFile): BuildingData {
   const list = file.buildings;
   const count = list.length;
+  const head = file.version >= 3 ? 6 : 3;
+  // The file's cladding names onto ours (a newer pipeline may know more: those count as untagged).
+  const clad = (file.claddings ?? []).map((c) => CLADDINGS.indexOf(c as (typeof CLADDINGS)[number]) + 1);
   let points = 0;
-  for (const b of list) points += (b.length - 3) >> 1;
+  for (const b of list) points += (b.length - head) >> 1;
   const d: BuildingData = {
     count, kinds: file.kinds, kind: new Uint8Array(count), height: new Float32Array(count), roof: new Float32Array(count),
+    flags: new Uint8Array(count), wallColour: new Int32Array(count).fill(-1), roofColour: new Int32Array(count).fill(-1),
     start: new Int32Array(count + 1), xs: new Float32Array(points), zs: new Float32Array(points), box: new Float32Array(count * 4),
   };
   let p = 0;
@@ -46,9 +69,15 @@ export function parseBuildings(file: BuildingFile): BuildingData {
     d.kind[i] = b[0];
     d.height[i] = b[1] / 10;
     d.roof[i] = b[2] / 10;
+    if (head === 6) {
+      const c = (b[3] >> 2) & 7;
+      d.flags[i] = (b[3] & 3) | ((c > 0 ? (clad[c - 1] ?? 0) : 0) << 2);
+      d.wallColour[i] = b[4];
+      d.roofColour[i] = b[5];
+    }
     d.start[i] = p;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-    for (let k = 3; k + 1 < b.length; k += 2, p++) {
+    for (let k = head; k + 1 < b.length; k += 2, p++) {
       const x = b[k] / 10, z = b[k + 1] / 10;
       d.xs[p] = x;
       d.zs[p] = z;
@@ -66,6 +95,9 @@ export class BuildingSet implements BuildingData {
   readonly kind: Uint8Array;
   readonly height: Float32Array;
   readonly roof: Float32Array;
+  readonly flags: Uint8Array;
+  readonly wallColour: Int32Array;
+  readonly roofColour: Int32Array;
   readonly start: Int32Array;
   readonly xs: Float32Array;
   readonly zs: Float32Array;
@@ -82,6 +114,9 @@ export class BuildingSet implements BuildingData {
     this.kind = d.kind;
     this.height = d.height;
     this.roof = d.roof;
+    this.flags = d.flags;
+    this.wallColour = d.wallColour;
+    this.roofColour = d.roofColour;
     this.start = d.start;
     this.xs = d.xs;
     this.zs = d.zs;
@@ -167,6 +202,10 @@ export interface BuildingPalette {
   roofs: Record<string, number[][]>;
   /** Window style per kind (1-based index into the renderer's styles; 0 or missing: none). */
   windows: Record<string, number>;
+  /** Wall colours of houses clad in corrugated metal (painted). */
+  metalHouse: number[][];
+  /** Untagged buildings' cladding per kind: [CLADDINGS index + 1, weight] pairs, one picked by hash. */
+  cladding: Record<string, number[][]>;
 }
 
 export interface BuildingMesh {
@@ -179,9 +218,16 @@ export interface BuildingMesh {
    * Per vertex, for the window pattern: (u, v, half, w). u is metres along the wall from its middle,
    * v metres above the floor, half = the wall's half length + 1000 × the building's seed (0–31,
    * which windows are lit at night), and w = style * 1000 + wall height, plus 500 on the wall
-   * with the door (the longest). w is 0 on roofs and gable triangles.
+   * with the door (the longest), plus 250 on a wall with a shop front. w is 0 on roofs and gable
+   * triangles. On pitched roofs u runs along the eaves (for the corrugation).
    */
   facade: Float32Array;
+  /**
+   * Per vertex: (skin, height above the ground). skin: the wall's cladding (CLADDINGS index + 1)
+   * or ROOF_PITCHED / ROOF_FLAT. The height is measured from the ground under the wall, linear
+   * between its corners (contact shading and the plinth); 100 on roofs.
+   */
+  skin: Float32Array;
   count: number;
   /** Coarsest terrain level used for the ground heights (0 = finest). */
   level: number;
@@ -208,9 +254,11 @@ export function buildingGeometry(
   const nor = new Float32Array(tris * 9);
   const col = new Float32Array(tris * 9);
   const fac = new Float32Array(tris * 12);
+  const skn = new Float32Array(tris * 6);
   let t = 0;
-  // The wall being emitted (the window pattern); style 0 = none.
+  // The wall being emitted (the window pattern); style 0 = none. Skin and the ground at its ends.
   let fAx = 0, fAz = 0, fDx = 1, fDz = 0, fHalf = 0, fFloor = 0, fW = 0, fSeed = 0;
+  let sKind = 0, sGa = 0, sGb = 0;
   let level = 0;
   const ys: number[] = [];
   let wall: number[] = [0, 0, 0];
@@ -221,10 +269,14 @@ export function buildingGeometry(
     nor[o] = nx; nor[o + 1] = ny; nor[o + 2] = nz;
     col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2];
     const f = (o / 3) * 4;
-    fac[f] = (x - fAx) * fDx + (z - fAz) * fDz - fHalf;
+    const along = (x - fAx) * fDx + (z - fAz) * fDz;
+    fac[f] = along - fHalf;
     fac[f + 1] = y - fFloor;
     fac[f + 2] = fHalf + 1000 * fSeed;
     fac[f + 3] = fW;
+    const sk = (o / 3) * 2;
+    skn[sk] = sKind;
+    skn[sk + 1] = sKind >= ROOF_PITCHED ? 100 : y - (sGa + (sGb - sGa) * Math.min(1, Math.max(0, along / Math.max(2 * fHalf, 1e-3))));
   };
   /** Triangle (a, b, c) facing along n (the winding is flipped if needed: front faces outward). */
   const tri = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number,
@@ -256,8 +308,12 @@ export function buildingGeometry(
       hi = Math.max(hi, h);
     }
     const kindName = set.kinds[set.kind[i]];
-    wall = pick(palette.walls[kindName] ?? palette.walls.house, i, 1);
-    roofColour = pick(palette.roofs[kindName] ?? palette.roofs.house, i, 2);
+    const clad = set.flags[i] >> 2;
+    const cladding = clad > 0 ? clad : pickWeighted(palette.cladding[kindName] ?? palette.cladding.house, i, 3);
+    const walls = kindName === 'house' && cladding === 1 ? palette.metalHouse : palette.walls[kindName] ?? palette.walls.house;
+    wall = set.wallColour[i] >= 0 ? hexColour(set.wallColour[i], tagWall) : pick(walls, i, 1);
+    roofColour = set.roofColour[i] >= 0 ? hexColour(set.roofColour[i], tagRoof) : pick(palette.roofs[kindName] ?? palette.roofs.house, i, 2);
+    const shop = set.flags[i] & 3;
     const roof = n === 4 ? set.roof[i] : 0;
     const base = lo - SINK;
     // Floor halfway between the low and high corners: on a slope the uphill side is partly buried.
@@ -281,12 +337,17 @@ export function buildingGeometry(
       const len = Math.hypot(dx, dz) || 1;
       const nx = -dz / len, nz = dx / len;
       fAx = ax; fAz = az; fDx = dx / len; fDz = dz / len; fHalf = len / 2;
-      fW = style > 0 ? style * 1000 + (eave - fFloor) + (k === doorWall ? 500 : 0) : 0;
+      const shopFront = (shop & 2) !== 0 || ((shop & 1) !== 0 && k === 0);
+      fW = style > 0 ? style * 1000 + (eave - fFloor) + (k === doorWall ? 500 : 0) + (shopFront && len >= 4 ? 250 : 0) : 0;
+      sKind = cladding;
+      sGa = ys[k];
+      sGb = ys[(k + 1) % n];
       tri(ax, base, az, bx, base, bz, bx, eave, bz, nx, 0, nz, wall);
       tri(ax, base, az, bx, eave, bz, ax, eave, az, nx, 0, nz, wall);
     }
 
     fW = 0; // roofs and gable triangles: no windows
+    const glass = cladding === CLADDINGS.indexOf('glass') + 1;
     if (roof > 0) {
       // Gable: the ridge joins the middles of the two short sides.
       const p = (k: number) => s + (k % 4);
@@ -303,6 +364,9 @@ export function buildingGeometry(
         const ex = qx - px, ez = qz - pz;
         const elen = Math.hypot(ex, ez) || 1;
         const ox = -ez / elen, oz = ex / elen; // outward, horizontal
+        // Facade u along the eave (the corrugation runs down the slope).
+        fAx = px; fAz = pz; fDx = ex / elen; fDz = ez / elen; fHalf = 0;
+        sKind = glass ? ROOF_GLASS : ROOF_PITCHED;
         const run = Math.abs((px - (mx + nx2) / 2) * ox + (pz - (mz + nz2) / 2) * oz) || 1;
         const nl = Math.hypot(roof / run, 1);
         const nx = (ox * roof) / run / nl, ny = 1 / nl, nz = (oz * roof) / run / nl;
@@ -311,15 +375,18 @@ export function buildingGeometry(
       };
       plane(A, B, m1x, m1z, m2x, m2z);
       plane(C, D, m2x, m2z, m1x, m1z);
-      // Gable ends (walls up to the ridge).
+      // Gable ends (walls up to the ridge, in the wall's cladding).
+      sKind = cladding;
       for (const [P, Q, M, Mz] of [[B, C, m1x, m1z], [D, A, m2x, m2z]] as const) {
         const px = set.xs[P], pz = set.zs[P], qx = set.xs[Q], qz = set.zs[Q];
         const ex = qx - px, ez = qz - pz;
         const elen = Math.hypot(ex, ez) || 1;
+        fAx = px; fAz = pz; fDx = ex / elen; fDz = ez / elen; fHalf = elen / 2; sGa = sGb = fFloor;
         tri(px, eave, pz, qx, eave, qz, M, top, Mz, -ez / elen, 0, ex / elen, wall);
       }
     } else {
       // Flat roof: a fan from the first point works for convex rings; concave rings use ear clipping.
+      sKind = glass ? ROOF_GLASS : ROOF_FLAT;
       const ring: number[] = [];
       for (let k = s; k < e; k++) ring.push(k);
       for (const [a, b, c] of earClip(set, ring)) {
@@ -329,16 +396,42 @@ export function buildingGeometry(
   }
   return {
     positions: pos.subarray(0, t * 9), normals: nor.subarray(0, t * 9), colours: col.subarray(0, t * 9),
-    facade: fac.subarray(0, t * 12), count: t * 3, level,
+    facade: fac.subarray(0, t * 12), skin: skn.subarray(0, t * 6), count: t * 3, level,
   };
 }
 
-function pick(list: number[][], i: number, salt: number): number[] {
+function hash(i: number, salt: number): number {
   let h = Math.imul(i + 1, 0x9e3779b1) ^ Math.imul(salt, 0x85ebca6b);
   h ^= h >>> 15;
   h = Math.imul(h, 0x2c1b3c6d);
   h ^= h >>> 13;
-  return list[(h >>> 0) % list.length];
+  return h >>> 0;
+}
+
+function pick(list: number[][], i: number, salt: number): number[] {
+  return list[hash(i, salt) % list.length];
+}
+
+/** One of [value, weight] pairs, by hash. */
+function pickWeighted(list: number[][], i: number, salt: number): number {
+  let total = 0;
+  for (const [, w] of list) total += w;
+  let r = (hash(i, salt) / 4294967296) * total;
+  for (const [v, w] of list) {
+    if ((r -= w) < 0) return v;
+  }
+  return list[list.length - 1][0];
+}
+
+const tagWall = [0, 0, 0];
+const tagRoof = [0, 0, 0];
+/** A tagged colour (0xRRGGBB) as sRGB 0–1, into `out`, toned down a little (tags name pure colours). */
+function hexColour(c: number, out: number[]): number[] {
+  for (let k = 0; k < 3; k++) {
+    const v = ((c >> (16 - 8 * k)) & 255) / 255;
+    out[k] = 0.12 + 0.8 * v;
+  }
+  return out;
 }
 
 /** Ear clipping of a simple polygon (indices into set.xs/zs); returns triangles. */

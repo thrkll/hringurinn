@@ -24,5 +24,11 @@
   "height_m": { "house": 6.0, "cabin": 4.2, "farm": 5.0, "industrial": 8.0, "greenhouse": 4.2, "apartments": 10.0, "church": 9.0 },
   "small": { "area_m2": 30, "kind": "farm", "height_m": 3.0 },
   "large": { "area_m2": 400, "kind": "industrial" },
-  "gable": { "kinds": ["house", "cabin", "farm", "church", "greenhouse"], "max_area_m2": 700, "rect_fill": 0.86, "pitch": 0.5, "max_share": 0.45 }
+  "gable": { "kinds": ["house", "cabin", "farm", "church", "greenhouse"], "shapes": ["gabled", "gabled_height_moved", "hipped", "half-hipped", "pyramidal", "gambrel", "saltbox"], "max_area_m2": 700, "rect_fill": 0.86, "pitch": 0.5, "max_share": 0.45 },
+  "$claddings": "Wall cladding the game can draw; building:material values mapped onto them. Untagged buildings get one by kind (src/config.ts buildings.cladding).",
+  "claddings": ["metal", "plaster", "concrete", "wood", "brick", "glass"],
+  "materials": { "metal": "metal", "steel": "metal", "plaster": "plaster", "stone": "plaster", "concrete": "concrete", "wood": "wood", "timber_framing": "wood", "brick": "brick", "glass": "glass", "turf": "wood" },
+  "roof_material_colours": { "grass": "5F6B3A", "turf": "5F6B3A", "roof_tiles": "8E4A36", "tar_paper": "3A3B3D", "concrete": "8A8A86" },
+  "$shops": "Shop fronts on the ground floor: buildings holding a shop=* point or one of these amenities (or within near_m of one).",
+  "shops": { "amenity": ["restaurant", "cafe", "bar", "pub", "fast_food", "bank", "pharmacy", "ice_cream", "post_office", "nightclub"], "near_m": 6, "all_walls": 3, "min_wall_m": 4, "skip_kinds": ["greenhouse", "church", "cabin"] }
 }

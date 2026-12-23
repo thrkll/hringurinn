@@ -55,7 +55,10 @@ export function createTerrainMaterial(atmosphere: Atmosphere, renderer: THREE.We
       ],
     ]);
     patchSnow(shader, 0.72, 0.92); // steep slopes stay bare
-    if (d.strength <= 0) return; // detail off (low quality): no extra shader work
+    if (d.strength <= 0) { // detail off (low quality): no extra shader work
+      patchGround(shader);
+      return;
+    }
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = patchChunks(shader.vertexShader, [
       ['#include <common>', '#include <common>\nattribute vec4 detail;\ncentroid varying vec4 vDetail;'],
@@ -126,12 +129,78 @@ export function createTerrainMaterial(atmosphere: Atmosphere, renderer: THREE.We
         normal = normalize(normal - mat3(viewMatrix) * vec3(detailSlope.x, 0.0, detailSlope.y));`,
       ],
     ]);
+    patchGround(shader); // after the detail patch, so the ground is painted before the detail modulates it
   };
   material.fog = false;
   // Shared with other materials that use the detail texture (roads): same uniform object.
   material.userData.detail = uniforms.uDetail;
   material.userData.detailUniforms = uniforms;
   return material;
+}
+
+/**
+ * Town ground from the ground map (GroundMap.ts; atmosphere uniforms uGroundMap, uGroundRect):
+ * lawns, paved and gravel areas replace the land-cover colour, and walls shade the ground at their
+ * foot. Paved wins over gravel, gravel over lawn. Fades out towards the map's edge.
+ */
+function patchGround(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  const g = config.ground;
+  const srgb = (c: readonly number[]) => new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
+  Object.assign(shader.uniforms, {
+    uGroundLawn: { value: srgb(g.colours.lawn) },
+    uGroundPaved: { value: srgb(g.colours.paved) },
+    uGroundGravel: { value: srgb(g.colours.gravel) },
+    uGroundEdge: { value: g.edge },
+    uGroundContact: { value: g.contact.strength },
+  });
+  shader.fragmentShader = patchChunks(shader.fragmentShader, [
+    [
+      '#include <common>',
+      /* glsl */ `#include <common>
+      uniform sampler2D uGroundMap;
+      uniform vec4 uGroundRect;
+      uniform vec2 uGroundGrid;
+      uniform vec3 uGroundLawn;
+      uniform vec3 uGroundPaved;
+      uniform vec3 uGroundGravel;
+      uniform float uGroundEdge;
+      uniform float uGroundContact;
+      // Value noise on a lattice that repeats every 289 cells, so grid coordinates stay small.
+      float gHash(vec2 i) { i = mod(i, 289.0); return fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453); }
+      float gNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }`,
+    ],
+    [
+      '#include <color_fragment>',
+      /* glsl */ `#include <color_fragment>
+      if (uGroundRect.w > 0.5) {
+        vec2 guv = (vHazeWorld.xz - uGroundRect.xy) * uGroundRect.z;
+        vec2 ge = min(guv, 1.0 - guv);
+        float gin = smoothstep(0.0, uGroundEdge, min(ge.x, ge.y));
+        if (gin > 0.0) {
+          vec4 gm = texture2D(uGroundMap, guv) * gin;
+          if (gm.r + gm.g + gm.b + gm.a > 0.004) { // most of the countryside: nothing to paint
+          float paved = gm.g;
+          float gravel = gm.b * (1.0 - paved);
+          float lawn = gm.r * (1.0 - gm.g) * (1.0 - gm.b);
+          // Lawns vary: patches a little yellower or darker (grid-fixed, so the floating origin does not move them).
+          if (lawn > 0.002) {
+            vec2 gp = uGroundGrid + guv / uGroundRect.z;
+            float gn = 0.6 * gNoise(gp * 0.06) + 0.4 * gNoise(gp * 0.23);
+            vec3 lawnC = uGroundLawn * vec3(0.84 + 0.36 * gn, 0.88 + 0.24 * gn, 0.95 + 0.05 * gn);
+            diffuseColor.rgb = mix(diffuseColor.rgb, lawnC, lawn);
+          }
+          diffuseColor.rgb = mix(diffuseColor.rgb, uGroundGravel, gravel);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uGroundPaved, paved);
+          diffuseColor.rgb *= 1.0 - uGroundContact * gm.a;
+          }
+        }
+      }`,
+    ],
+  ]);
 }
 
 /**

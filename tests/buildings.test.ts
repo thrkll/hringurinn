@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { config } from '../src/config.ts';
-import { BuildingSet, buildingGeometry, type BuildingFile } from '../src/terrain/buildings.ts';
+import { BuildingSet, buildingGeometry, CLADDINGS, ROOF_PITCHED, type BuildingFile } from '../src/terrain/buildings.ts';
 
 // A 10 m x 6 m gable house (counter-clockwise seen from above: x east, z south) and an L-shaped flat building.
 const file: BuildingFile = {
@@ -105,4 +105,45 @@ test('the Hengill building files are valid and listed in the manifest', () => {
   const mesh = buildingGeometry(set, Array.from({ length: set.count }, (_, i) => i), () => 100, () => 0, config.buildings.palette, 0, 0)!;
   for (let k = 0; k < mesh.count * 3; k++) assert.ok(Number.isFinite(mesh.positions[k]));
   console.log(`  ${set.count} buildings, ${mesh.count / 3} triangles, ${set.cells.size} cells`);
+});
+
+test('format 3: shop front on the first wall, tagged cladding and colour, skin per vertex', () => {
+  const v3: BuildingFile = {
+    version: 3,
+    kinds: file.kinds,
+    claddings: ['metal', 'plaster', 'concrete', 'wood', 'brick', 'glass'],
+    buildings: [
+      // flags: shop front on wall 0 (bit 0), cladding 4 = wood (bits 2–4); red walls; roof untagged.
+      [0, 60, 15, 1 | (4 << 2), 0xff0000, -1, 1000, 1000, 1000, 1060, 1100, 1060, 1100, 1000],
+      [3, 80, 0, 0, -1, -1, 2000, 2000, 2000, 2200, 2200, 2200, 2200, 2100, 2100, 2100, 2100, 2000],
+    ],
+  };
+  const set = new BuildingSet(v3, 256);
+  assert.equal(set.flags[0] & 3, 1);
+  assert.equal(set.flags[0] >> 2, CLADDINGS.indexOf('wood') + 1);
+  assert.equal(set.wallColour[0], 0xff0000);
+  assert.equal(set.roofColour[0], -1);
+  assert.ok(set.contains(105, 103, 0), 'coordinates start after the six header values');
+  const mesh = buildingGeometry(set, [0, 1], () => 50, () => 0, config.buildings.palette, 0, 0)!;
+  const f = mesh.facade, sk = mesh.skin, n = mesh.normals, c = mesh.colours, p = mesh.positions;
+  assert.equal(sk.length, mesh.count * 2);
+  const style = config.buildings.palette.windows.house;
+  // Wall 0 (6 m, not the door wall) carries the shop flag; the 10 m door wall does not.
+  assert.ok(Math.abs(f[3] - (style * 1000 + 4.5 + 250)) < 1e-4, `shop flag on the first wall (${f[3]})`);
+  assert.ok(Math.abs(f[6 * 4 + 3] - (style * 1000 + 4.5 + 500)) < 1e-4, 'the door wall has no shop flag');
+  // Tagged red, toned: 0.12 + 0.8 × channel.
+  assert.ok(Math.abs(c[0] - 0.92) < 1e-6 && Math.abs(c[1] - 0.12) < 1e-6);
+  const untagged = (config.buildings.palette.cladding.industrial).map((e) => e[0]);
+  for (let v = 0; v < mesh.count; v++) {
+    const wall = n[v * 3 + 1] === 0;
+    const isHouse = p[v * 3] < 150;
+    if (!wall) {
+      assert.ok(sk[v * 2] >= ROOF_PITCHED, `roof vertex ${v} has a roof skin`);
+      continue;
+    }
+    if (isHouse) assert.equal(sk[v * 2], CLADDINGS.indexOf('wood') + 1);
+    else assert.ok(untagged.includes(sk[v * 2]), `untagged walls get their kind's cladding (${sk[v * 2]})`);
+    // Height above the ground (50): the wall foot is 0.3 m under it.
+    assert.ok(Math.abs(sk[v * 2 + 1] - (p[v * 3 + 1] - 50)) < 1e-4, `vertex ${v}: height above the ground`);
+  }
 });

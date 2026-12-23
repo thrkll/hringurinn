@@ -5,11 +5,15 @@ list of files) in the region's manifest.json. Run after build_terrain.py:
 
     .venv/Scripts/python pipeline/build_buildings.py pipeline/regions/hengill.json
 
-Output format (each file): {"version": 2, "units": ..., "kinds": [...], "buildings": [[kind,
-height_dm, roof_dm, x0, z0, x1, z1, ...], ...]} with coordinates in decimetres from the grid origin
-(x east, z south), outer ring without the closing point, counter-clockwise seen from above.
-roof_dm > 0 means a gable roof of that height on a four-cornered footprint (its ridge along the
-longer sides' direction), 0 a flat roof. Heights are from the top of the ground under the footprint.
+Output format (each file): {"version": 3, "units": ..., "kinds": [...], "claddings": [...],
+"buildings": [[kind, height_dm, roof_dm, flags, wall, roof, x0, z0, x1, z1, ...], ...]} with
+coordinates in decimetres from the grid origin (x east, z south), outer ring without the closing
+point, counter-clockwise seen from above. roof_dm > 0 means a gable roof of that height on a
+four-cornered footprint (its ridge along the longer sides' direction), 0 a flat roof. Heights are
+from the top of the ground under the footprint. flags: bit 0 a shop front on the first wall
+(x0, z0 → x1, z1; the ring starts there), bit 1 shop fronts on every wall, bits 2–4 the wall
+cladding from building:material (1-based index into "claddings", 0 = not tagged). wall and roof
+are the tagged building:colour and roof:colour as 0xRRGGBB, or -1.
 """
 from __future__ import annotations
 
@@ -110,6 +114,95 @@ def min_rect(xy: np.ndarray) -> tuple[float, float, float]:
     return best
 
 
+CSS_COLOURS = {
+    "white": 0xFFFFFF, "silver": 0xC0C0C0, "grey": 0x808080, "gray": 0x808080, "lightgrey": 0xD3D3D3, "lightgray": 0xD3D3D3,
+    "darkgrey": 0xA9A9A9, "darkgray": 0xA9A9A9, "black": 0x000000, "red": 0xB03028, "darkred": 0x8B0000, "maroon": 0x800000,
+    "green": 0x2E6B3A, "darkgreen": 0x006400, "blue": 0x2F4F8F, "navy": 0x000080, "yellow": 0xE8D36A, "orange": 0xE08A3C,
+    "brown": 0x8B5A3C, "beige": 0xE6DCC0, "tan": 0xD2B48C, "cream": 0xF3EBD0, "teal": 0x008080, "turquoise": 0x40C0B0,
+    "pink": 0xE8B0B8, "lightblue": 0xADD8E6, "lightyellow": 0xFFF6C0, "ivory": 0xFFFFF0, "olive": 0x808000,
+}
+
+
+def colour(value: str | None) -> int:
+    """A tagged colour (#rgb, #rrggbb or a CSS name) as 0xRRGGBB, or -1."""
+    if not value:
+        return -1
+    v = value.strip().lower().replace(" ", "")
+    if v.startswith("#") and len(v) in (4, 7):
+        try:
+            n = int(v[1:], 16)
+        except ValueError:
+            return -1
+        if len(v) == 4:
+            n = ((n >> 8 & 15) * 0x110000) | ((n >> 4 & 15) * 0x1100) | ((n & 15) * 0x11)
+        return n
+    return CSS_COLOURS.get(v, -1)
+
+
+def inside(xy: np.ndarray, px: float, pz: float) -> bool:
+    x, z = xy[:, 0], xy[:, 1]
+    xj, zj = np.roll(x, 1), np.roll(z, 1)
+    cross = ((z > pz) != (zj > pz)) & (px < (xj - x) * (pz - z) / np.where(zj == z, 1e-12, zj - z) + x)
+    return bool(np.count_nonzero(cross) & 1)
+
+
+def edge_distances(xy: np.ndarray, px: float, pz: float) -> np.ndarray:
+    """Distance from (px, pz) to each edge k (point k → k + 1)."""
+    a = xy
+    b = np.roll(xy, -1, axis=0)
+    d = b - a
+    L2 = np.maximum((d ** 2).sum(1), 1e-12)
+    t = np.clip(((px - a[:, 0]) * d[:, 0] + (pz - a[:, 1]) * d[:, 1]) / L2, 0, 1)
+    ex, ez = px - (a[:, 0] + d[:, 0] * t), pz - (a[:, 1] + d[:, 1] * t)
+    return np.hypot(ex, ez)
+
+
+def mark_shops(out: list, shops: list[tuple[float, float]], cfg: dict) -> int:
+    """Shop fronts: a building holding a shop point (or within `near_m` of one) gets one on the
+    wall nearest the point (its ring is rotated to start there); with `all_walls` points or more,
+    on every wall."""
+    sc = cfg["shops"]
+    cell = 50.0
+    index: dict[tuple[int, int], list[int]] = {}
+    rings = []
+    for i, b in enumerate(out):
+        xy = np.asarray(b[6:], float).reshape(-1, 2) / 10
+        rings.append(xy)
+        lo, hi = xy.min(0) - sc["near_m"], xy.max(0) + sc["near_m"]
+        for cx in range(int(lo[0] // cell), int(hi[0] // cell) + 1):
+            for cz in range(int(lo[1] // cell), int(hi[1] // cell) + 1):
+                index.setdefault((cx, cz), []).append(i)
+    hits: dict[int, list[tuple[float, float]]] = {}
+    for px, pz in shops:
+        best, best_d = -1, sc["near_m"]
+        for i in index.get((int(px // cell), int(pz // cell)), []):
+            xy = rings[i]
+            if inside(xy, px, pz):
+                best, best_d = i, -1.0
+                break
+            d = float(edge_distances(xy, px, pz).min())
+            if d < best_d:
+                best, best_d = i, d
+        if best >= 0 and cfg["kinds"][out[best][0]] not in sc["skip_kinds"]:
+            hits.setdefault(best, []).append((px, pz))
+    for i, pts in hits.items():
+        b = out[i]
+        if len(pts) >= sc["all_walls"]:
+            b[3] |= 2
+            continue
+        xy = rings[i]
+        lengths = np.hypot(*(np.roll(xy, -1, axis=0) - xy).T)
+        d = edge_distances(xy, *pts[0]) - 0.01 * lengths  # ties: the longer wall
+        d[lengths < sc["min_wall_m"]] = np.inf
+        k = int(np.argmin(d))
+        if not np.isfinite(d[k]):
+            continue
+        b[3] |= 1
+        coords = b[6:]
+        b[6:] = coords[2 * k:] + coords[:2 * k]
+    return len(hits)
+
+
 def classify(tags: dict, a: float, cfg: dict) -> tuple[int, float]:
     kinds = cfg["kinds"]
     kind = cfg["tags"].get(tags.get("building", "yes"))
@@ -147,6 +240,17 @@ def main() -> None:
     lon, lat = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform([x0, x1, x0, x1], [y0, y0, y1, y1])
     bbox = (min(lon), min(lat), max(lon), max(lat))
     data = fetch(cfg, bbox, Path(args.cache))
+    shops = []
+    if cfg.get("extract") and cfg.get("shops"):
+        sc = cfg["shops"]
+        amenities = set(sc["amenity"])
+        pts = osmpbf.points(osmpbf.extract(cfg["extract"], Path(args.cache)),
+                            lambda t: "shop" in t or t.get("amenity") in amenities, bbox)
+        for el in pts:
+            p = el.get("center") or ({"lon": el["lon"], "lat": el["lat"]} if "lon" in el else None)
+            if p:
+                x, y = to_grid.transform(p["lon"], p["lat"])
+                shops.append((x - grid["originX"], grid["originY"] - y))
     stamp = data.get("osm3s", {}).get("timestamp_osm_base", "")[:10] or datetime.date.today().isoformat()
 
     ox, oy = grid["originX"], grid["originY"]
@@ -179,13 +283,22 @@ def main() -> None:
             kind, height = classify(tags, a, cfg)
             roof = 0.0
             g = cfg["gable"]
-            if len(xy) == 4 and cfg["kinds"][kind] in g["kinds"] and a <= g["max_area_m2"]:
+            shape = tags.get("roof:shape")
+            gable_kind = cfg["kinds"][kind] in g["kinds"] if shape is None else shape in g["shapes"]
+            if len(xy) == 4 and gable_kind and a <= g["max_area_m2"]:
                 ra, _, short = min_rect(xy)
                 if a / ra >= g["rect_fill"]:
                     roof = min(g["pitch"] * short / 2, g["max_share"] * height)
             counts[kind] += 1
             coords = np.round(xy * 10).astype(int).ravel().tolist()
-            out.append([kind, int(round(height * 10)), int(round(roof * 10)), *coords])
+            clad = cfg["claddings"].index(cfg["materials"][tags.get("building:material", "")]) + 1 if tags.get("building:material") in cfg["materials"] else 0
+            roof_colour = colour(tags.get("roof:colour"))
+            if roof_colour < 0 and tags.get("roof:material") in cfg["roof_material_colours"]:
+                roof_colour = int(cfg["roof_material_colours"][tags["roof:material"]], 16)
+            out.append([kind, int(round(height * 10)), int(round(roof * 10)), clad << 2,
+                        colour(tags.get("building:colour")), roof_colour, *coords])
+
+    shop_buildings = mark_shops(out, shops, cfg) if shops else 0
 
     # One file per root tile (by the building's first point, so a building stays in the file of
     # the game's 512 m cell it belongs to), loaded by the game as the car comes near.
@@ -194,7 +307,7 @@ def main() -> None:
     built = {(r[0], r[1]) for r in manifest["roots"]}
     by_root: dict[tuple[int, int], list] = {}
     for b in out:
-        key = (b[3] // root_dm, b[4] // root_dm)
+        key = (b[6] // root_dm, b[7] // root_dm)
         if key in built:  # the lon/lat query box reaches beyond the terrain's root tiles
             by_root.setdefault(key, []).append(b)
     out = [b for items in by_root.values() for b in items]
@@ -208,12 +321,13 @@ def main() -> None:
     size = 0
     roots = []
     for (rx, ry), items in sorted(by_root.items()):
-        items.sort(key=lambda b: (b[4] // 2560, b[3] // 2560))  # roughly by 256 m cells
+        items.sort(key=lambda b: (b[7] // 2560, b[6] // 2560))  # roughly by 256 m cells
         path = folder / f"{rx}_{ry}.json"
         path.write_text(json.dumps({
-            "version": 2,
+            "version": 3,
             "units": "decimetres; coordinates from the grid origin, x east, z south",
             "kinds": cfg["kinds"],
+            "claddings": cfg["claddings"],
             "buildings": items,
         }, separators=(",", ":")), encoding="utf-8")
         size += path.stat().st_size
@@ -231,7 +345,8 @@ def main() -> None:
     }
     manifest_path.write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
     print(f"  {len(out)} buildings ({', '.join(f'{k} {c}' for k, c in zip(cfg['kinds'], counts))}), "
-          f"{skipped} skipped, {sum(1 for b in out if b[2] > 0)} gable roofs, {len(roots)} files, {size / 1e3:.0f} kB, {time.time() - t0:.1f} s")
+          f"{skipped} skipped, {sum(1 for b in out if b[2] > 0)} gable roofs, {shop_buildings} with shops ({len(shops)} shop points), "
+          f"{sum(1 for b in out if b[4] >= 0)} wall and {sum(1 for b in out if b[5] >= 0)} roof colours, {len(roots)} files, {size / 1e3:.0f} kB, {time.time() - t0:.1f} s")
 
 
 if __name__ == "__main__":

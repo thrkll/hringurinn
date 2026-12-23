@@ -632,6 +632,8 @@ export class Menu {
       for (const src of rd?.sources?.slice(1) ?? []) parent.append(this.creditRow(tr('Streets', 'Götur'), `${src.attribution} (${src.downloaded})`, src.url, src.license, src.licenseUrl));
       const bd = m.buildings;
       if (bd) parent.append(this.creditRow(tr('Buildings', 'Byggingar'), `${bd.attribution} (${bd.downloaded})`, bd.url, bd.license, bd.licenseUrl));
+      const gr = m.ground;
+      if (gr) parent.append(this.creditRow(tr('Land use', 'Landnotkun'), `${gr.attribution} (${gr.downloaded})`, gr.url, gr.license, gr.licenseUrl));
       const pl = m.places;
       if (pl) parent.append(this.creditRow(tr('Place names', 'Örnefni'), `${pl.attribution} (${pl.downloaded})`, pl.url, pl.license, pl.licenseUrl));
       const ft = m.features;

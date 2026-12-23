@@ -394,8 +394,12 @@ stores the car's projected position and heading every 5 s when it is dry and int
   solid rocks (`GroundScatter.clearSpot`).
 - **Buildings** (`src/terrain/buildings.ts`, `src/render/Buildings.ts`): OpenStreetMap footprints
   preprocessed by `pipeline/build_buildings.py` into one file per root tile,
-  `buildings/{x}_{y}.json` (decimetre rings in grid coordinates, kind, height, gable height;
-  180 kB for Hengill), listed in the manifest. A file is fetched when the camera or the car comes
+  `buildings/{x}_{y}.json` (format 3: decimetre rings in grid coordinates, kind, height, gable
+  height, flags, tagged wall and roof colours; 200 kB for Hengill), listed in the manifest. The
+  pipeline also reads `roof:shape`, `building:material`, `building:colour` and `roof:colour`, and
+  marks shop fronts: a building that holds an OSM shop or café point (or is within 6 m of one)
+  gets one on the wall nearest the point, which becomes the ring's first wall (three or more
+  points: every wall). A file is fetched when the camera or the car comes
   within `config.buildings.loadRadius` (at least the drawing radius + 1 km) of its root tile;
   rocks and trees wait for the file under them (`Buildings.readyAt`). In the game buildings are
   grouped in 512 m cells (a building belongs to the cell, and so the file, of its first point); a cell becomes one merged, vertex-coloured Lambert mesh when the ground
@@ -405,11 +409,30 @@ stores the car's projected position and heading every 5 s when it is dry and int
   attribute gives each wall vertex its place on the wall and its kind's window style
   (`config.buildings.windows`). The pattern draws framed rows per storey, centred on each wall,
   and fades to their average tone where they would shimmer. A door goes in the middle of each
-  building's longest wall: wide on farm and industrial buildings. Cells within 1.2 km are rebuilt from base-level heights once those
+  building's longest wall: wide on farm and industrial buildings. A `skin` attribute gives each
+  vertex its cladding (tagged, else picked by kind from `palette.cladding`) and its height above
+  the ground under the wall. The shader draws, with no texture: corrugated metal (bárujárn: a
+  normal ripple across the wall or down the roof, faded out where it would alias; metal-clad houses
+  are painted from `palette.metalHouse`), plaster noise, concrete panel joints, timber boards,
+  brick courses, greenhouse glass (with orange grow lights after dusk), gravel on flat roofs, a
+  concrete plinth and contact shading at the foot of walls (`config.buildings.skin`). Shop fronts
+  turn the ground storey of their wall into glass panels under a coloured sign band, lit after
+  dusk (`config.buildings.shops`). Cells within 1.2 km are rebuilt from base-level heights once those
   load. Cells within 250 m of the car get a static triangle-mesh collider made from the same
   triangles, so collision matches what is drawn (`scripts/buildings-check.mjs`). Rocks and trees
   keep 1.5 m clear of footprints, and spawning avoids them. Drawing radius per quality preset
   (1.5 / 3 / 5 km); about 11 extra draw calls in Hveragerði at 5 km.
+- **Town ground** (`src/terrain/ground.ts`, `src/render/GroundMap.ts`): land cover is sampled
+  every 10 m, too coarse for lawns and car parks. OpenStreetMap areas (parks and lawns, car parks
+  and paved squares, industrial and construction lots; `pipeline/build_ground.py` with
+  `pipeline/ground/osm.json`, one file per root tile, 2 MB for the capital area) are triangulated
+  in a worker (earcut) and drawn, with a band around every building wall (a garden around houses,
+  a paved yard around industrial buildings, contact shade at the foot), into a 1024² RGBA8 map
+  covering 1 km around the camera: R lawn, G paved, B gravel, A shade, all max-blended. It is
+  redrawn only after the camera moves 160 m or new data arrives (0.1 ms; the bands are built per
+  building cell, about 2 ms for four cells). The terrain shader paints the ground from it with one
+  texture fetch (paved over gravel over lawn, lawns varied by a grid-fixed noise) before the
+  detail texture, fading out at the map's edge (`config.ground`).
 - **Road sources.** The region's `roads` file (Vegagerðin's public roads) can be supplemented by
   `streets` (`pipeline/roads/osm-streets.json`: OpenStreetMap streets, read from the Geofabrik
   Iceland extract by `pipeline/demtiles/osmpbf.py`, or from Overpass in cached tiles). Streets are classified by their `highway` and `surface` tags, skip bridges and
@@ -502,6 +525,7 @@ to turn are `?lod=0.8`, `?view=8000`, `?dpr=1` and `?detail=0` (removes the deta
 | Rendering | **three** | Mature, small API surface for our needs, MIT | Babylon.js (heavier, more engine-like than needed) |
 | Physics, vehicle | **@dimforge/rapier3d-compat** | Actively maintained, fast (WebAssembly), heightfield colliders, built-in ray-cast vehicle controller, Apache-2.0 | cannon-es (has a RaycastVehicle and heightfields, but no release since 2022 and slower); the non-compat Rapier build (separate .wasm, smaller, but needs a bundler WebAssembly plugin) |
 | Coordinate transforms | **proj4** | Standard, MIT, about 30 kB gzipped; uses the CRS definition from the manifest, so any region and CRS works | Hand-written Lambert formulas (smaller, but specific to one CRS) |
+| Polygon triangulation (town ground) | **earcut** | The standard, small (3 kB), fast and robust ear-clipping triangulator, ISC; also inside Three.js, but importing Three.js into a worker for it would be heavy | Our own ear clipping (O(n³) on large parks), pre-triangulating in the pipeline (larger files) |
 | HLS radio streams | **hls.js** | The standard MSE player for HLS, Apache-2.0; loaded lazily, only when an HLS station is tuned; Safari plays HLS natively | Hand-written HLS parsing (fragile), MP3 mirrors of RÚV (none official over HTTPS) |
 | Free camera | **three/addons MapControls** | Part of Three.js, well suited to inspecting terrain | camera-controls (good, but an extra dependency for a debug camera) |
 | Driving cameras | own (about 250 lines) | Exponential smoothing plus terrain clearance is simpler than adapting a general controller | camera-controls |

@@ -687,6 +687,30 @@ export const config = {
   },
 
   /**
+   * Town ground (src/render/GroundMap.ts): OSM lawns, car parks and gravel lots
+   * (pipeline/build_ground.py) and the margins around buildings are drawn into a top-down map
+   * `size` m across in `texels`² around the camera, redrawn after it moves `recentre` m; the
+   * terrain shader paints the ground from it (fading out over the outer `edge` share of the map).
+   * Files load within `loadRadius` m of a root tile.
+   */
+  ground: {
+    size: 1024,
+    texels: 1024,
+    recentre: 160,
+    edge: 0.12,
+    loadRadius: 2500,
+    /** sRGB colours of the classes. */
+    colours: { lawn: [0.37, 0.47, 0.25], paved: [0.44, 0.44, 0.43], gravel: [0.55, 0.52, 0.46] },
+    /** Around each building kind: the class and how far it reaches (m): gardens, yards. */
+    halo: {
+      house: ['lawn', 8], apartments: ['lawn', 16], church: ['lawn', 10], cabin: ['lawn', 5],
+      industrial: ['paved', 10], farm: ['none', 0], greenhouse: ['gravel', 4],
+    } as Record<string, readonly [string, number]>,
+    /** Contact shade at the foot of walls: width (m) and darkening (0–1). */
+    contact: { width: 2.0, strength: 0.3 },
+  },
+
+  /**
    * Buildings (src/terrain/buildings.ts, src/render/Buildings.ts) from the region's
    * building files (OpenStreetMap footprints, pipeline/build_buildings.py; one per root tile).
    */
@@ -724,9 +748,51 @@ export const config = {
         apartments: [[0.35, 0.36, 0.37], [0.28, 0.29, 0.3]],
         church: [[0.62, 0.16, 0.14]],
       } as Record<string, number[][]>,
+      /** Houses clad in corrugated metal are painted: red, yellow, blue, green, white (sRGB). */
+      metalHouse: [[0.93, 0.93, 0.91], [0.93, 0.93, 0.91], [0.72, 0.2, 0.17], [0.93, 0.82, 0.42], [0.55, 0.69, 0.79], [0.38, 0.52, 0.42], [0.26, 0.32, 0.42], [0.82, 0.83, 0.8], [0.62, 0.32, 0.26], [0.9, 0.9, 0.84]],
       /** Window style per kind: an index into `windows` below, from 1 (greenhouses: none). */
       windows: { house: 1, cabin: 1, apartments: 2, farm: 3, industrial: 3, church: 4 } as Record<string, number>,
+      /**
+       * Wall cladding of buildings without a building:material tag, per kind: [cladding, weight],
+       * cladding 1 corrugated metal (bárujárn), 2 plaster, 3 concrete panels, 4 timber boards,
+       * 5 brick, 6 glass (src/terrain/buildings.ts CLADDINGS).
+       */
+      cladding: {
+        house: [[1, 0.4], [2, 0.45], [4, 0.15]],
+        cabin: [[4, 0.75], [1, 0.25]],
+        farm: [[1, 0.7], [2, 0.2], [4, 0.1]],
+        industrial: [[1, 0.5], [3, 0.4], [2, 0.1]],
+        greenhouse: [[6, 1]],
+        apartments: [[2, 0.55], [3, 0.4], [1, 0.05]],
+        church: [[2, 0.8], [1, 0.2]],
+      } as Record<string, number[][]>,
     },
+    /**
+     * Facade detail drawn in the building shader (no textures): corrugation (pitch and normal
+     * tilt, m), concrete panel size (m), timber board height (m), the plinth (height, sRGB colour),
+     * contact shading near the ground (darkest factor, height in m), and the fade of fine detail
+     * with distance (metres per pixel at which it is gone).
+     */
+    skin: {
+      corrugation: { pitch: 0.09, tilt: 0.28 },
+      panel: [3.0, 2.9],
+      board: 0.2,
+      plinth: { height: 0.45, colour: [0.5, 0.5, 0.49] },
+      contact: { min: 0.6, height: 1.8 },
+      fade: 0.05,
+    },
+    /**
+     * Shop fronts (OSM shops and cafés in the building): the ground storey of that wall becomes
+     * glass in panels with a sign band above, lit after dusk (share of shops lit, colour, intensity).
+     */
+    shops: {
+      panel: 2.2,
+      signs: [[0.12, 0.13, 0.14], [0.45, 0.08, 0.07], [0.08, 0.2, 0.14], [0.1, 0.14, 0.3], [0.9, 0.9, 0.88], [0.55, 0.35, 0.12]],
+      glass: [0.2, 0.25, 0.28],
+      lit: { share: 0.85, colour: [1.0, 0.82, 0.6], intensity: 0.7 },
+    },
+    /** Greenhouses glow under their grow lights after dusk (sodium orange; linear RGB). */
+    growLight: [1.0, 0.55, 0.2],
     /**
      * Window styles (shader pattern, no texture): storey height, sill and head height in the
      * storey, spacing and width (m). The pattern fades to an average tone where windows get
@@ -747,7 +813,7 @@ export const config = {
         [1.4, 2.8, 0.33, 0.22, 0.15], // church
       ],
       /** Glass and frame colours (sRGB); frame width (m) around the glass. */
-      glass: [0.26, 0.32, 0.38],
+      glass: [0.3, 0.37, 0.43],
       frameColour: [0.94, 0.94, 0.92],
       frame: 0.08,
       fade: 0.45,

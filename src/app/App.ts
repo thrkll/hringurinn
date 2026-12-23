@@ -20,6 +20,7 @@ import { setDetailOrigin, setDetailStrength } from '../render/TerrainMaterial.ts
 import { loadManifest, TileIndex } from '../terrain/manifest.ts';
 import { Buildings } from '../render/Buildings.ts';
 import { StreetLights } from '../render/StreetLights.ts';
+import { GroundMap } from '../render/GroundMap.ts';
 import { CarEffects } from '../render/CarEffects.ts';
 import { CarHealth } from '../vehicle/Damage.ts';
 import { GroundScatter } from '../render/GroundScatter.ts';
@@ -89,6 +90,7 @@ export class App {
   private readonly scatter: GroundScatter;
   private readonly buildings: Buildings;
   private readonly lights: StreetLights;
+  private readonly ground: GroundMap;
   private readonly headFwd = new THREE.Vector3();
   private readonly placeSpot = { x: 0, z: 0 };
   private readonly pendingPlace = { active: false, x: 0, z: 0, heading: 0 };
@@ -220,6 +222,8 @@ export class App {
     this.lights = new StreetLights(index, this.geo, this.terrain.sampler, this.roads, this.env.atmosphere);
     this.env.scene.add(this.lights.group);
     this.lights.start(index.baseUrl);
+    this.ground = new GroundMap(index, this.geo, this.env.atmosphere, this.buildings);
+    this.ground.start(index.baseUrl);
     const hl = config.lights.headlights;
     (this.env.atmosphere.uniforms.uHeadCone.value as THREE.Vector4).set(hl.inner, hl.outer, hl.range, hl.reach);
     this.audio.setSurfaceKeys(this.surfaces.keys);
@@ -434,6 +438,7 @@ export class App {
     this.scatter.update(dt, focusAhead, this.state === 'driving' ? this.vehiclePos : null);
     this.buildings.update(dt, focusAhead, this.state === 'driving' ? this.vehiclePos : null);
     const cam = this.env.camera;
+    this.ground.update(dt, cam.position, this.env.renderer);
     this.lights.update(dt, cam.position, this.env.renderer, this.env.renderer.domElement.height / (2 * Math.tan((cam.fov * Math.PI) / 360)));
     this.updateHeadlights();
     this.updateFade(now);

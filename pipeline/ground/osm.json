@@ -1,0 +1,29 @@
+{
+  "$comment": "Town ground from OpenStreetMap areas: lawns, paved yards and car parks, gravel lots. The game paints them into a ground map around the camera (src/render/GroundMap.ts) over the land-cover colours, which are too coarse (10 m) for town ground. A class is the first whose tags match; 'surface' tags move car parks and pitches between classes.",
+  "dataset": "OpenStreetMap areas (parks, lawns, car parks, pedestrian areas, industrial yards)",
+  "attribution": "Town ground © OpenStreetMap contributors",
+  "license": "ODbL 1.0",
+  "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+  "url": "https://www.openstreetmap.org/copyright",
+  "extract": "https://download.geofabrik.de/europe/iceland-latest.osm.pbf",
+  "simplify_m": 0.5,
+  "min_area_m2": 20,
+  "max_area_m2": 4000000,
+  "classes": ["lawn", "paved", "gravel"],
+  "surfaces": {
+    "paved": ["asphalt", "paved", "concrete", "paving_stones", "sett", "concrete:plates", "bricks", "artificial_turf:no"],
+    "gravel": ["gravel", "unpaved", "fine_gravel", "compacted", "dirt", "ground", "pebblestone", "sand", "rock"],
+    "lawn": ["grass", "artificial_turf"]
+  },
+  "rules": [
+    { "class": "paved", "tags": { "amenity": ["parking", "marketplace", "fuel", "bus_station"] } },
+    { "class": "paved", "tags": { "highway": ["pedestrian", "footway", "service", "platform"], "area": ["yes"] } },
+    { "class": "paved", "tags": { "area:highway": ["*"] } },
+    { "class": "paved", "tags": { "place": ["square"] } },
+    { "class": "paved", "tags": { "landuse": ["retail", "garages"] } },
+    { "class": "gravel", "tags": { "landuse": ["construction", "brownfield", "industrial", "railway", "port"] } },
+    { "class": "lawn", "tags": { "leisure": ["park", "garden", "pitch", "playground", "golf_course", "dog_park", "common", "recreation_ground"] } },
+    { "class": "lawn", "tags": { "landuse": ["grass", "village_green", "recreation_ground", "cemetery", "allotments", "meadow", "flowerbed"] } },
+    { "class": "lawn", "tags": { "amenity": ["grave_yard"] } }
+  ]
+}

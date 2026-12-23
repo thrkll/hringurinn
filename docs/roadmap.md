@@ -52,7 +52,8 @@ cover and roads, following [research/land-cover-roads-and-look.md](research/land
 
 The look beyond the slice (night lights, facades, road wear and furniture, bridges, sky and life,
 within a measured GPU budget) is planned in [research/look-and-atmosphere.md](research/look-and-atmosphere.md).
-Step 1, the night city (lit windows, sodium street lamps from OSM, headlights), is done.
+Step 1, the night city (lit windows, sodium street lamps from OSM, headlights), and step 2,
+facades and town ground (cladding, shop fronts, greenhouses; OSM lawns, car parks and yards), are done.
 
 After the slice (a detailed, researched plan with milestones and open questions is in
 [research/next-steps-plan.md](research/next-steps-plan.md)):
