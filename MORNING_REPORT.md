@@ -17,7 +17,7 @@ with the dev server running: `npm run smoke`, `npm run test:ground` / `test:rock
 | 4 | Graphics plan | `docs/GRAPHICS_PLAN.md` |
 | 5 | Graphics | Ground relief, seeded rocks and lava blocks, sparse trees (5d, finer displacement, not done) |
 | 5.5 | Driving character | Each car is driven by its real power, torque, mass, drive and clearance; Node tests for 0–100, top speed, gravel, sand, lava and moss |
-| 6 | Buildings | OSM footprints (2,124 in Hengill), solid, drawn to 3 km |
+| 6 | Buildings | OSM footprints (2,124 in Hengill), solid, drawn to 3 km; windows from a shader pattern (added this morning) |
 | 7 | Car health | Impact damage → smoke → fire → explosion → respawn on the nearest road |
 | 8 | Radio | RÚV Rás 1, Rás 2, Rondó; Bylgjan, Létt Bylgjan, FM957, X977: all verified playing; offline handled |
 | 8b | Exploration | Water depth and wading (the Pajero fords 70 cm), soft map edge, spray and dust, minimap, place names and discoveries, saved position, time of day and weather, `docs/IDEAS.md` |
