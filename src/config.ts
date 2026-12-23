@@ -319,6 +319,13 @@ export const config = {
     maxInstances: 24000,
   },
 
+  /**
+   * Overlay data (roads, buildings, town ground, street lamps) is loaded per root tile near the
+   * camera and dropped again once the camera and car are more than its load radius + `keep` m
+   * away, so memory stays bounded on long drives (a margin, so it is not reloaded back and forth).
+   */
+  overlays: { keep: 3000 },
+
   surfaces: {
     /** Seconds between surface queries under the wheels. */
     updateInterval: 0.05,

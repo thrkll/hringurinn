@@ -141,3 +141,20 @@ test('surfaces: road surface on the road, land cover beside it', async () => {
   }
   assert.ok(found >= 20);
 });
+
+test('road files far away are dropped, and the index is rebuilt when they come back', async () => {
+  const net = await network();
+  const roads = net.roadCount;
+  assert.ok(roads > 0 && net.filesHeld === 1);
+  const size = manifest.grid.resolution * manifest.tiling.tileCells * 2 ** index.rootLevel;
+  // Just inside the keep margin: kept. Beyond it: dropped.
+  net.update(size + config.surfaces.roadLoadRadius + config.overlays.keep - 10, 10000);
+  assert.equal(net.roadCount, roads);
+  net.update(size + config.surfaces.roadLoadRadius + config.overlays.keep + 10, 10000);
+  assert.equal(net.filesHeld, 0);
+  assert.equal(net.roadCount, 0);
+  assert.equal(net.onRoad(10000, 10000, 0), false);
+  net.update(10000, 10000);
+  await net.idle();
+  assert.equal(net.roadCount, roads);
+});

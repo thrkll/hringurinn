@@ -3,7 +3,8 @@
  * centreline). No Three.js or DOM APIs: also used by the Node tests.
  *
  * Road files (one per root tile, see roads.ts) are loaded lazily for root tiles near the vehicle
- * and kept for the session (they are small). A road crossing several root tiles appears in each
+ * and dropped again when it is far away (config.overlays.keep): the segment index is then rebuilt
+ * from the files that remain. A road crossing several root tiles appears in each
  * of their files; it is added once, by id. Segments go into a spatial hash of square cells, so a
  * query only looks at the segments near the point. Queries do not allocate: results are stored
  * in the instance fields.
@@ -12,7 +13,7 @@
  * the road files (gridX = sceneX + offsetX, gridZ = sceneZ + offsetZ, see GeoReference).
  */
 import { config } from '../config.ts';
-import type { TileIndex } from './manifest.ts';
+import { rootDistance, type TileIndex } from './manifest.ts';
 import { parseRoadFile, type RoadClassInfo, type RoadFile } from './roads.ts';
 
 export type RoadFileFetcher = (url: string) => Promise<RoadFile>;
@@ -58,6 +59,8 @@ export class RoadNetwork {
   private readonly fetchFile: RoadFileFetcher;
   private readonly cell: number;
   private readonly files = new Map<number, Promise<void> | null>(); // null = loaded
+  /** Parsed files by root key, kept to rebuild the index when a far file is dropped. */
+  private readonly parsed = new Map<number, RoadFile>();
   private readonly ids = new Set<number>();
   private readonly roadCls: number[] = [];
   private readonly roadNames: string[] = [];
@@ -111,7 +114,9 @@ export class RoadNetwork {
         }
         const pending = this.fetchFile(url).then(
           (file) => {
+            if (this.files.get(key) !== pending) return; // dropped while loading
             this.addFile(file);
+            this.parsed.set(key, file);
             this.files.set(key, null);
           },
           (err) => {
@@ -122,6 +127,26 @@ export class RoadNetwork {
         this.files.set(key, pending);
       }
     }
+    // Drop the files of root tiles far away and rebuild the index from the rest.
+    let dropped = false;
+    for (const [key, state] of this.files) {
+      if (rootDistance(gx, gz, Math.floor(key / 0x10000), key % 0x10000, size) <= radius + config.overlays.keep) continue;
+      if (state !== null) continue; // still loading: dropped once loaded, if still far
+      this.files.delete(key);
+      dropped = this.parsed.delete(key) || dropped;
+    }
+    if (dropped) {
+      this.ids.clear();
+      this.roadCls.length = this.roadNames.length = this.roadIds.length = 0;
+      this.ax.length = this.az.length = this.bx.length = this.bz.length = this.segRoad.length = 0;
+      this.hash.clear();
+      for (const file of this.parsed.values()) this.addFile(file);
+    }
+  }
+
+  /** Root tiles whose road file is held (loaded or loading); for tests and the developer overlay. */
+  get filesHeld(): number {
+    return this.files.size;
   }
 
   /** Whether the road file covering scene (x, z) has loaded (true where the region has no roads). */

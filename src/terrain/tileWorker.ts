@@ -45,12 +45,17 @@ async function readTile(url: string): Promise<{ data: Uint8Array; bytes: number 
   return { data: new Uint8Array(await new Response(stream).arrayBuffer()), bytes: buf.length };
 }
 
-/** Parsed road files, shared by every tile of their root tile (small; kept for the session). */
+/** Parsed road files, shared by every tile of their root tile; the most recently used few are kept. */
 const roadFiles = new Map<string, Promise<RoadFile>>();
+const ROAD_FILES_KEPT = 9;
 
 function roadFile(url: string): Promise<RoadFile> {
   let file = roadFiles.get(url);
-  if (!file) {
+  if (file) {
+    roadFiles.delete(url); // most recently used last
+    roadFiles.set(url, file);
+  } else {
+    if (roadFiles.size >= ROAD_FILES_KEPT) roadFiles.delete(roadFiles.keys().next().value!);
     file = readTile(url).then((r) => parseRoadFile(JSON.parse(new TextDecoder().decode(r.data))));
     file.catch(() => roadFiles.delete(url)); // retried with the next tile
     roadFiles.set(url, file);

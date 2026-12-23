@@ -1,8 +1,24 @@
 # Scaling to the whole of Iceland: analysis
 
-Status: analysis only (task 10, 2026-12-23). Nothing here is built. Figures measured on this
-repository are marked *measured*. Estimates are marked *est.*, and prices are list prices from
-memory that need checking before any decision.
+Status: analysis (task 10, 2026-12-23), updated the same day after the Reykjavík and Golden
+Circle world (`sw`, 18 root tiles) was built. Phase 1's multi-root manifest now exists, and
+overlay data is dropped when far away. Figures measured on this repository are marked
+*measured*. Estimates are marked *est.*, and prices are list prices from memory that need
+checking before any decision.
+
+## 0. How the world is organised (summary)
+
+- **One national grid.** Everything sits on the ÍslandsDEM lattice in ISN2016 / Lambert 2016:
+  26 × 19 root tiles of 20.48 km cover the country (532 × 389 km). A world's manifest lists the
+  roots it has; `sw` lists 18 of them. The country is the same manifest with ~250 roots
+  (roots that are entirely sea are not written).
+- **Per root:** a pyramid of terrain tiles (10–160 m samples, 341 files) and one file each for
+  roads, buildings, town ground and street lamps. Everything is addressed by root position.
+- **In the game only what is near exists:** the quadtree picks tiles within the view distance,
+  heights are cached up to a fixed count, colliders exist around the car, overlays load within
+  their load radius and are dropped beyond it + `config.overlays.keep` (3 km). The floating
+  origin keeps coordinates small. The cost per frame does not depend on the world's size.
+- **The game code knows no region:** CRS, roots and attributions come from the manifest.
 
 ## 1. Data sources and licences
 
@@ -20,6 +36,10 @@ manifest and credits, plus ODbL share-alike for files derived from OSM.
 
 ## 2. Total size
 
+- *Measured (`sw`, 18 roots, 2026-12-23):* 117 MB in 5,835 files: terrain levels 0–4 106 MB
+  (76 MB of it the 10 m level), buildings 8.3 MB (the capital area), town ground 2 MB, roads
+  0.9 MB, street lamps 0.6 MB. *Est. for the country:* 1.5–2 GB in about 80,000 files.
+
 - *Measured:* Hengill (20.5 × 20.5 km, five levels from 10 m to 160 m, heights and materials)
   is 7.4 MB on disk; 70 % of that is the 10 m level. Reykjanes, which is part sea, is 6.3 MB.
   Roads 24 kB, buildings 180 kB, places 4 kB per region.
@@ -36,8 +56,14 @@ manifest and credits, plus ODbL share-alike for files derived from OSM.
 
 - **Already generic:** the manifest has a root-tile grid (`rootColumns`, `roots`), tiles are
   addressed per level, the floating origin re-centres the scene, physics colliders exist only near
-  the car, and nothing hard-codes the region. The missing piece is many roots in one manifest,
-  plus 2–3 levels above the root (320–1280 m) for distant mountains and a country-wide minimap.
+  the car, and nothing hard-codes the region. Many roots in one manifest work (`sw`).
+- **Memory on long drives (done):** roads, buildings, town ground and lamps drop a root tile's data
+  when the camera and car are more than its load radius + 3 km away; the tile workers keep the
+  nine most recent road files. *Measured:* after garbage collection the heap is ~130 MB at
+  Gullfoss and returns to the same ~260 MB in Reykjavík on every round trip.
+- **Still missing:** 2–3 levels above the root (320–1280 m) for distant mountains beyond the
+  16 km view, a pre-rendered country overview map (the minimap draws from loaded terrain), and
+  per-root place files once the official place names (tens of thousands) replace OSM's.
 - **Precision:** with the floating origin, coordinates stay within ~1 km of the camera, so float32
   meshes and Rapier are fine anywhere in the country. Depth precision (1 m near plane, 14 km far)
   is fine. Projected coordinates must stay in float64 (they already do, in GeoReference).
@@ -75,9 +101,10 @@ free egress; egress pricing is the only thing that scales badly.
 
 ## 6. Phased approach
 
-1. **Corridor along the Ring Road (south-west):** one manifest with about 6 roots (Reykjavík →
-   Hellisheiði → Selfoss → Hella), multi-root streaming, levels above the root, a packed archive
-   per root, hosted on R2 or Pages. This proves the format and the streaming.
+1. **South-west (done as `sw`, 18 roots):** multi-root streaming and dropping far data work.
+   Still to do here: a packed archive per root and hosting outside git (GitHub Pages allows a
+   1 GB site, and gigabytes of tiles do not belong in the repository), then the streaming test
+   in section 7.
 2. **The south and west,** about 100 roots: the national road and building downloads, and a
    pipeline that runs root by root, resumable, ideally in CI.
 3. **The whole country,** about 470 roots: official place names, F-roads, a country minimap and

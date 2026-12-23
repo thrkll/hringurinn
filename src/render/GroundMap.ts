@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { config } from '../config.ts';
 import type { GeoReference } from '../geo/GeoReference.ts';
-import type { TileIndex } from '../terrain/manifest.ts';
+import { rootDistance, type TileIndex } from '../terrain/manifest.ts';
 import type { BuildingSet } from '../terrain/buildings.ts';
 import { buildingHalo, type GroundMesh } from '../terrain/ground.ts';
 import type { Atmosphere } from './Atmosphere.ts';
@@ -38,6 +38,8 @@ export class GroundMap {
   private readonly rootSize: number;
   private readonly withFile = new Set<number>();
   private readonly files = new Map<number, 'loading' | 'loaded'>();
+  /** Area meshes by root tile (dropped when far away). */
+  private readonly areas = new Map<number, THREE.Mesh>();
   /** Building margins by building cell key. */
   private readonly halos = new Map<number, { set: BuildingSet; mesh: THREE.Mesh }>();
   private baseUrl: string | null = null;
@@ -118,6 +120,7 @@ export class GroundMap {
     if (this.timer > 0) return;
     this.timer = 0.25;
     this.requestNear(gx, gz);
+    this.dropFar(gx, gz);
     const moved = Math.hypot(gx - this.cx, gz - this.cz) > c.recentre;
     if (moved) {
       this.cx = gx;
@@ -149,6 +152,27 @@ export class GroundMap {
     });
     for (const k of this.halos.keys()) if (!seen.has(k)) this.dropHalo(k);
     return built > 0;
+  }
+
+  /** Drops the areas of root tiles more than the load radius + config.overlays.keep away. */
+  private dropFar(gx: number, gz: number): void {
+    const far = config.ground.loadRadius + config.overlays.keep;
+    for (const [k, state] of this.files) {
+      if (state === 'loading' || rootDistance(gx, gz, Math.floor(k / 65536), k % 65536, this.rootSize) <= far) continue;
+      const mesh = this.areas.get(k);
+      if (mesh) {
+        this.scene.remove(mesh);
+        mesh.geometry.dispose();
+        this.areas.delete(k);
+        this.dirty = true;
+      }
+      this.files.delete(k);
+    }
+  }
+
+  /** Root tiles whose areas are held (for tests and the developer overlay). */
+  get filesHeld(): number {
+    return this.files.size;
   }
 
   private dropHalo(k: number): void {
@@ -207,7 +231,10 @@ export class GroundMap {
         this.files.set(k, 'loading');
         this.load(rx, ry)
           .then((m) => {
-            this.scene.add(this.meshOf(m));
+            if (this.files.get(k) !== 'loading') return;
+            const mesh = this.meshOf(m);
+            this.scene.add(mesh);
+            this.areas.set(k, mesh);
             this.dirty = true;
           })
           .catch((err) => console.warn(`Town ground ${rx},${ry} unavailable`, err))

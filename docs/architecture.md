@@ -110,6 +110,13 @@ come back as transferable typed arrays. The queue is re-prioritised on every LOD
 jobs that are no longer wanted are dropped. The main thread uploads at most a few meshes per
 frame. A failed tile is retried with exponential backoff.
 
+Overlay data is per root tile too: road files (`RoadNetwork`, and in each tile worker the nine
+most recently used), building footprints, town ground and street lamps load within their load
+radius and are dropped once the camera and car are more than that radius + `config.overlays.keep`
+(3 km) away (`rootDistance` in `manifest.ts`). `RoadNetwork` then rebuilds its segment hash from
+the files it keeps. So memory depends on the area around the car, not on the size of the world
+(see [ICELAND_SCALING_PLAN.md](ICELAND_SCALING_PLAN.md)).
+
 Memory management:
 
 - **Meshes** exist only while displayed (or while about to be displayed). Undisplayed meshes are

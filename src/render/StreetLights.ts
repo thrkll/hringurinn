@@ -20,7 +20,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { config } from '../config.ts';
 import type { GeoReference } from '../geo/GeoReference.ts';
 import type { HeightSampler } from '../terrain/HeightSampler.ts';
-import type { TileIndex } from '../terrain/manifest.ts';
+import { rootDistance, type TileIndex } from '../terrain/manifest.ts';
 import type { RoadNetwork } from '../terrain/RoadNetwork.ts';
 import { HAZE_GLSL, patchChunks, patchSnow, type Atmosphere } from './Atmosphere.ts';
 
@@ -56,6 +56,8 @@ export class StreetLights {
   private yFinal = new Uint8Array(0);
   private yaw = new Float32Array(0);
   private h = new Float32Array(0);
+  /** The root tile each lamp came from (dropped together when far away). */
+  private root = new Int32Array(0);
   private readonly poles: THREE.InstancedMesh;
   private readonly glows: THREE.InstancedMesh;
   private readonly glowUniforms: Record<string, THREE.IUniform>;
@@ -256,6 +258,7 @@ export class StreetLights {
     if (this.timer <= 0) {
       this.timer = 0.5;
       this.requestNear(gx, gz);
+      this.dropFar(gx, gz);
     }
     const dx = camera.x - this.last.x, dz = camera.z - this.last.z;
     if (this.dirty || dx * dx + dz * dz > 400) {
@@ -289,14 +292,43 @@ export class StreetLights {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             return res.json() as Promise<FeatureFile>;
           })
-          .then((file) => this.add(file))
+          .then((file) => {
+            if (this.files.get(k) === 'loading') this.add(file, k);
+          })
           .catch((err) => console.warn(`Street lamps ${rx},${ry} unavailable`, err))
           .finally(() => this.files.set(k, 'loaded'));
       }
     }
   }
 
-  private add(file: FeatureFile): void {
+  /** Drops the lamps of root tiles more than the load radius + config.overlays.keep away. */
+  private dropFar(gx: number, gz: number): void {
+    const far = config.lights.loadRadius + config.overlays.keep;
+    let gone = false;
+    for (const [k, state] of this.files) {
+      if (state === 'loading' || rootDistance(gx, gz, Math.floor(k / 65536), k % 65536, this.rootSize) <= far) continue;
+      this.files.delete(k);
+      gone = true;
+    }
+    if (!gone) return;
+    let n = 0;
+    for (let i = 0; i < this.n; i++) {
+      if (!this.files.has(this.root[i])) continue;
+      this.gx[n] = this.gx[i]; this.gz[n] = this.gz[i]; this.y[n] = this.y[i]; this.yFinal[n] = this.yFinal[i];
+      this.yaw[n] = this.yaw[i]; this.h[n] = this.h[i]; this.root[n] = this.root[i];
+      n++;
+    }
+    this.n = n;
+    this.dirty = true;
+    this.poolDirty = true;
+  }
+
+  /** Root tiles whose lamps are held (for tests and the developer overlay). */
+  get filesHeld(): number {
+    return this.files.size;
+  }
+
+  private add(file: FeatureFile, rootKey: number): void {
     const k = file.kinds.indexOf('street_lamp');
     const pts = k >= 0 ? file.points[k] : [];
     const add = pts.length / 2;
@@ -315,6 +347,9 @@ export class StreetLights {
       this.yFinal = grow(this.yFinal, (n) => new Uint8Array(n));
       this.yaw = grow(this.yaw, (n) => new Float32Array(n));
       this.h = grow(this.h, (n) => new Float32Array(n));
+      const root = new Int32Array(cap);
+      root.set(this.root);
+      this.root = root;
     }
     const [h0, h1] = config.lights.height;
     for (let i = 0; i < add; i++) {
@@ -328,6 +363,7 @@ export class StreetLights {
       // Height by a hash of the position: varied but the same every time.
       const u = ((Math.imul(x | 0, 0x9e3779b1) ^ Math.imul(z | 0, 0x85ebca6b)) >>> 0) / 4294967296;
       this.h[j] = h0 + (h1 - h0) * u;
+      this.root[j] = rootKey;
     }
     this.n = need;
     this.dirty = true;

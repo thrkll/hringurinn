@@ -13,7 +13,7 @@ import type * as RAPIER from '@dimforge/rapier3d-compat';
 import { config } from '../config.ts';
 import type { GeoReference } from '../geo/GeoReference.ts';
 import type { HeightSampler } from '../terrain/HeightSampler.ts';
-import type { TileIndex } from '../terrain/manifest.ts';
+import { rootDistance, type TileIndex } from '../terrain/manifest.ts';
 import { BuildingSet, buildingGeometry, cellKey, type BuildingData } from '../terrain/buildings.ts';
 import { patchChunks, patchSnow, type Atmosphere } from './Atmosphere.ts';
 
@@ -47,6 +47,8 @@ export class Buildings {
   private readonly files = new Map<number, 'loading' | 'loaded'>();
   /** Root tiles that have a building file. */
   private readonly withFile = new Set<number>();
+  /** The footprints of each loaded root tile (dropped with its cells when far away). */
+  private readonly rootSets = new Map<number, BuildingSet>();
 
   constructor(index: TileIndex, geo: GeoReference, sampler: HeightSampler, atmosphere: Atmosphere) {
     this.index = index;
@@ -135,6 +137,27 @@ export class Buildings {
     }
   }
 
+  /** Drops the root tiles (their cells, meshes and colliders) far from both the camera and the car. */
+  private dropFar(ax: number, az: number, bx: number, bz: number): void {
+    const keep = Math.max(config.buildings.loadRadius, config.buildings.radius + 1000) + config.overlays.keep;
+    for (const [key, set] of this.rootSets) {
+      const rx = Math.floor(key / 65536) - 32768, ry = (key % 65536) - 32768;
+      if (Math.min(rootDistance(ax, az, rx, ry, this.rootSize), rootDistance(bx, bz, rx, ry, this.rootSize)) <= keep) continue;
+      for (const [k, c] of this.cells) {
+        if (c.set !== set) continue;
+        this.drop(c);
+        this.cells.delete(k);
+      }
+      this.rootSets.delete(key);
+      this.files.delete(key);
+    }
+  }
+
+  /** Root tiles whose footprints are held (for tests and the developer overlay). */
+  get filesHeld(): number {
+    return this.rootSets.size;
+  }
+
   private worker: Worker | null = null;
   private readonly pending = new Map<number, { resolve: (d: BuildingData) => void; reject: (e: Error) => void }>();
   private nextJob = 0;
@@ -158,6 +181,7 @@ export class Buildings {
       this.worker!.postMessage({ id, url: new URL(path, this.baseUrl!).href });
     });
     const set = new BuildingSet(data, config.buildings.cell);
+    this.rootSets.set(cellKey(rx, ry), set);
     for (const [key, ids] of set.cells) {
       const cx = Math.floor(set.xs[set.start[ids[0]]] / set.cellSize);
       const cz = Math.floor(set.zs[set.start[ids[0]]] / set.cellSize);
@@ -197,8 +221,10 @@ export class Buildings {
     this.timer -= dt;
     if (this.timer > 0) return;
     this.timer = 0.25;
-    this.requestNear(this.geo.projectedX(camera.x) - grid.originX, grid.originY - this.geo.projectedY(camera.z));
+    const camX = this.geo.projectedX(camera.x) - grid.originX, camZ = grid.originY - this.geo.projectedY(camera.z);
+    this.requestNear(camX, camZ);
     if (vehicle) this.requestNear(this.geo.projectedX(vehicle.x) - grid.originX, grid.originY - this.geo.projectedY(vehicle.z));
+    this.dropFar(camX, camZ, vehicle ? this.geo.projectedX(vehicle.x) - grid.originX : camX, vehicle ? grid.originY - this.geo.projectedY(vehicle.z) : camZ);
     const radius = cfg.radius;
     let built = 0;
     let drawn = 0;

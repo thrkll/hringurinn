@@ -180,6 +180,13 @@ export async function loadManifest(baseUrl: string): Promise<TerrainManifest> {
  * manifest; the finer tiles of a root tile are added when its root manifest has been loaded
  * (`addRoot`). Absent tiles of a loaded root tile are open sea.
  */
+/** Distance (m) from grid point (gx, gz) to root tile (rx, ry) of `size` metres; 0 inside it. */
+export function rootDistance(gx: number, gz: number, rx: number, ry: number, size: number): number {
+  const ex = Math.max(rx * size - gx, 0, gx - (rx + 1) * size);
+  const ez = Math.max(ry * size - gz, 0, gz - (ry + 1) * size);
+  return Math.hypot(ex, ez);
+}
+
 export class TileIndex {
   readonly manifest: TerrainManifest;
   readonly baseUrl: string;
