@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests",
     "smoke": "node scripts/smoke.mjs",
-    "test": "node --test tests/",
+    "test": "node --test \"tests/*.test.ts\"",
     "perf": "node scripts/perf.mjs",
     "test:ground": "node scripts/ground-test.mjs",
     "test:rocks": "node scripts/rocks-check.mjs",
