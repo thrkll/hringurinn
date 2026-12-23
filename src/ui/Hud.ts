@@ -67,11 +67,11 @@ export class Hud {
     if (lc) $('attribution').append(` · ${tr('Land cover', 'Vistgerðir')}: `, link(lc.attribution, lc.url), ', ', link(lc.license, lc.licenseUrl));
     const rd = manifest.roads;
     if (rd) $('attribution').append(` · ${tr('Roads', 'Vegir')}: `, link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
-    // OpenStreetMap layers (streets, buildings, place names) share one credit line.
+    // OpenStreetMap layers (streets, buildings, place names, street lamps) share one credit line.
     const streets = rd?.sources?.find((src) => src.url.includes('openstreetmap.org'));
-    const osm = [streets, manifest.buildings, manifest.places].filter((d) => !!d);
+    const osm = [streets, manifest.buildings, manifest.places, manifest.features].filter((d) => !!d);
     if (osm.length) {
-      const names = [streets ? tr('streets', 'götur') : '', manifest.buildings ? tr('buildings', 'byggingar') : '', manifest.places ? tr('place names', 'örnefni') : ''].filter(Boolean);
+      const names = [streets ? tr('streets', 'götur') : '', manifest.buildings ? tr('buildings', 'byggingar') : '', manifest.places ? tr('place names', 'örnefni') : '', manifest.features ? tr('street lamps', 'ljósastaurar') : ''].filter(Boolean);
       const what = names.length > 1 ? `${names.slice(0, -1).join(', ')}${tr(' and ', ' og ')}${names.at(-1)}` : names[0];
       const d = osm[0]!;
       $('attribution').append(` · ${what[0].toUpperCase()}${what.slice(1)} `, link('© OpenStreetMap contributors', d.url), ', ', link(d.license, d.licenseUrl));

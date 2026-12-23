@@ -83,6 +83,22 @@ export interface TerrainManifest {
     count: number;
   } | null;
   /** Named places and landmarks (pipeline/build_places.py). */
+  /** Point features for street furniture (pipeline/build_features.py), one file per root tile. */
+  features?: {
+    dataset: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    url: string;
+    downloaded: string;
+    /** Path relative to the manifest, with {x} and {y} for the root tile. */
+    path: string;
+    /** Kind names, in the order of each file's point lists. */
+    kinds: string[];
+    /** Root tiles with a file and their feature counts: [x, y, count]. */
+    roots: [number, number, number][];
+    count: number;
+  };
   places?: {
     dataset: string;
     attribution: string;

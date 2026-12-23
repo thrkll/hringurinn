@@ -634,6 +634,8 @@ export class Menu {
       if (bd) parent.append(this.creditRow(tr('Buildings', 'Byggingar'), `${bd.attribution} (${bd.downloaded})`, bd.url, bd.license, bd.licenseUrl));
       const pl = m.places;
       if (pl) parent.append(this.creditRow(tr('Place names', 'Örnefni'), `${pl.attribution} (${pl.downloaded})`, pl.url, pl.license, pl.licenseUrl));
+      const ft = m.features;
+      if (ft) parent.append(this.creditRow(tr('Street lamps', 'Ljósastaurar'), `${ft.attribution} (${ft.downloaded})`, ft.url, ft.license, ft.licenseUrl));
     }
     const list = (title: string, items: Credit[]) => {
       if (!items.length) return;

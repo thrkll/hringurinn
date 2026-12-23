@@ -40,6 +40,9 @@ is to make the whole of Iceland explorable, including the seabed.
 - Time of day (T) and weather (Y): the real summer sun path for the region, low golden light in
   the evening and bright midnight-sun twilight; cloud, fog, rain and snow. Wet and snowy ground
   has less grip. "Real time" (the default) follows the solar clock at the region.
+- Night in town: windows light up after dusk (fewer late at night), sodium street lamps at the
+  positions mapped in OpenStreetMap light the streets in warm pools, and the car's headlights
+  light the road ahead.
 - Radio (R): live Icelandic stations (RÚV Rás 1, Rás 2, Rondó; Bylgjan, Létt Bylgjan, FM957,
   X977), played straight from the broadcasters' own public streams, plus a generative ambient station.
 - Terrain is streamed from an LOD tile pyramid. A quadtree picks the tile levels (10–160 m
@@ -181,6 +184,10 @@ footprints for this area.
 Place names and landmarks (towns, peaks, waterfalls, hot springs, lakes, viewpoints …) also come
 from OpenStreetMap, by `pipeline/build_places.py`; Landmælingar's official place-name database
 (Örnefnagrunnur, CC BY 4.0) is richer and the natural next source.
+Street lamps are OpenStreetMap `highway=street_lamp` nodes, written by
+`pipeline/build_features.py` (kinds in `pipeline/features/osm.json`) into one small file per root
+tile. Run `build_buildings.py`, `build_places.py` and `build_features.py` after `build_terrain.py`,
+which replaces the region's folder.
 
 ```bash
 python -m venv .venv
@@ -188,6 +195,7 @@ python -m venv .venv
 .venv/Scripts/python pipeline/build_terrain.py pipeline/regions/sw.json      # about 8 min
 .venv/Scripts/python pipeline/build_buildings.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_places.py pipeline/regions/sw.json
+.venv/Scripts/python pipeline/build_features.py pipeline/regions/sw.json
 ```
 
 To add a region, copy a file in `pipeline/regions/`, change the centre, spawn point and output

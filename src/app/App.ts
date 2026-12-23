@@ -19,6 +19,7 @@ import { createRoadMaterial } from '../render/RoadMaterial.ts';
 import { setDetailOrigin, setDetailStrength } from '../render/TerrainMaterial.ts';
 import { loadManifest, TileIndex } from '../terrain/manifest.ts';
 import { Buildings } from '../render/Buildings.ts';
+import { StreetLights } from '../render/StreetLights.ts';
 import { CarEffects } from '../render/CarEffects.ts';
 import { CarHealth } from '../vehicle/Damage.ts';
 import { GroundScatter } from '../render/GroundScatter.ts';
@@ -36,7 +37,7 @@ import { choiceName, SEASON_CHOICES, TIME_CHOICES, WEATHER_CHOICES, type Choice 
 import { kmh, tr } from '../ui/i18n.ts';
 import { PlaceGuide } from '../ui/PlaceGuide.ts';
 import { VehiclePhysics, type DriveInput } from '../vehicle/VehiclePhysics.ts';
-import { CAR_SUN, VehicleView } from '../vehicle/VehicleView.ts';
+import { CAR_LAMP, CAR_SUN, VehicleView } from '../vehicle/VehicleView.ts';
 import { Input, PAD } from './Input.ts';
 
 type State = 'loading' | 'driving';
@@ -87,6 +88,8 @@ export class App {
   private readonly roads: RoadNetwork | null;
   private readonly scatter: GroundScatter;
   private readonly buildings: Buildings;
+  private readonly lights: StreetLights;
+  private readonly headFwd = new THREE.Vector3();
   private readonly placeSpot = { x: 0, z: 0 };
   private readonly pendingPlace = { active: false, x: 0, z: 0, heading: 0 };
   private readonly surfaces: SurfaceModel;
@@ -214,6 +217,11 @@ export class App {
     this.scatter = new GroundScatter(index, this.geo, this.terrain.sampler, this.surfaces, this.roads, this.env.atmosphere, this.buildings);
     this.buildings.start(index.baseUrl);
     this.env.scene.add(this.scatter.group);
+    this.lights = new StreetLights(index, this.geo, this.terrain.sampler, this.roads, this.env.atmosphere);
+    this.env.scene.add(this.lights.group);
+    this.lights.start(index.baseUrl);
+    const hl = config.lights.headlights;
+    (this.env.atmosphere.uniforms.uHeadCone.value as THREE.Vector4).set(hl.inner, hl.outer, hl.range, hl.reach);
     this.audio.setSurfaceKeys(this.surfaces.keys);
     this.wheelKick = Uint8Array.from(this.surfaces.keys, (k) => config.effects.dust.includes(k) ? 2 : config.effects.grit.includes(k) ? 3 : 0);
     this.audio.onMessage = (text) => this.hud.notice(text, config.audio.radio.messageSeconds);
@@ -332,6 +340,25 @@ export class App {
     this.hud.setHealth(100);
   }
 
+  /** The headlight cone in the shaders (Atmosphere.nightLight): from the front of the car, tilted down. */
+  private updateHeadlights(): void {
+    const u = this.env.atmosphere.uniforms;
+    const colour = u.uHeadColour.value as THREE.Vector3;
+    const h = config.lights.headlights;
+    const lights = u.uLights.value as number;
+    if (lights > 0) this.lights.lightAt(this.vehiclePos.x, this.vehiclePos.y + 0.8, this.vehiclePos.z, CAR_LAMP.value).multiplyScalar(lights);
+    else CAR_LAMP.value.set(0, 0, 0);
+    if (this.state !== 'driving' || !this.vehicle || this.health.stage === 'exploded' || this.drowned >= 0) {
+      colour.set(0, 0, 0);
+      return;
+    }
+    const f = this.headFwd.set(0, 0, 1).applyQuaternion(this.view.root.quaternion);
+    (u.uHeadPos.value as THREE.Vector3).copy(this.view.root.position).addScaledVector(f, this.vehicle.spec.halfExtents[2]).y += 0.7;
+    const c = Math.cos(h.tilt), sn = Math.sin(h.tilt);
+    (u.uHeadDir.value as THREE.Vector3).set(f.x * c, f.y * c - sn, f.z * c).normalize();
+    colour.set(h.colour[0], h.colour[1], h.colour[2]).multiplyScalar(h.intensity);
+  }
+
   /** Before each physics step: small trees in the car's way snap and take some of its speed. */
   private breakTrees(step: number): void {
     const v = this.vehicle!;
@@ -406,6 +433,9 @@ export class App {
     this.terrain.update(dt, focusAhead);
     this.scatter.update(dt, focusAhead, this.state === 'driving' ? this.vehiclePos : null);
     this.buildings.update(dt, focusAhead, this.state === 'driving' ? this.vehiclePos : null);
+    const cam = this.env.camera;
+    this.lights.update(dt, cam.position, this.env.renderer, this.env.renderer.domElement.height / (2 * Math.tan((cam.fov * Math.PI) / 360)));
+    this.updateHeadlights();
     this.updateFade(now);
     this.env.render();
     this.photo.afterRender(this.env.renderer.domElement); // same frame as the render

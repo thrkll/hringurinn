@@ -1,0 +1,12 @@
+{
+  "$comment": "Point features from OpenStreetMap for street furniture drawn by the game (build_features.py). Kinds map from OSM node tags in order; each kind is a flat list of positions per root tile. Street lamps: 36,494 mapped in the sw region (December 2026).",
+  "dataset": "OpenStreetMap point features (street lamps)",
+  "attribution": "Street furniture © OpenStreetMap contributors",
+  "license": "ODbL 1.0",
+  "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+  "url": "https://www.openstreetmap.org/copyright",
+  "extract": "https://download.geofabrik.de/europe/iceland-latest.osm.pbf",
+  "kinds": [
+    { "name": "street_lamp", "tags": { "highway": ["street_lamp"] } }
+  ]
+}

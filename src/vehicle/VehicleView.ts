@@ -43,6 +43,9 @@ function patchTexturePaint(material: THREE.Material, u: TexturePaint): void {
  */
 export const CAR_SUN = { value: 1 };
 
+/** Street-lamp light at the car (StreetLights.lightAt × the night factor; App sets it each frame). */
+export const CAR_LAMP = { value: new THREE.Vector3() };
+
 const CAR_LIGHTS = (() => {
   const call = 'getDirectionalLightInfo( directionalLight, directLight );';
   const chunk = THREE.ShaderChunk.lights_fragment_begin;
@@ -59,9 +62,11 @@ function patchCarSun(material: THREE.Material): void {
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
     shader.uniforms.uCarSun = CAR_SUN;
+    shader.uniforms.uCarLamp = CAR_LAMP;
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uCarSun;')
-      .replace('#include <lights_fragment_begin>', CAR_LIGHTS);
+      .replace('#include <common>', '#include <common>\nuniform float uCarSun;\nuniform vec3 uCarLamp;')
+      .replace('#include <lights_fragment_begin>', CAR_LIGHTS)
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse += uCarLamp * BRDF_Lambert(diffuseColor.rgb);');
   };
   material.customProgramCacheKey = () => `${key}|carSun`;
 }

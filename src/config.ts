@@ -658,6 +658,35 @@ export const config = {
   },
 
   /**
+   * Night lights (src/render/StreetLights.ts): street lamps at their OpenStreetMap positions
+   * (pipeline/build_features.py), lit with config.sky.lightsOn. Files load within `loadRadius` m of
+   * the camera. Poles are drawn within `poleRadius` m and their glow (an additive sprite, at least
+   * `glow.minPixels` across) within `glowRadius` m. The light they cast is a top-down map around
+   * the camera (`pool`: `size` m across in `texels`², redrawn after the camera moves `recentre` m)
+   * that every hazed material samples: a pool of `radius` m under each lamp, `intensity` at its
+   * centre, falling off as from a lamp `mount` m up. Sodium orange, as Reykjavík's older lamps.
+   */
+  lights: {
+    loadRadius: 3000,
+    poleRadius: 900,
+    glowRadius: 3000,
+    maxInstances: 12000,
+    /** Pole height range (m, per lamp by hash) and the arm reaching out over the road (m). */
+    height: [7, 10] as const,
+    arm: 1.6,
+    /** A lamp's arm points at the nearest road centreline within this many metres. */
+    roadSearch: 30,
+    colour: [1.0, 0.5, 0.17] as const,
+    pool: { size: 1024, texels: 512, radius: 20, mount: 8, intensity: 1.1, recentre: 96 },
+    glow: { size: 1.6, minPixels: 2.5, intensity: 0.9 },
+    /**
+     * Headlights at night: a cone (cosines of the inner and outer half angles) from the front of
+     * the car, tilted `tilt` rad down, with `range` m to half strength, out to `reach` m.
+     */
+    headlights: { colour: [1.0, 0.93, 0.8] as const, intensity: 2.2, range: 22, reach: 90, inner: 0.96, outer: 0.84, tilt: 0.06 },
+  },
+
+  /**
    * Buildings (src/terrain/buildings.ts, src/render/Buildings.ts) from the region's
    * building files (OpenStreetMap footprints, pipeline/build_buildings.py; one per root tile).
    */

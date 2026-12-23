@@ -226,6 +226,8 @@ def _nodes(path: Path, needed: np.ndarray, wanted: Callable[[Tags], bool] | None
                     tagged.append({"type": "node", "id": int(ids[node]), "tags": tags,
                                    "lat": 1e-9 * (block.lat_off + block.gran * int(lats[node])),
                                    "lon": 1e-9 * (block.lon_off + block.gran * int(lons[node]))})
+        if not len(needed):  # only tagged nodes wanted (no ways matched)
+            continue
         k = np.searchsorted(needed, ids)
         hit = (k < len(needed)) & (needed[np.minimum(k, len(needed) - 1)] == ids)
         if hit.any():

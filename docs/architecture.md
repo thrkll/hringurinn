@@ -319,6 +319,30 @@ grazing angles. The ground darkens a little (`config.sky.wet`). Snow settles the
 steep slopes stay bare, and roads turn packed grey-white (`config.sky.snow`). Applied when the setting changes and once a minute in real-time mode; the
 browser scripts pin `?time=16`. No northern lights: midsummer nights are bright.
 
+**Night lights** (`config.lights`, `config.buildings.windows.lit`). `uLights` (0 by day, 1 at
+night) follows the sun between −6° and 1° (`config.sky.lightsOn`), earlier in heavy weather.
+- *Windows*: the window pattern in `Buildings.ts` lights a share of the panes after dusk, by the hour
+  (`lit.share`), in a few warm tints with curtains and a ceiling gradient. Each building gets a
+  seed packed into its `facade` attribute (`z = half length + 1000·seed`), so the lit panes are
+  stable. Far away the pattern fades to the average glow.
+- *Street lamps* (`src/render/StreetLights.ts`): `features/{x}_{y}.json` files (OSM street lamps in
+  decimetre grid coordinates, from `pipeline/build_features.py`) are fetched for root tiles within
+  `loadRadius`. Each lamp faces the nearest road (`Roads.nearest`). Within `poleRadius` they are
+  one instanced pole mesh with an arm and a head that glows at night. Within `glowRadius` they are
+  additive point sprites with a minimum pixel size, so distant streets read as strings of light.
+  Rebuilt after the camera moves 20 m (about 1.6 ms for 27,000 lamps).
+- *The light they cast* is a lamp light map, not lights. It is a 512² half-float render target
+  covering 1024 m around the camera, redrawn after the camera moves 96 m. Each lamp adds a soft
+  disc (inverse-square-ish falloff from the head, `pool`). Alpha max-blends its base height, so
+  roofs far above a lamp and valleys below it get no light.
+- *Headlights* are one analytic cone from the car's front (`uHead*` uniforms, `headlights`).
+- Both go through `nightLight()` in `Atmosphere.ts`, which every patched Lambert material (terrain,
+  roads, buildings, water, scatter) adds to its diffuse light. Overlapping pools saturate softly.
+  The car's own materials are not hazed: `StreetLights.lightAt` sums the pools at the car on the
+  CPU into `CAR_LAMP` (`VehicleView.ts`).
+- Cost on the RX 580 at 720p: about 1–1.5 ms more GPU at night in the city (2–3.5 ms in all),
+  nothing by day (the code returns early, and glows are hidden).
+
 **Finding your way.** `PlaceGuide.ts` checks a few times a second which place from `places.json`
 (`src/terrain/places.ts`, from `pipeline/build_places.py`) the car is at (within its kind's radius,
 nearest relative to the radius), fades in its name with the kind and elevation, and records

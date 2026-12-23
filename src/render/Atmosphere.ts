@@ -47,6 +47,9 @@ float hazeAmount(float cameraY, vec3 dir, float dist) {
 }
 `;
 
+/** The haze uniforms and functions, for custom shaders that share Atmosphere.uniforms. */
+export const HAZE_GLSL = () => `${GLSL_UNIFORMS}\n${GLSL_FUNCTIONS}`;
+
 /** Terrain sun shadows (SunShadow): 0–1 sunlight at a world position, 1 outside the grid. */
 const GLSL_SHADOW = /* glsl */ `
 uniform sampler2D uSunShadow;
@@ -57,6 +60,46 @@ float sunShadow(vec3 w) {
   float edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
   if (edge <= 0.0) return 1.0;
   return mix(1.0, texture2D(uSunShadow, uv).r, smoothstep(0.0, 0.06, edge));
+}
+`;
+
+/**
+ * Night light (StreetLights, App): street-lamp pools from a top-down light map around the camera
+ * (rgb light, a = 1000 + the lamps' base height) and the car's headlight cone. Irradiance at
+ * world position w with view-space normal n; nothing by day.
+ */
+const GLSL_NIGHT = /* glsl */ `
+uniform sampler2D uLampMap;
+uniform vec4 uLampRect;
+uniform vec3 uHeadPos;
+uniform vec3 uHeadDir;
+uniform vec3 uHeadColour;
+uniform vec4 uHeadCone; // cos inner, cos outer, range to half strength, reach (m)
+vec3 nightLight(vec3 w, vec3 n) {
+  vec3 light = vec3(0.0);
+  if (uLights <= 0.0) return light;
+  if (uLampRect.w > 0.5) {
+    vec2 uv = (w.xz - uLampRect.xy) * uLampRect.z;
+    if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
+      vec4 m = texture2D(uLampMap, uv);
+      // Lamps light what is below their heads, not roofs high above or a valley far below.
+      float above = w.y - (m.a - 1000.0);
+      float k = (1.0 - smoothstep(8.0, 14.0, above)) * smoothstep(-8.0, -3.0, above);
+      vec3 upV = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+      // Overlapping pools saturate softly (dense town streets), as the eye adapts.
+      light += m.rgb / (1.0 + 0.4 * m.r) * k * (0.25 + 0.75 * max(dot(n, upV), 0.0));
+    }
+  }
+  vec3 d = w - uHeadPos;
+  float dist = length(d);
+  if (dist < uHeadCone.w && dist > 0.3) {
+    vec3 l = d / dist;
+    float cone = smoothstep(uHeadCone.y, uHeadCone.x, dot(l, uHeadDir));
+    float fall = (1.0 - smoothstep(0.6 * uHeadCone.w, uHeadCone.w, dist)) / (1.0 + dist * dist / (uHeadCone.z * uHeadCone.z));
+    vec3 lv = (viewMatrix * vec4(l, 0.0)).xyz;
+    light += uHeadColour * cone * fall * max(dot(n, -lv), 0.0);
+  }
+  return light * uLights;
 }
 `;
 
@@ -78,6 +121,12 @@ export function patchChunks(source: string, patches: [include: string, replaceme
     source = source.replace(include, () => replacement);
   }
   return source;
+}
+
+function blackPixel(): THREE.DataTexture {
+  const t = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
+  t.needsUpdate = true;
+  return t;
 }
 
 function whitePixel(): THREE.DataTexture {
@@ -128,6 +177,14 @@ export class Atmosphere {
     /** Artificial light, 0 (day) to 1 (night), and the share of windows lit now (SkyController). */
     uLights: { value: 0 },
     uLitShare: { value: 0 },
+    /** Street-lamp light map (StreetLights sets both; inactive until then). */
+    uLampMap: { value: blackPixel() as THREE.Texture },
+    uLampRect: { value: new THREE.Vector4(0, 0, 1, 0) },
+    /** Headlights (App, each frame): position, unit direction, colour × intensity (0 = off), cone. */
+    uHeadPos: { value: new THREE.Vector3() },
+    uHeadDir: { value: new THREE.Vector3(0, 0, -1) },
+    uHeadColour: { value: new THREE.Vector3() },
+    uHeadCone: { value: new THREE.Vector4(0.96, 0.84, 22, 90) },
   };
   readonly sky: THREE.Mesh;
 
@@ -169,8 +226,9 @@ export class Atmosphere {
     ]);
     shader.fragmentShader = patchChunks(shader.fragmentShader, [
       ['#include <color_pars_fragment>', centroid(THREE.ShaderChunk.color_pars_fragment)],
-      ['#include <fog_pars_fragment>', `centroid varying vec3 vHazeWorld;\n${GLSL_UNIFORMS}\n${GLSL_FUNCTIONS}\n${GLSL_SHADOW}`],
+      ['#include <fog_pars_fragment>', `centroid varying vec3 vHazeWorld;\n${GLSL_UNIFORMS}\n${GLSL_FUNCTIONS}\n${GLSL_SHADOW}\n${GLSL_NIGHT}`],
       ['#include <lights_fragment_begin>', LIGHTS_WITH_SHADOW],
+      ['#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse += BRDF_Lambert(diffuseColor.rgb) * nightLight(vHazeWorld, normal);'],
       [
         '#include <fog_fragment>',
         /* glsl */ `{
