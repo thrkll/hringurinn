@@ -181,6 +181,27 @@ export class RoadNetwork {
   }
 
   /**
+   * Calls `fn` for every loaded segment in the box around scene (x, z) (for the minimap), in grid
+   * coordinates relative to that point, with the road's class. A segment spanning several hash
+   * cells is reported once per cell.
+   */
+  forEachSegment(x: number, z: number, radius: number, fn: (ax: number, az: number, bx: number, bz: number, cls: number) => void): void {
+    const gx = x + this.offsetX;
+    const gz = z + this.offsetZ;
+    const c = this.cell;
+    for (let cz = Math.floor((gz - radius) / c); cz <= Math.floor((gz + radius) / c); cz++) {
+      for (let cx = Math.floor((gx - radius) / c); cx <= Math.floor((gx + radius) / c); cx++) {
+        const list = this.hash.get(cellKey(cx, cz));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const s = list[k];
+          fn(this.ax[s] - gx, this.az[s] - gz, this.bx[s] - gx, this.bz[s] - gz, this.roadCls[this.segRoad[s]]);
+        }
+      }
+    }
+  }
+
+  /**
    * Finds the road nearest to scene (x, z) within `radius` metres of its centreline. Roads are
    * ranked by the distance beyond their driven half width, so a point on a wide road next to a
    * narrow one belongs to the road it is on. Returns `found`; details are in the result fields.

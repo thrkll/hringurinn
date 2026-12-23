@@ -52,8 +52,13 @@ export class Hud {
     if (lc) $('attribution').append(' · Land cover: ', link(lc.attribution, lc.url), ', ', link(lc.license, lc.licenseUrl));
     const rd = manifest.roads;
     if (rd) $('attribution').append(' · Roads: ', link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
-    const bd = manifest.buildings;
-    if (bd) $('attribution').append(' · ', link(bd.attribution, bd.url), ', ', link(bd.license, bd.licenseUrl));
+    // OpenStreetMap layers (buildings, place names) share one credit line.
+    const osm = [manifest.buildings, manifest.places].filter((d) => !!d);
+    if (osm.length) {
+      const what = [manifest.buildings ? 'Buildings' : '', manifest.places ? 'place names' : ''].filter(Boolean).join(' and ');
+      const d = osm[0]!;
+      $('attribution').append(` · ${what[0].toUpperCase()}${what.slice(1)} `, link('© OpenStreetMap contributors', d.url), ', ', link(d.license, d.licenseUrl));
+    }
   }
 
   show(): void {

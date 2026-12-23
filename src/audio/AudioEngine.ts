@@ -96,6 +96,26 @@ export class AudioEngine {
     src.stop(t + (explosion ? 3.1 : 0.6));
   }
 
+  /** A soft two-note chime (a place discovered). Nodes per event (rare). */
+  chime(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.effects || ctx.state !== 'running') return;
+    const t = ctx.currentTime;
+    [659.25, 987.77].forEach((f, k) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      const t0 = t + k * 0.16;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.12, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.4);
+      o.connect(g).connect(this.effects!);
+      o.start(t0);
+      o.stop(t0 + 1.5);
+    });
+  }
+
   /** Mute key (N). */
   toggleMute(): void {
     this.muted = !this.muted;

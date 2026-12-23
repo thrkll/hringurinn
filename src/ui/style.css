@@ -407,3 +407,39 @@ body.menu-open #attribution {
   .car-selected { font-size: 11px; }
   .car-ratings { font-size: 10px; gap: 1px 8px; }
 }
+
+/* Minimap (src/ui/Minimap.ts): top right, under the developer overlay when that is open. */
+#minimap {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  width: 168px;
+  height: 168px;
+  padding: 0;
+  border-radius: 50%;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+}
+body.menu-open #minimap, #dev:not(.hidden) ~ #minimap, body.hud-off #minimap { display: none; }
+@media (max-width: 700px), (max-height: 480px) {
+  #minimap { width: 112px; height: 112px; }
+}
+
+/* Place name card (src/ui/PlaceGuide.ts): fades in at the top centre. */
+#place {
+  position: fixed;
+  top: 9%;
+  left: 50%;
+  transform: translate(-50%, -6px);
+  text-align: center;
+  color: #fff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7), 0 0 2px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transition: opacity 0.8s ease, transform 0.8s ease;
+  pointer-events: none;
+}
+#place.show { opacity: 1; transform: translate(-50%, 0); }
+#place .place-name { font: 600 30px/1.15 system-ui, sans-serif; letter-spacing: 0.02em; }
+#place .place-sub { font: 15px/1.4 system-ui, sans-serif; opacity: 0.9; }
+#place.new .place-sub { color: #ffd666; }
+body.menu-open #place { display: none; }

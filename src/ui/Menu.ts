@@ -75,6 +75,7 @@ const OPTIONS: Option[] = [
     ],
   },
   { key: 'showHud', label: 'Show HUD', section: 'Interface', type: 'toggle' },
+  { key: 'showMap', label: 'Show map (M)', section: 'Interface', type: 'toggle' },
   { key: 'mouseSensitivity', label: 'Mouse sensitivity', section: 'Interface', type: 'range', min: 0.3, max: 3, step: 0.1, format: (v) => `${v.toFixed(1)}×` },
   { key: 'invertY', label: 'Invert mouse look', section: 'Interface', type: 'toggle' },
   { key: 'volume', label: 'Master volume', section: 'Sound', type: 'range', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
@@ -190,6 +191,10 @@ export class Menu {
     if (m.buildings) {
       const bd = m.buildings;
       rows.push(this.creditRow('Buildings', `${bd.attribution} (${bd.downloaded})`, bd.url, bd.license, bd.licenseUrl));
+    }
+    if (m.places) {
+      const pl = m.places;
+      rows.push(this.creditRow('Place names', `${pl.attribution} (${pl.downloaded})`, pl.url, pl.license, pl.licenseUrl));
     }
     rows.push(this.creditRow('Vehicle', '2012 Polo GTI by giuffrida.rosario (adapted)',
       'https://sketchfab.com/3d-models/volkswagen-polo-gti-mk5-typ-6r-2012-021de920b682415c9de3737154cddedb',

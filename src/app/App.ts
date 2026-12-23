@@ -29,6 +29,8 @@ import type { Menu } from '../ui/Menu.ts';
 import { AutoQuality, type SettingsStore } from '../ui/settings.ts';
 import { SurfaceModel } from '../vehicle/Surfaces.ts';
 import { WaterModel } from '../vehicle/Water.ts';
+import { Minimap } from '../ui/Minimap.ts';
+import { PlaceGuide } from '../ui/PlaceGuide.ts';
 import { VehiclePhysics, type DriveInput } from '../vehicle/VehiclePhysics.ts';
 import { VehicleView } from '../vehicle/VehicleView.ts';
 import { Input, PAD } from './Input.ts';
@@ -54,6 +56,9 @@ export class App {
   private accumulator = 0;
   private last = 0;
   private readonly spawn: { x: number; z: number; heading: number };
+  /** Where this session starts: the saved position (src/config.ts save) or the region's spawn. */
+  private readonly start: { x: number; z: number; heading: number };
+  private saveTimer = 0;
   private readonly drive: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
   // Interpolation state (previous and current physics poses).
   private readonly prevPos = new THREE.Vector3();
@@ -94,6 +99,9 @@ export class App {
     if (this.vehicle && (h1 === this.chassis || h2 === this.chassis)) this.health.contact(force, config.physics.timestep, this.vehicle.massKg);
   };
   private underwater = 0;
+  // Finding your way: place names, discoveries and the minimap.
+  private readonly places: PlaceGuide;
+  private readonly minimap: Minimap;
   // Water (src/vehicle/Water.ts): depth under the car, drowned engine, respawn.
   private readonly water: WaterModel;
   private waterDepth = 0;
@@ -134,7 +142,8 @@ export class App {
   private constructor(canvas: HTMLCanvasElement, index: TileIndex, menu: Menu, settings: SettingsStore) {
     const m = index.manifest;
     this.env = new Environment(canvas);
-    this.geo = new GeoReference(m);
+    const saved = App.loadSave();
+    this.geo = new GeoReference(m, saved ? { x: saved.x, y: saved.y } : undefined);
     const roadMaterial = m.roads ? createRoadMaterial(this.env.atmosphere, m.roads.classes, this.env.terrainMaterial.userData.detail) : null;
     this.terrain = new TerrainManager(index, this.geo, this.env.terrainMaterial, roadMaterial);
     this.env.scene.add(this.terrain.group);
@@ -158,6 +167,11 @@ export class App {
     const offsetZ = m.grid.originY - this.geo.projectedY(0);
     this.roads = m.roads ? new RoadNetwork(index, offsetX, offsetZ) : null;
     this.surfaces = new SurfaceModel(index, offsetX, offsetZ, this.roads, (key) => this.terrain.materials(key));
+    this.places = new PlaceGuide(config.region, (gx, gz) => this.terrain.sampler.heightAt(gx - this.surfaces.offsetX, gz - this.surfaces.offsetZ));
+    if (m.places) this.places.load(new URL(m.places.path, index.baseUrl).href).catch((err) => console.warn('Place names unavailable', err));
+    this.places.onDiscover = () => this.audio.chime();
+    this.minimap = new Minimap(m.landcover?.materials ?? [], (x, z) => this.surfaces.materialAt(x, z), (x, z) => this.terrain.sampler.heightAt(x, z), this.roads, this.places);
+    this.minimap.setVisible(settings.values.showMap);
     this.water = new WaterModel(this.surfaces, (x, z) => this.terrain.sampler.heightAt(x, z), m.seaLevel, m.landcover?.materials ?? []);
     this.bounds = m.grid.bounds;
     this.buildings = new Buildings(index, this.geo, this.terrain.sampler, this.env.atmosphere);
@@ -178,6 +192,7 @@ export class App {
     };
     this.free = new FreeCamera(this.env.camera, canvas, heightAt);
     this.spawn = { x: this.geo.localX(m.spawn.x), z: this.geo.localZ(m.spawn.y), heading: (m.spawn.headingDeg * Math.PI) / 180 };
+    this.start = saved ? { x: this.geo.localX(saved.x), z: this.geo.localZ(saved.y), heading: saved.heading } : { ...this.spawn };
     // Floating origin: everything the app keeps in scene coordinates moves with the origin (the
     // terrain and physics register their own listeners).
     setDetailOrigin(this.env.terrainMaterial, this.geo.originX, this.geo.originY);
@@ -189,7 +204,8 @@ export class App {
       this.view.root.position.copy(this.vehiclePos);
       this.free.shift(dx, dz);
       this.effects.shift(dx, dz);
-      for (const o of [this.spawn, this.lastRoad, this.pendingPlace]) {
+      this.minimap.shift(dx, dz);
+      for (const o of [this.spawn, this.start, this.lastRoad, this.pendingPlace]) {
         o.x -= dx;
         o.z -= dz;
       }
@@ -202,8 +218,8 @@ export class App {
     });
 
     // Overview position while the first tiles stream in.
-    this.vehiclePos.set(this.spawn.x, m.spawn.elevation, this.spawn.z);
-    this.env.camera.position.set(this.spawn.x, m.spawn.elevation + 400, this.spawn.z + 900);
+    this.vehiclePos.set(this.start.x, m.spawn.elevation, this.start.z);
+    this.env.camera.position.set(this.start.x, m.spawn.elevation + 400, this.start.z + 900);
     this.env.camera.lookAt(this.vehiclePos);
     this.view.root.visible = false;
     this.env.scene.add(this.view.root);
@@ -335,6 +351,7 @@ export class App {
     this.perf.afterRender(this.env.renderer);
     this.updateAutoQuality(dt);
     this.updateHud(dt);
+    this.updateMap(dt);
     this.input.endFrame();
     this.perf.endCpu();
   }
@@ -345,14 +362,14 @@ export class App {
     const step = config.physics.timestep;
 
     if (this.state === 'loading') {
-      // Wait until the colliders around the spawn point exist, then drop the vehicle in.
-      physics.updateColliders(this.spawn.x, this.spawn.z);
+      // Wait until the colliders around the start point exist, then drop the vehicle in.
+      physics.updateColliders(this.start.x, this.start.z);
       this.terrain.setRequiredTiles(physics.requiredTiles);
-      const ground = this.terrain.sampler.heightAt(this.spawn.x, this.spawn.z);
-      this.roads?.update(this.spawn.x, this.spawn.z); // the rocks keep off roads, so the spot needs them
-      const roadsReady = !this.roads || this.roads.loadedAt(this.spawn.x, this.spawn.z);
-      if (ground === null || !roadsReady || !physics.groundReady(this.spawn.x, this.spawn.z) || this.terrain.stats().displayed === 0) return;
-      this.placeVehicle(this.spawn.x, this.spawn.z, this.spawn.heading);
+      const ground = this.terrain.sampler.heightAt(this.start.x, this.start.z);
+      this.roads?.update(this.start.x, this.start.z); // the rocks keep off roads, so the spot needs them
+      const roadsReady = !this.roads || this.roads.loadedAt(this.start.x, this.start.z);
+      if (ground === null || !roadsReady || !physics.groundReady(this.start.x, this.start.z) || this.terrain.stats().displayed === 0) return;
+      this.placeVehicle(this.start.x, this.start.z, this.start.heading);
       this.state = 'driving';
       this.view.root.visible = true;
       this.hud.setStatus(null);
@@ -680,6 +697,11 @@ export class App {
       this.chase.input.enabled = !this.free.enabled;
     }
     // Driving cameras (V), photo mode (P; K or Enter saves a PNG).
+    if (i.wasPressed('KeyM')) {
+      this.settings.set('showMap', !this.settings.values.showMap);
+      this.minimap.setVisible(this.settings.values.showMap);
+      this.menu.refresh();
+    }
     if (i.wasPressed('KeyV')) {
       if (this.free.enabled) {
         this.free.disable();
@@ -739,6 +761,7 @@ export class App {
     this.audio.applyVolumes();
     this.hud.units = v.units;
     document.body.classList.toggle('hud-off', !v.showHud);
+    this.minimap?.setVisible(v.showMap); // undefined during the constructor's first call
     this.menu.refresh();
   }
 
@@ -754,6 +777,45 @@ export class App {
   }
 
   // ---- HUD ---------------------------------------------------------------------------------
+
+  /** The saved position for this region, if any (projected coordinates). */
+  private static loadSave(): { x: number; y: number; heading: number } | null {
+    if (!config.save.resume) return null;
+    try {
+      const all = JSON.parse(localStorage.getItem(config.save.storageKey) ?? '{}') as Record<string, { x: number; y: number; heading: number }>;
+      const s = all[config.region];
+      return s && Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.heading) ? s : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Saves where the car is, if it is somewhere sensible to come back to (dry, not wrecked). */
+  private savePosition(): void {
+    if (this.paused || this.drowned >= 0 || this.waterDepth > 0 || this.health.stage === 'exploded' || this.health.stage === 'fire') return;
+    const p = this.currPos;
+    try {
+      const all = JSON.parse(localStorage.getItem(config.save.storageKey) ?? '{}') as Record<string, unknown>;
+      all[config.region] = { x: Math.round(this.geo.projectedX(p.x) * 10) / 10, y: Math.round(this.geo.projectedY(p.z) * 10) / 10, heading: Math.round(this.vehicle!.heading * 1000) / 1000 };
+      localStorage.setItem(config.save.storageKey, JSON.stringify(all));
+    } catch {
+      // Storage blocked: nothing is saved.
+    }
+  }
+
+  /** Place names, discoveries and the minimap (each throttles itself). */
+  private updateMap(dt: number): void {
+    if (this.state !== 'driving' || !this.vehicle) return;
+    const p = this.vehiclePos;
+    const gx = p.x + this.surfaces.offsetX;
+    const gz = p.z + this.surfaces.offsetZ;
+    this.places.update(dt, gx, gz);
+    if ((this.saveTimer += dt) >= config.save.interval) {
+      this.saveTimer = 0;
+      this.savePosition();
+    }
+    if (!this.hud.devVisible && !this.menu.isOpen) this.minimap.update(dt, p.x, p.z, this.vehicle.heading, gx, gz);
+  }
 
   private updateHud(dt: number): void {
     if (!this.hud.tick(dt)) return;

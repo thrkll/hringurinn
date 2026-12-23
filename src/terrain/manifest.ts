@@ -77,6 +77,17 @@ export interface TerrainManifest {
     path: string;
     count: number;
   } | null;
+  /** Named places and landmarks (pipeline/build_places.py). */
+  places?: {
+    dataset: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    url: string;
+    downloaded: string;
+    path: string;
+    count: number;
+  } | null;
   spawn: { x: number; y: number; elevation: number; headingDeg: number };
   /**
    * Root tiles of the world: [x, y, minHeight, maxHeight, filledFraction, hasRoadFile]. Root

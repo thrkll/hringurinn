@@ -29,6 +29,7 @@ export interface Settings {
   buildings: number;
   units: 'kmh' | 'mph';
   showHud: boolean;
+  showMap: boolean;
   invertY: boolean;
   /** Mouse-look speed multiplier. */
   mouseSensitivity: number;
@@ -49,7 +50,7 @@ const radioMix = config.audio.volume.radio;
 
 function defaults(): Settings {
   const start = config.ui.auto.start;
-  return { car: 'polo', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, invertY: false,
+  return { car: 'polo', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, invertY: false,
     mouseSensitivity: 1, volume: config.audio.volume.master, effectsVolume: 1, radioVolume: 1 };
 }
 

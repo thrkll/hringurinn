@@ -243,6 +243,16 @@ preset down above 12 ms or up below 5 ms, never back up to a level it left. Game
 once per frame in `Input.ts` (standard mapping), only after one has connected. Overlays respect
 `body.menu-open`, `body.hud-off` and `body.photo-mode`.
 
+**Finding your way.** `PlaceGuide.ts` checks a few times a second which place from `places.json`
+(`src/terrain/places.ts`, from `pipeline/build_places.py`) the car is at (within its kind's radius,
+nearest relative to the radius), fades in its name with the kind and elevation, and records
+discoverable kinds in localStorage (`hringurinn.discovered.v1`, per region), with a soft chime.
+`Minimap.ts` draws a north-up 2.4 km map on a 2D canvas five times a second: a 64 × 64 land-cover
+sample with hill shading from the loaded terrain (re-sampled after 150 m), the road segments from
+`RoadNetwork.forEachSegment`, landmarks (filled once discovered) and the car. `App.savePosition`
+stores the car's projected position and heading every 5 s when it is dry and intact
+(`hringurinn.save.v1`); the next visit starts there (the GeoReference origin too).
+
 ## Rendering
 
 - `MeshLambertMaterial` with vertex colours: one shared material for all terrain

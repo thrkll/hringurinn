@@ -28,6 +28,10 @@ is to make the whole of Iceland explorable, including the seabed.
 - Water you can ford or drown in: streams are shallow, lakes deep (estimated from the distance to
   the shore); each car has its own wading depth (the Pajero 70 cm, the Polo 25 cm). Spray in water,
   dust on gravel and tracks. A soft stop at the edge of the map.
+- Finding your way: a minimap (land cover, hill shading, roads, landmarks), real place names that
+  fade in as you arrive (Hveragerði, Hengill 805 m, Reykjadalur …) and a discovered list kept in
+  the browser. The game remembers where you were and starts there next time (`?resume=0` to
+  start at the spawn point).
 - Radio (R): live Icelandic stations (RÚV Rás 1, Rás 2, Rondó; Bylgjan, Létt Bylgjan, FM957,
   X977), played straight from the broadcasters' own public streams, plus a generative ambient station.
 - Terrain is streamed from an LOD tile pyramid. A quadtree picks the tile levels (10–160 m
@@ -92,6 +96,7 @@ in step with it.
 | N | Sound on/off |
 | Mouse / wheel | Click Drive or the view once to look around freely. Scroll to zoom. Drag if pointer lock is unavailable. |
 | V | Next camera: chase, hood, drone |
+| M | Map on/off |
 | P | Photo mode (hides the HUD); K or Enter saves a PNG |
 | C | Toggle the free camera (drag to pan, right-drag to rotate, wheel to zoom) |
 | F3 or ` | Developer overlay |
@@ -147,6 +152,9 @@ Buildings come from **OpenStreetMap** (footprints and, where tagged, heights; ot
 estimates by building type), fetched once from the Overpass API by `pipeline/build_buildings.py`
 (run it after `build_terrain.py`; the game reads the processed `buildings.json` and never calls
 OSM). Official Icelandic open data has address points but no building footprints for this area.
+Place names and landmarks (towns, peaks, waterfalls, hot springs, lakes, viewpoints …) also come
+from OpenStreetMap, by `pipeline/build_places.py`; Landmælingar's official place-name database
+(Örnefnagrunnur, CC BY 4.0) is richer and the natural next source.
 
 ```bash
 python -m venv .venv
@@ -172,11 +180,11 @@ download the data manually.
 > `vegakerfi_ist120_2024_1` and `vegirinatturuislands_2022_1`, downloaded December 2026, licensed
 > under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://gagnaveita.vegagerdin.is/>.
 >
-> Buildings: **© OpenStreetMap contributors**, available under the
+> Buildings and place names: **© OpenStreetMap contributors**, available under the
 > [Open Database Licence (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
-> Source: <https://www.openstreetmap.org/copyright>. `public/terrain/*/buildings.json` is a
-> derived database (simplified, classified footprints with estimated heights) and is itself
-> available under the ODbL.
+> Source: <https://www.openstreetmap.org/copyright>. `public/terrain/*/buildings.json` and
+> `places.json` are derived databases (simplified, classified footprints with estimated heights;
+> named points by kind) and are themselves available under the ODbL.
 
 The processed tiles in `public/terrain/` are derived from ÍslandsDEM, Vistgerðakort Íslands and
 Vegagerðin's road data:

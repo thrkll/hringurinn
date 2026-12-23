@@ -1,0 +1,23 @@
+{
+  "$comment": "Named places and landmarks from OpenStreetMap (Overpass API, fetched once and cached; the game reads the preprocessed file). The official alternative is Landmælingar's place-name database (Örnefnagrunnur, CC BY 4.0), which is richer but needs a WFS download and kind mapping: a good next step. Kinds map from OSM tags in order; 'discover' kinds count towards the discovered list; 'radius_m' is how near the car must be for the name to show.",
+  "dataset": "OpenStreetMap named places and landmarks",
+  "attribution": "Place names © OpenStreetMap contributors",
+  "license": "ODbL 1.0",
+  "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+  "url": "https://www.openstreetmap.org/copyright",
+  "overpass": "https://overpass-api.de/api/interpreter",
+  "kinds": [
+    { "name": "town",      "label": "town",        "tags": { "place": ["town", "city"] },                    "radius_m": 1500, "discover": true },
+    { "name": "village",   "label": "village",     "tags": { "place": ["village", "suburb"] },               "radius_m": 900,  "discover": true },
+    { "name": "peak",      "label": "peak",        "tags": { "natural": ["peak", "volcano"] },               "radius_m": 500,  "discover": true },
+    { "name": "crater",    "label": "crater",      "tags": { "natural": ["crater"], "geological": ["volcanic_caldera_rim", "volcanic_vent"] }, "radius_m": 300, "discover": true },
+    { "name": "waterfall", "label": "waterfall",   "tags": { "waterway": ["waterfall"] },                    "radius_m": 250,  "discover": true },
+    { "name": "hotspring", "label": "hot spring",  "tags": { "natural": ["hot_spring", "geyser", "fumarole"] }, "radius_m": 200, "discover": true },
+    { "name": "lake",      "label": "lake",        "tags": { "natural": ["water"] },                         "radius_m": 600,  "discover": true },
+    { "name": "viewpoint", "label": "viewpoint",   "tags": { "tourism": ["viewpoint"] },                     "radius_m": 150,  "discover": true },
+    { "name": "sight",     "label": "sight",       "tags": { "tourism": ["attraction"], "historic": ["*"], "natural": ["cave_entrance"] }, "radius_m": 150, "discover": true },
+    { "name": "hut",       "label": "mountain hut", "tags": { "tourism": ["alpine_hut", "wilderness_hut"], "amenity": ["shelter"] }, "radius_m": 150, "discover": true },
+    { "name": "farm",      "label": "farm",        "tags": { "place": ["farm", "isolated_dwelling", "hamlet"] }, "radius_m": 250, "discover": false },
+    { "name": "locality",  "label": "",            "tags": { "place": ["locality"], "natural": ["hill", "ridge", "valley", "saddle", "cliff"] }, "radius_m": 350, "discover": false }
+  ]
+}

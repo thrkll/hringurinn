@@ -337,6 +337,24 @@ harsh; `config.damage.scale` is the knob.
 - Limitation: on a lake the car still rides on the water surface (no bed to sink into); the spray
   and the drag sell it, a sinking car would need lakebed data.
 
+### Finding your way, discovery, saving (done)
+
+- `pipeline/build_places.py` + `pipeline/places/osm.json`: named places from OSM (Overpass,
+  cached): towns, villages, peaks, craters, waterfalls, hot springs, lakes, viewpoints, sights,
+  huts (discoverable) and farms and localities (names only). Hengill 77 places (55 discoverable),
+  Reykjanes 108. 3.5–4.7 kB each. Attribution merged with buildings: "Buildings and place names ©
+  OpenStreetMap contributors, ODbL" in the HUD and credits. OSM rather than Landmælingar's
+  Örnefnagrunnur because it was a ten-minute job; the official database is richer (decision).
+- Place card: name, kind, elevation (tag or DEM), "discovered n of N" with a chime; shows again
+  only after 3 min away.
+- Minimap (M, setting "Show map"): north-up, 2.4 km, land cover + hill shading, roads, landmarks
+  (hollow / filled), car arrow. Hidden under the dev overlay and on small screens shrinks to 112 px.
+- Saving: position every 5 s when dry and intact; next visit starts there (`?resume=0` disables).
+  Car, settings and discoveries were already saved / are saved on change.
+- Browser check (Edge): Hveragerði shows "Hveragerði · town · discovered 1 of 55"; Hengill summit
+  "Hengill · peak · 805 m · discovered 2 of 55"; after a reload the car starts on Hengill with 2
+  found; M hides the map. Console clean. Screenshots `docs/screenshots/task8b-{place,map}.jpg`.
+
 ## Decisions
 
 - Initialised git myself (the owner asked for a branch and commits; there was no repository).

@@ -22,6 +22,7 @@ export const keyboardControls: ControlEntry[] = [
   { group: 'Driving', keys: 'Backspace', action: 'Back to the start point' },
   { group: 'Camera', keys: 'Mouse · wheel', action: 'Look around (click the view to capture the mouse; drag works too) · zoom' },
   { group: 'Camera', keys: 'V', action: 'Next camera (chase, hood, drone)', hint: 'V camera' },
+  { group: 'Camera', keys: 'M', action: 'Map on/off', hint: 'M map' },
   { group: 'Camera', keys: 'P', action: 'Photo mode (K or Enter saves a picture)', hint: 'P photo' },
   { group: 'Camera', keys: 'C', action: 'Free camera (drag to pan, right-drag to rotate, wheel to zoom)' },
   { group: 'Sound', keys: 'R', action: 'Radio on · next station · off after the last', hint: 'R radio' },

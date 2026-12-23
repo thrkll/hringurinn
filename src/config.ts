@@ -386,6 +386,46 @@ export const config = {
     respawnSeconds: 3,
   },
 
+  /** Saving where the car is (App.savePosition): the next visit starts there. ?resume=0 starts at the spawn. */
+  save: {
+    storageKey: 'hringurinn.save.v1',
+    resume: params.get('resume') !== '0',
+    /** Seconds between saves. */
+    interval: 5,
+  },
+
+  /** Place names and the discovered list (src/ui/PlaceGuide.ts). */
+  places: {
+    storageKey: 'hringurinn.discovered.v1',
+    /** Seconds between checks of where the car is. */
+    checkInterval: 0.4,
+    /** Seconds a place name stays on screen. */
+    showSeconds: 4.5,
+    /** A place's name shows again only after the car has been away this long (seconds). */
+    repeatAfter: 180,
+  },
+
+  /** The minimap (src/ui/Minimap.ts). */
+  minimap: {
+    /** CSS pixels across. */
+    sizePx: 168,
+    /** Metres from the car to the map's edge. */
+    radius: 1200,
+    /** Background samples across (land cover and hill shading). */
+    samples: 64,
+    shading: 0.6,
+    /** Seconds between redraws. */
+    interval: 0.2,
+    /** The background is re-sampled after the car moves this far (metres) or after this long (s). */
+    resampleDistance: 150,
+    resampleSeconds: 3,
+    landColour: [0.5, 0.55, 0.45],
+    roadColour: 'rgba(255, 246, 225, 0.9)',
+    placeColour: 'rgba(255, 214, 102, 0.95)',
+    foundColour: 'rgba(255, 214, 102, 0.95)',
+    carColour: '#ff5a3c',
+  },
+
   /** Particles thrown up by the wheels (src/render/CarEffects.ts): surfaces that make dust or dark grit. */
   effects: {
     dust: ['gravel', 'track', 'sand', 'riverbed', 'shore', 'geothermal'],
