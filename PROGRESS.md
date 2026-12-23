@@ -313,7 +313,13 @@ harsh; `config.damage.scale` is the knob.
   for a public launch it is worth a short email to RÚV and Sýn. **For the owner.**
 - Also fixed: the HUD attribution said "Buildings: Buildings © OpenStreetMap".
 
-## Task 8b: exploration features (in progress)
+## Task 8b: exploration features (done)
+
+Already there before tonight and kept as they were: a chase camera that never goes underground
+(`ChaseCamera` clamps to the terrain, also along the line to the car), hood and drone views (V),
+engine / tyre / wind sound, keyboard and gamepad. New tonight: the items below and `docs/IDEAS.md`
+(location links, touch, time trials, F-roads, live weather, photo mode, multiplayer and more, with
+effort and value).
 
 ### Water and the map edge (done)
 
