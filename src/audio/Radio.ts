@@ -2,8 +2,12 @@
  * Car radio. Station 0 is the built-in generative station (AmbientStation, loaded with a dynamic
  * import when first tuned); further stations come from config.audio.radio.stations and play
  * through one <audio> element routed into Web Audio (MediaElementSource), so they share the radio
- * volume and mute. R cycles off → station 1 → … → last → off; Shift+R turns the radio off.
+ * volume and mute. HLS streams use the browser's own HLS support or hls.js (a dynamic import,
+ * loaded only when an HLS station is tuned). A station that fails or does not start within
+ * config.audio.radio.startTimeout seconds is reported as unavailable; the radio stays usable.
+ * R cycles off → station 1 → … → last → off; Shift+R turns the radio off.
  */
+import type Hls from 'hls.js';
 import { config } from '../config.ts';
 import type { AmbientStation } from './AmbientStation.ts';
 
@@ -17,6 +21,12 @@ export class Radio {
   private readonly notify: (text: string) => void;
   private ambient: AmbientStation | null = null;
   private element: HTMLAudioElement | null = null;
+  private hls: Hls | null = null;
+  private startTimer = 0;
+  /** Increases with every tune, so late callbacks of an older station are ignored. */
+  private generation = 0;
+  /** Generation whose failure has been reported (one message per tune). */
+  private reported = -1;
 
   constructor(ctx: AudioContext, out: AudioNode, notify: (text: string) => void) {
     this.ctx = ctx;
@@ -59,6 +69,10 @@ export class Radio {
   }
 
   private stopCurrent(): void {
+    this.generation++;
+    clearTimeout(this.startTimer);
+    this.hls?.destroy();
+    this.hls = null;
     this.ambient?.stop();
     this.ambient = null;
     const el = this.element;
@@ -75,14 +89,38 @@ export class Radio {
       el.crossOrigin = 'anonymous'; // without CORS the stream would be silent in Web Audio
       el.preload = 'none';
       el.addEventListener('error', () => {
-        if (el.getAttribute('src')) this.notify(`Radio: ${this.name(this.station)} is not available`);
+        if (el.getAttribute('src')) this.unavailable();
       });
       this.ctx.createMediaElementSource(el).connect(this.out);
       this.element = el;
     }
     const el = this.element;
+    const gen = this.generation;
+    // Offline or blocked streams: say so once instead of waiting silently.
+    this.startTimer = window.setTimeout(() => {
+      if (gen === this.generation && el.paused) this.unavailable();
+    }, config.audio.radio.startTimeout * 1000);
     if (s.type === 'hls' && !el.canPlayType('application/vnd.apple.mpegurl')) {
-      this.notify(`Radio: ${s.name} (HLS) is not supported in this browser yet`);
+      import('hls.js')
+        .then(({ default: HlsClass }) => {
+          if (gen !== this.generation) return;
+          if (!HlsClass.isSupported()) {
+            this.notify(`Radio: ${s.name} cannot play in this browser`);
+            return;
+          }
+          const hls = new HlsClass({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30 });
+          hls.on(HlsClass.Events.ERROR, (_e, data) => {
+            if (!data.fatal || gen !== this.generation) return;
+            this.unavailable();
+            hls.destroy();
+            if (this.hls === hls) this.hls = null;
+          });
+          hls.loadSource(s.url);
+          hls.attachMedia(el);
+          this.hls = hls;
+          el.play().catch((err) => this.fail(err));
+        })
+        .catch((err) => this.fail(err));
       return;
     }
     el.src = s.url;
@@ -92,6 +130,13 @@ export class Radio {
   private fail(err: unknown): void {
     if (err instanceof DOMException && err.name === 'AbortError') return; // tuned away while starting
     console.warn('Radio:', err);
-    if (this.station >= 0) this.notify(`Radio: ${this.name(this.station)} could not play`);
+    this.unavailable();
+  }
+
+  /** Says once per tune that the station is not playing (offline, blocked, unsupported). */
+  private unavailable(): void {
+    if (this.station <= 0 || this.reported === this.generation) return;
+    this.reported = this.generation;
+    this.notify(`Radio: ${this.name(this.station)} is not available right now`);
   }
 }

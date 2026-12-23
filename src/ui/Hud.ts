@@ -53,7 +53,7 @@ export class Hud {
     const rd = manifest.roads;
     if (rd) $('attribution').append(' · Roads: ', link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
     const bd = manifest.buildings;
-    if (bd) $('attribution').append(' · Buildings: ', link(bd.attribution, bd.url), ', ', link(bd.license, bd.licenseUrl));
+    if (bd) $('attribution').append(' · ', link(bd.attribution, bd.url), ', ', link(bd.license, bd.licenseUrl));
   }
 
   show(): void {

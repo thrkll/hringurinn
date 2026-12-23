@@ -586,11 +586,24 @@ export const config = {
       ambientName: 'Hringurinn FM',
       /** Seconds the station name stays on screen. */
       messageSeconds: 2.5,
-      /** Extra stations after the built-in one. 'audio' = a plain MP3/AAC/Ogg stream (e.g. Icecast)
-       *  that sends CORS headers (Access-Control-Allow-Origin), mixed through the radio volume.
-       *  'hls' plays only where the browser plays HLS natively (Safari); hls.js is future work.
-       *  Empty by default: third-party streams (e.g. RÚV) wait for the owner's decision on rights. */
-      stations: [] as { name: string; url: string; type: 'hls' | 'audio'; credit?: string }[],
+      /** Seconds to wait for a station to start before saying it is unavailable. */
+      startTimeout: 12,
+      /**
+       * Live Icelandic stations after the built-in one, played straight from the broadcasters'
+       * own public streams (never proxied or re-hosted). Each was checked on 2026-12-23 to answer
+       * over HTTPS with CORS headers (needed to mix it through the radio volume). 'audio' = an
+       * Icecast MP3/AAC stream; 'hls' = HLS, played natively (Safari) or with hls.js (loaded
+       * only when such a station is tuned). The owner allowed RÚV and other Icelandic stations.
+       */
+      stations: [
+        { name: 'RÚV Rás 1', url: 'https://ruv-radio-live.akamaized.net/streymi/ras1/ras1.m3u8', type: 'hls', credit: 'RÚV (Ríkisútvarpið)' },
+        { name: 'RÚV Rás 2', url: 'https://ruv-radio-live.akamaized.net/streymi/ras2/ras2.m3u8', type: 'hls', credit: 'RÚV (Ríkisútvarpið)' },
+        { name: 'RÚV Rondó', url: 'https://ruv-radio-live.akamaized.net/streymi/rondo/rondo.m3u8', type: 'hls', credit: 'RÚV (Ríkisútvarpið)' },
+        { name: 'Bylgjan', url: 'https://icecast.visir.is/orbbylgjan.aac', type: 'audio', credit: 'Sýn / Vísir' },
+        { name: 'Létt Bylgjan', url: 'https://icecast.visir.is/orbLettBylgjan.aac', type: 'audio', credit: 'Sýn / Vísir' },
+        { name: 'FM957', url: 'https://icecast.visir.is/orbFm957.aac', type: 'audio', credit: 'Sýn / Vísir' },
+        { name: 'X977', url: 'https://icecast.visir.is/orbXid.aac', type: 'audio', credit: 'Sýn / Vísir' },
+      ] as { name: string; url: string; type: 'hls' | 'audio'; credit?: string }[],
     },
   },
 };

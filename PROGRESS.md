@@ -289,6 +289,30 @@ complex buildings are approximate.
 Decision: a Polo hitting a wall at 70 km/h is wrecked outright (fire, explosion). Realistic, maybe
 harsh; `config.damage.scale` is the knob.
 
+## Task 8: Icelandic radio (done)
+
+- Seven live stations after the built-in "Hringurinn FM": RÚV Rás 1, Rás 2 and Rondó (HLS,
+  `ruv-radio-live.akamaized.net`), Bylgjan, Létt Bylgjan, FM957 and X977 (Icecast AAC,
+  `icecast.visir.is`). All checked on 2026-12-23 to answer over HTTPS with CORS headers (needed
+  because the audio goes through Web Audio for the volume and mix).
+- hls.js 1.7.5 (Apache-2.0) for HLS outside Safari; loaded lazily on the first RÚV tune (own chunk).
+- R cycles stations (on, next, … off), Shift+R turns it off, the radio volume slider in Settings.
+  Audio starts only after a key press or click.
+- Offline or broken station: one "Radio: X is not available right now" notice (error event, HLS
+  fatal error or no start within 12 s), no exception; the next R press moves on.
+- Verified in Edge (`node scripts/radio-check.mjs`): every station plays (currentTime advancing;
+  an analyser showed real levels, Rás 1 peak 0.27, Bylgjan 0.53), console clean.
+  `--offline` (streams blocked): exactly one notice per station; the console shows only the
+  browser's own failed-load lines and one warning per station.
+- Credits: a "Radio" section (RÚV, Sýn / Vísir) and hls.js under Software.
+- Rejected: `netradio.ruv.is` (no HTTPS answer), Útvarp Saga (no CORS), K100 (unsure which
+  stream is official).
+- Terms: the streams are played from the broadcasters' own public servers, exactly as their own
+  web players do; nothing is proxied, recorded or re-hosted. The owner allowed RÚV and other
+  Icelandic stations. Neither broadcaster publishes terms for embedding the raw stream URL, so
+  for a public launch it is worth a short email to RÚV and Sýn. **For the owner.**
+- Also fixed: the HUD attribution said "Buildings: Buildings © OpenStreetMap".
+
 ## Decisions
 
 - Initialised git myself (the owner asked for a branch and commits; there was no repository).

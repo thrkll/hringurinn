@@ -9,7 +9,7 @@ import { cars, type CarId } from '../config.ts';
 import { carRatings, type Ratings } from '../cars/ratings.ts';
 import type { TerrainManifest } from '../terrain/manifest.ts';
 import { gamepadControls, keyboardControls, type ControlEntry } from './controls.ts';
-import { assetCredits, softwareCredits, type Credit } from './credits.ts';
+import { assetCredits, radioCredits, softwareCredits, type Credit } from './credits.ts';
 import type { Settings, SettingsStore } from './settings.ts';
 
 export type MenuMode = 'title' | 'pause';
@@ -451,5 +451,6 @@ export class Menu {
     };
     list('Software', softwareCredits);
     list('Models and sounds', assetCredits);
+    list('Radio', radioCredits);
   }
 }

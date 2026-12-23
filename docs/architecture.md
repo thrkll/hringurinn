@@ -207,10 +207,14 @@ nodes or objects are created after start-up (≈ 0.02 ms per update).
 - **Radio** (`Radio`): station 1 is "Hringurinn FM", a generative ambient station
   (`AmbientStation`, a lazy-loaded chunk: pads, bass and pentatonic bells in D major with a
   generated reverb, scheduled by a look-ahead timer outside the render loop). Further stations come
-  from `config.audio.radio.stations` (empty by default): plain MP3/AAC/Ogg streams play through
-  one `<audio>` element routed into Web Audio, so they need CORS headers. HLS streams (such as
-  RÚV's) would need hls.js outside Safari; that and any third-party station wait for a decision
-  on rights.
+  from `config.audio.radio.stations`: live Icelandic stations played straight from the
+  broadcasters' own public HTTPS streams (RÚV Rás 1, Rás 2 and Rondó as HLS; Bylgjan, Létt Bylgjan,
+  FM957 and X977 as Icecast AAC). Nothing is proxied or stored. One `<audio>` element is routed into
+  Web Audio, so a stream needs CORS headers (all of these send them). HLS plays natively where the
+  browser can, otherwise through **hls.js** (Apache-2.0, imported lazily on the first HLS tune, so it
+  costs nothing until then). A station that errors, or has not started within
+  `config.audio.radio.startTimeout` seconds, gives one "not available right now" notice; the radio
+  stays usable. Audio starts only after a key press or click (browser autoplay rules).
 
 ## User interface
 
@@ -347,6 +351,7 @@ to turn are `?lod=0.8`, `?view=8000`, `?dpr=1` and `?detail=0` (removes the deta
 | Rendering | **three** | Mature, small API surface for our needs, MIT | Babylon.js (heavier, more engine-like than needed) |
 | Physics, vehicle | **@dimforge/rapier3d-compat** | Actively maintained, fast (WebAssembly), heightfield colliders, built-in ray-cast vehicle controller, Apache-2.0 | cannon-es (has a RaycastVehicle and heightfields, but no release since 2022 and slower); the non-compat Rapier build (separate .wasm, smaller, but needs a bundler WebAssembly plugin) |
 | Coordinate transforms | **proj4** | Standard, MIT, about 30 kB gzipped; uses the CRS definition from the manifest, so any region and CRS works | Hand-written Lambert formulas (smaller, but specific to one CRS) |
+| HLS radio streams | **hls.js** | The standard MSE player for HLS, Apache-2.0; loaded lazily, only when an HLS station is tuned; Safari plays HLS natively | Hand-written HLS parsing (fragile), MP3 mirrors of RÚV (none official over HTTPS) |
 | Free camera | **three/addons MapControls** | Part of Three.js, well suited to inspecting terrain | camera-controls (good, but an extra dependency for a debug camera) |
 | Driving cameras | own (about 250 lines) | Exponential smoothing plus terrain clearance is simpler than adapting a general controller | camera-controls |
 | Terrain LOD and streaming | own (quadtree over a pyramid) | Needs exact control over tile data, colliders, real-world geo-referencing and seabed-ready elevations | geo-three, three-tile (map-tile services and Web Mercator oriented, imagery-first, not suited to physics colliders or a local projected CRS); three-geo (unmaintained); CDLOD/geomipmapping libraries (more complex than needed now) |

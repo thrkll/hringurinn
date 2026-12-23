@@ -25,6 +25,8 @@ is to make the whole of Iceland explorable, including the seabed.
   markings; gravel roads and tracks have their own look. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
   glacier …), and the HUD shows the road you are on.
+- Radio (R): live Icelandic stations (RÚV Rás 1, Rás 2, Rondó; Bylgjan, Létt Bylgjan, FM957,
+  X977), played straight from the broadcasters' own public streams, plus a generative ambient station.
 - Terrain is streamed from an LOD tile pyramid. A quadtree picks the tile levels (10–160 m
   samples), mesh skirts hide cracks between levels, and tile meshes are built in web workers.
 - Six cars (Volkswagen Polo GTI, Suzuki Grand Vitara, Volvo 850 Estate, Dacia Duster, Tesla
@@ -228,6 +230,7 @@ npm run test:ground  # every car drives varied terrain; fails if a visible wheel
 npm run route -- --label x  # fixed test route (use with vite preview on :4173): load, download, frame times, screenshots
 npm run test:rocks   # rock colliders match the drawn rocks, roads stay clear, boulders are solid
 npm run test:buildings # building colliders match the drawn roofs, walls are solid, no rocks inside
+node scripts/radio-check.mjs [--offline]  # every live station plays (or, offline, fails politely)
 node scripts/views.mjs --label x  # fixed close-up viewpoints per land-cover type, for before/after looks
 ```
 

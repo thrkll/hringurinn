@@ -14,6 +14,13 @@ export const softwareCredits: Credit[] = [
   { name: 'Rapier physics', detail: 'Apache-2.0 licence, Dimforge', url: 'https://rapier.rs/' },
   { name: 'proj4js', detail: 'MIT licence', url: 'https://github.com/proj4js/proj4js' },
   { name: 'Vite', detail: 'MIT licence', url: 'https://vite.dev/' },
+  { name: 'hls.js', detail: 'Apache-2.0 licence (radio streams)', url: 'https://github.com/video-dev/hls.js' },
+];
+
+/** Live radio: played straight from the broadcasters' own public streams, never proxied or stored. */
+export const radioCredits: Credit[] = [
+  { name: 'RÚV (Ríkisútvarpið)', detail: 'Rás 1, Rás 2 and Rondó, live public streams', url: 'https://www.ruv.is/' },
+  { name: 'Sýn / Vísir', detail: 'Bylgjan, Létt Bylgjan, FM957 and X977, live public streams', url: 'https://www.visir.is/' },
 ];
 
 /** Models, sounds and music. */
