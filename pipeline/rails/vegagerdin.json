@@ -1,0 +1,24 @@
+{
+  "$comment": "Guard rails from Vegagerðin's register (vegrið): surveyed lines with the side of the road (HLIDFAERSLA: V left, H right, M median) and the type (TEGUND). Types map to the kinds the game draws: beam (steel W-beam, 'Leidari_stal_1x30' and the like), wire (wire rope), pipe (steel tube rail), concrete (concrete barrier). Unknown types are drawn as beams; 'skip' types are left out (stone walls).",
+  "dataset": "Vegagerðin: vegrid_2024_1 (guard rails)",
+  "attribution": "Guard rails © Vegagerðin (Icelandic Road and Coastal Administration)",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "url": "https://www.vegagerdin.is/vegagerdin/gagnasafn/vefthjonustur/terms-and-conditions",
+  "wfs": {
+    "url": "https://gagnaveita.vegagerdin.is/geoserver/gis/ows",
+    "crs": "EPSG:3057",
+    "page_size": 5000
+  },
+  "type_name": "gis:vegrid_2024_1",
+  "simplify_m": 0.15,
+  "kinds": ["beam", "wire", "pipe", "concrete"],
+  "types": {
+    "leidari_vira": "wire",
+    "leidari_4_strengja": "wire",
+    "brifen": "wire",
+    "leidari_ror": "pipe",
+    "leidari_steypa": "concrete",
+    "grjóthleðsla": "skip"
+  }
+}

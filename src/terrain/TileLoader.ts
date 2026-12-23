@@ -17,6 +17,7 @@ export interface TileJob {
   materials?: Uint8Array | null;
   mesh: MeshParams | null;
   roads?: TileWorkerRequest['roads'];
+  furniture?: TileWorkerRequest['furniture'];
   onDone: (res: TileWorkerResponse) => void;
   onError: (message: string) => void;
 }
@@ -93,6 +94,7 @@ export class TileLoader {
         decode: this.decode,
         mesh: best.mesh,
         roads: best.roads,
+        furniture: best.furniture,
       };
       const transfer: Transferable[] = [];
       if (best.heights) transfer.push(best.heights.buffer);

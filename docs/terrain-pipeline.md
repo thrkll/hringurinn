@@ -112,6 +112,15 @@ cached in `data/cache/roads-*.json`; delete these files to download fresh data.
 
 > Roads: **Road data © Vegagerðin (Icelandic Road and Coastal Administration)**, CC BY 4.0
 
+**Guard rails** come from Vegagerðin's register of road restraint systems, WFS layer
+`gis:vegrid_2024_1` (same service, CRS and licence), by `pipeline/build_rails.py` with
+`pipeline/rails/vegagerdin.json` (run it after `build_terrain.py`). The register's type
+(`TEGUND`) maps to a kind: W-beam (the default), wire rope, pipe or concrete barrier; dry-stone
+walls are skipped. `HLIDFAERSLA` M marks a rail on the median. The lines are simplified to 15 cm
+and cached like the roads.
+
+> Guard rails: **Guard rails © Vegagerðin (Icelandic Road and Coastal Administration)**, CC BY 4.0
+
 ## 2. Running the pipeline
 
 ```bash
@@ -253,6 +262,7 @@ roots/0_0.json              finer tile index for root (0, 0)
 …
 4/0_0.bin                   level 4 (160 m), 1 tile
 roads/0_0.bin               road lines of root tile (0, 0), if the region has roads
+rails/0_0.json              guard rails of root tile (0, 0), if build_rails.py has run
 ```
 
 Tile files are `<level>/<x>_<y>.bin`. Here x counts tiles eastwards and y southwards from the
@@ -287,6 +297,12 @@ regions): gzip of compact JSON:
 is stored whole in every root tile its bounding box overlaps; the game clips it per tile.
 Parsing: `parseRoadFile()` in `src/terrain/roads.ts`.
 
+**Rail files** (`rails/<x>_<y>.json`, plain JSON, a few kB per root tile):
+`{"version": 1, "units": "dm", "kinds": ["beam", …], "rails": [[id, kind, median, x0, z0, x1, z1, …]]}`
+with absolute decimetres from the grid origin (not delta coded). Like roads, a rail is stored
+whole in every root tile its bounding box (± 5 m) touches. Parsing: `parseRailFile()` in
+`src/terrain/furniture.ts`.
+
 `manifest.json` (fields used by the game):
 
 | Field | Meaning |
@@ -304,6 +320,7 @@ Parsing: `parseRoadFile()` in `src/terrain/roads.ts`.
 | `encoding.compression`, `predictor` | `"gzip"`, `"2d"` |
 | `landcover` | `null`, or the land-cover dataset, attribution, licence and `materials` (names indexed by material id) |
 | `roads` | `null`/absent, or the road dataset, attribution, licence, `downloaded` date, `path`, `classes` (`name`, `surface`: paved/gravel/track, `width` in m) |
+| `rails` | absent, or the guard-rail dataset, attribution, licence, `downloaded`, `path`, `kinds`, `roots` (`[x, y, count]`) and `count` |
 | `elevation.min/max` | Range over all levels |
 | `seaLevel`, `fallbackElevation` | Sea plane height and the value used for missing data |
 | `spawn.x/y/elevation/headingDeg` | Spawn point in projected coordinates |

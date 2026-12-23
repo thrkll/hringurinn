@@ -31,7 +31,9 @@ is to make the whole of Iceland explorable, including the seabed.
   night. Lawns, gardens, car parks and yards from OSM on the ground around them.
 - Real roads from Vegagerðin, from the Ring Road to F-road tracks. Asphalt carries Icelandic
   markings, patches, cracks and worn paint; gravel roads and tracks have their own look. At
-  junctions sidewalks open with rounded kerbs and markings break. The road corridors are smoothed into
+  junctions sidewalks open with rounded kerbs and markings break. Yellow edge posts line rural
+  roads, their reflectors catching the headlights at night, and Vegagerðin's surveyed guard rails
+  (W-beam, wire rope, pipe) stand where they are in reality and stop the car. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
   glacier …), and the HUD shows the road you are on.
 - Water you can ford or drown in: streams are shallow, lakes deep (estimated from the distance to
@@ -191,9 +193,10 @@ from OpenStreetMap, by `pipeline/build_places.py`; Landmælingar's official plac
 Street lamps are OpenStreetMap `highway=street_lamp` nodes, written by
 `pipeline/build_features.py` (kinds in `pipeline/features/osm.json`) into one small file per root
 tile. Town ground (parks, lawns, car parks, paved squares, industrial lots) comes from OSM areas,
-by `pipeline/build_ground.py` (`pipeline/ground/osm.json`). Run `build_buildings.py`,
-`build_places.py`, `build_features.py` and `build_ground.py` after `build_terrain.py`, which
-replaces the region's folder.
+by `pipeline/build_ground.py` (`pipeline/ground/osm.json`). Guard rails come from Vegagerðin's
+register of road restraint systems (CC BY 4.0), by `pipeline/build_rails.py`. Run
+`build_buildings.py`, `build_places.py`, `build_features.py`, `build_ground.py` and
+`build_rails.py` after `build_terrain.py`, which replaces the region's folder.
 
 ```bash
 python -m venv .venv
@@ -203,6 +206,7 @@ python -m venv .venv
 .venv/Scripts/python pipeline/build_places.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_features.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_ground.py pipeline/regions/sw.json
+.venv/Scripts/python pipeline/build_rails.py pipeline/regions/sw.json
 ```
 
 To add a region, copy a file in `pipeline/regions/`, change the centre, spawn point and output
@@ -220,7 +224,8 @@ download the data manually.
 > [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://www.natt.is/is/grodur/vistgerdir>.
 >
 > Roads: **Road data © Vegagerðin** (Icelandic Road and Coastal Administration), datasets
-> `vegakerfi_ist120_2024_1` and `vegirinatturuislands_2022_1`, downloaded December 2026, licensed
+> `vegakerfi_ist120_2024_1` and `vegirinatturuislands_2022_1`, and guard rails from
+> `vegrid_2024_1`, downloaded December 2026, licensed
 > under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://gagnaveita.vegagerdin.is/>.
 >
 > Streets, buildings and place names: **© OpenStreetMap contributors**, available under the
@@ -235,7 +240,8 @@ Vegagerðin's road data:
 - the elevations are cropped, tiled, resampled into an LOD pyramid and quantised to 16 bits;
 - road corridors are rebuilt as smooth road beds in the elevations (by 0.7 m on average), with gravel verges in the land cover;
 - the habitat classes are grouped into materials;
-- the road lines are classified and simplified.
+- the road lines are classified and simplified;
+- the guard rails are classified by kind and simplified.
 
 The game shows all the attributions on screen (and in Credits). Anyone who
 redistributes the tiles must keep them.

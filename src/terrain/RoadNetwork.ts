@@ -229,7 +229,8 @@ export class RoadNetwork {
   /**
    * Finds the road nearest to scene (x, z) within `radius` metres of its centreline. Roads are
    * ranked by the distance beyond their driven half width, so a point on a wide road next to a
-   * narrow one belongs to the road it is on. Returns `found`; details are in the result fields.
+   * narrow one belongs to the road it is on. Returns `found`; details are in the result fields,
+   * with the closest point of that road's centreline in nearX, nearZ.
    */
   query(x: number, z: number, radius: number): boolean {
     const gx = x + this.offsetX;
@@ -240,6 +241,7 @@ export class RoadNetwork {
     const cz0 = Math.floor((gz - radius) / c);
     const cz1 = Math.floor((gz + radius) / c);
     let best = -1;
+    let bestSeg = -1;
     let bestScore = Infinity;
     let bestDist = Infinity;
     for (let cz = cz0; cz <= cz1; cz++) {
@@ -256,6 +258,7 @@ export class RoadNetwork {
             bestScore = score;
             bestDist = d;
             best = r;
+            bestSeg = s;
           }
         }
       }
@@ -265,6 +268,14 @@ export class RoadNetwork {
     this.roadClass = best >= 0 ? this.roadCls[best] : -1;
     this.roadName = best >= 0 ? this.roadNames[best] : '';
     this.distance = bestDist;
+    if (bestSeg >= 0) {
+      const ax = this.ax[bestSeg], az = this.az[bestSeg];
+      const dx = this.bx[bestSeg] - ax, dz = this.bz[bestSeg] - az;
+      const len2 = dx * dx + dz * dz;
+      const t = len2 > 0 ? Math.min(1, Math.max(0, ((gx - ax) * dx + (gz - az) * dz) / len2)) : 0;
+      this.nearX = ax + dx * t - this.offsetX;
+      this.nearZ = az + dz * t - this.offsetZ;
+    }
     return this.found;
   }
 

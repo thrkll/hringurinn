@@ -239,6 +239,47 @@ export const config = {
   },
 
   /**
+   * Road furniture (src/terrain/furniture.ts), built with the road ribbons on tiles up to
+   * maxLevel (0 = 10 m samples, within about 1.5 km): edge posts (vegstikur) beyond the shoulder
+   * of the classes listed, every `spacing` metres on both sides, yellow with a black band and
+   * reflectors that shine back at the headlights; and guard rails from Vegagerðin's register,
+   * kept `clearance` metres beyond the driven edge and solid within collideRadius of the car
+   * (src/physics/RailColliders.ts). Colours are sRGB.
+   */
+  furniture: {
+    maxLevel: 0,
+    /** Tiles farther than this (m) from the focus draw no furniture: it is sub-pixel there. */
+    drawDistance: 1500,
+    posts: {
+      classes: ['motorway', 'trunk_wide', 'trunk', 'paved', 'paved_narrow', 'gravel', 'gravel_narrow'],
+      spacing: 50,
+      /** Metres beyond the shoulder (config.roads.shoulder). */
+      beyondShoulder: 0.5,
+      /** Height, width across the road, depth along it, black band at the top (m). */
+      size: [1.0, 0.12, 0.05, 0.25] as [number, number, number, number],
+      /** Metres free of posts beyond junction zones and at line ends. */
+      gap: 8,
+      /** Land cover where no post stands. */
+      skip: ['water', 'none'],
+      /** No posts in town: this land cover this far out (m) on both sides of the road. */
+      town: ['urban'],
+      townDistance: 30,
+    },
+    rails: { step: 2, clearance: 0.6, collideRadius: 60, rebuildDistance: 10 },
+    /** Brightness of a reflector in the headlights, relative to the lit post. */
+    reflectorGain: 40,
+    colours: {
+      post: [0.92, 0.72, 0.08],
+      band: [0.05, 0.05, 0.05],
+      reflector: [1.0, 0.96, 0.85],
+      steel: [0.66, 0.68, 0.7],
+      cable: [0.48, 0.5, 0.52],
+      concrete: [0.64, 0.64, 0.61],
+      railPost: [0.7, 0.71, 0.72],
+    },
+  },
+
+  /**
    * Driving surfaces (src/vehicle/Surfaces.ts). A wheel is on a road when its contact point lies
    * within the road's driven half width plus roadMargin; otherwise the land-cover material under
    * it decides. Keys are road surfaces (paved, gravel, track) and land-cover material names; a

@@ -22,6 +22,7 @@ import { buildTileIndices, type MeshParams, type TileMeshArrays } from './height
 import { HeightSampler } from './HeightSampler.ts';
 import type { RootManifest, TileIndex, TileInfo } from './manifest.ts';
 import type { RoadMeshArrays, RoadMeshParams } from './roads.ts';
+import type { FurnitureArrays, FurnitureParams } from './furniture.ts';
 import { TileLoader } from './TileLoader.ts';
 
 interface CachedTile {
@@ -33,6 +34,7 @@ interface CachedTile {
 interface TileMesh {
   mesh: THREE.Mesh;
   roads: THREE.Mesh | null;
+  furniture: THREE.Mesh | null;
   gpuBytes: number;
 }
 
@@ -59,6 +61,9 @@ export class TerrainManager {
   private readonly loader: TileLoader;
   private readonly material: THREE.Material;
   private readonly roadMaterial: THREE.Material | null;
+  private readonly furnitureMaterial: THREE.Material | null;
+  /** Furniture parameters shared by every tile (the per-tile fields are filled in per request). */
+  private readonly furnitureBase: FurnitureParams | null;
   /** Ribbon half width per road class (driven half width + soft edge). */
   private readonly roadHalfWidths: number[];
   private readonly roadClassMaxLevel: number[];
@@ -67,7 +72,7 @@ export class TerrainManager {
   /** Material colours in the manifest's material order (see ColourParams.palette). */
   private readonly palette: number[];
   private readonly meshes = new Map<string, TileMesh>();
-  private readonly uploads: { info: TileInfo; arrays: TileMeshArrays; roads: RoadMeshArrays | null }[] = [];
+  private readonly uploads: { info: TileInfo; arrays: TileMeshArrays; roads: RoadMeshArrays | null; furniture: FurnitureArrays | null }[] = [];
   private displayed = new Map<string, TileInfo>();
   private wantedMeshes = new Set<string>();
   private wantedJobs = new Set<string>();
@@ -83,7 +88,7 @@ export class TerrainManager {
   private readonly rootRequests = new Set<string>();
   renderDistance: number = config.render.renderDistance;
 
-  constructor(index: TileIndex, geo: GeoReference, material: THREE.Material, roadMaterial: THREE.Material | null = null) {
+  constructor(index: TileIndex, geo: GeoReference, material: THREE.Material, roadMaterial: THREE.Material | null = null, furnitureMaterial: THREE.Material | null = null) {
     this.index = index;
     this.geo = geo;
     this.material = material;
@@ -94,6 +99,8 @@ export class TerrainManager {
       (c) => c.width / 2 + (r.sidewalk[c.name] ?? r.classShoulder[c.name] ?? r.shoulder[c.surface] ?? 0) + (r.softEdge[c.surface] ?? 0.5),
     );
     this.roadClassMaxLevel = (m.roads?.classes ?? []).map((c) => r.classMaxLevel[c.name] ?? Infinity);
+    this.furnitureMaterial = m.roads ? furnitureMaterial : null;
+    this.furnitureBase = this.furnitureMaterial ? furnitureParams(index) : null;
     this.loader = new TileLoader(config.terrain.workers, config.terrain.maxConcurrentLoads, m.tiling.tileCells + 1 + 2 * m.tiling.apron, {
       scale: m.encoding.scale,
       offset: m.encoding.offset,
@@ -199,6 +206,7 @@ export class TerrainManager {
       next.set(info.key, info);
       const tm = this.meshes.get(info.key);
       if (tm && !tm.mesh.parent) this.group.add(tm.mesh);
+      if (tm?.furniture) tm.furniture.visible = this.distanceTo(info) < config.furniture.drawDistance;
     }
     for (const [key, tm] of this.meshes) {
       if (next.has(key)) continue;
@@ -330,6 +338,18 @@ export class TerrainManager {
     };
   }
 
+  private furnitureRequest(info: TileInfo): { railsUrl: string | null; params: FurnitureParams; clearance: number } | null {
+    const base = this.furnitureBase;
+    if (!base || info.level > config.furniture.maxLevel || !this.index.roadFileUrl(info)) return null;
+    const { grid } = this.index.manifest;
+    const [rx, ry] = this.index.rootOf(info);
+    return {
+      railsUrl: this.index.railFileUrl(rx, ry),
+      params: { ...base, cellSize: info.cellSize, offsetX: info.west - grid.originX, offsetZ: grid.originY - info.north },
+      clearance: config.furniture.rails.clearance,
+    };
+  }
+
   private wantData(info: TileInfo, priority: number): void {
     const cached = this.cache.get(info.key);
     if (cached) {
@@ -366,9 +386,10 @@ export class TerrainManager {
       materials: cached?.materials ? cached.materials.slice() : undefined,
       mesh: this.meshParams(info),
       roads: this.roadParams(info),
+      furniture: this.furnitureRequest(info),
       onDone: (res) => {
         if (!cached) this.store(info, res.heights!, res.materials ?? null);
-        if (res.mesh) this.uploads.push({ info, arrays: res.mesh, roads: res.roads ?? null });
+        if (res.mesh) this.uploads.push({ info, arrays: res.mesh, roads: res.roads ?? null, furniture: res.furniture ?? null });
       },
       onError: (msg) => this.fail(info.key, msg),
     });
@@ -407,15 +428,15 @@ export class TerrainManager {
   private uploadMeshes(): void {
     let budget = config.terrain.maxMeshUploadsPerFrame;
     while (budget > 0 && this.uploads.length > 0) {
-      const { info, arrays, roads } = this.uploads.shift()!;
+      const { info, arrays, roads, furniture } = this.uploads.shift()!;
       if (this.meshes.has(info.key) || !this.wantedMeshes.has(info.key)) continue;
-      this.meshes.set(info.key, this.createMesh(info, arrays, roads));
+      this.meshes.set(info.key, this.createMesh(info, arrays, roads, furniture));
       this.dirty = true;
       budget--;
     }
   }
 
-  private createMesh(info: TileInfo, a: TileMeshArrays, r: RoadMeshArrays | null): TileMesh {
+  private createMesh(info: TileInfo, a: TileMeshArrays, r: RoadMeshArrays | null, f: FurnitureArrays | null): TileMesh {
     const geometry = new THREE.BufferGeometry();
     geometry.setIndex(this.sharedIndex);
     // The CPU copies are released once uploaded to the GPU.
@@ -454,7 +475,26 @@ export class TerrainManager {
       mesh.add(roads);
       gpuBytes += r.positions.byteLength + r.normals.byteLength + r.road.byteLength + r.indices.byteLength;
     }
-    return { mesh, roads, gpuBytes };
+    let furniture: THREE.Mesh | null = null;
+    if (f && this.furnitureMaterial) {
+      const g = new THREE.BufferGeometry();
+      g.setIndex(new THREE.BufferAttribute(f.indices, 1).onUpload(release));
+      g.setAttribute('position', new THREE.BufferAttribute(f.positions, 3).onUpload(release));
+      g.setAttribute('normal', new THREE.BufferAttribute(f.normals, 3).onUpload(release));
+      g.setAttribute('color', new THREE.BufferAttribute(f.colours, 3, true).onUpload(release));
+      g.setAttribute('glow', new THREE.BufferAttribute(f.glow, 1, true).onUpload(release));
+      const box = geometry.boundingBox.clone();
+      box.max.y += 2;
+      g.boundingBox = box;
+      g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      furniture = new THREE.Mesh(g, this.furnitureMaterial);
+      furniture.name = `furniture ${info.key}`;
+      furniture.matrixAutoUpdate = false;
+      if (this.furnitureMaterial.userData.beforeRender) furniture.onBeforeRender = this.furnitureMaterial.userData.beforeRender;
+      mesh.add(furniture);
+      gpuBytes += f.positions.byteLength + f.normals.byteLength + f.colours.byteLength + f.glow.byteLength + f.indices.byteLength;
+    }
+    return { mesh, roads, furniture, gpuBytes };
   }
 
   private disposeMesh(key: string, tm: TileMesh): void {
@@ -462,6 +502,7 @@ export class TerrainManager {
     tm.mesh.geometry.setIndex(null);
     tm.mesh.geometry.dispose();
     tm.roads?.geometry.dispose();
+    tm.furniture?.geometry.dispose();
     this.meshes.delete(key);
   }
 
@@ -469,6 +510,36 @@ export class TerrainManager {
     for (const [key, tm] of this.meshes) this.disposeMesh(key, tm);
     this.loader.dispose();
   }
+}
+
+/** The tile-independent furniture parameters (config.furniture) for this manifest. */
+function furnitureParams(index: TileIndex): FurnitureParams {
+  const m = index.manifest;
+  const f = config.furniture;
+  const classes = m.roads?.classes ?? [];
+  const linear = (c: readonly number[]) => {
+    const col = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
+    return [col.r, col.g, col.b];
+  };
+  const materials = m.landcover?.materials ?? [];
+  const k = f.colours;
+  return {
+    tileCells: m.tiling.tileCells,
+    apron: m.tiling.apron,
+    cellSize: m.grid.resolution,
+    offsetX: 0,
+    offsetZ: 0,
+    drivenHalf: classes.map((c) => c.width / 2),
+    postOffsets: classes.map((c) => (f.posts.classes.includes(c.name) ? c.width / 2 + (config.roads.shoulder[c.surface] ?? 0) + f.posts.beyondShoulder : 0)),
+    postSpacing: f.posts.spacing,
+    postSize: f.posts.size,
+    postGap: f.posts.gap,
+    postSkip: f.posts.skip.map((name) => materials.indexOf(name)).filter((i) => i >= 0),
+    townMaterials: f.posts.town.map((name) => materials.indexOf(name)).filter((i) => i >= 0),
+    townDistance: f.posts.townDistance,
+    railStep: f.rails.step,
+    colours: { post: linear(k.post), band: linear(k.band), reflector: linear(k.reflector), steel: linear(k.steel), cable: linear(k.cable), concrete: linear(k.concrete), railPost: linear(k.railPost) },
+  };
 }
 
 /** Flattens the configured material colours and detail weights into the manifest's material order. */

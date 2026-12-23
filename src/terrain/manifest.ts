@@ -99,6 +99,21 @@ export interface TerrainManifest {
     roots: [number, number, number][];
     count: number;
   };
+  /** Guard rails (pipeline/build_rails.py): Vegagerðin's register, one file per root tile. */
+  rails?: {
+    dataset: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    url: string;
+    downloaded: string;
+    /** Path relative to the manifest, with {x} and {y} for the root tile. */
+    path: string;
+    kinds: string[];
+    /** Root tiles with a file and their rail counts: [x, y, count]. */
+    roots: [number, number, number][];
+    count: number;
+  };
   /** Town ground areas (pipeline/build_ground.py): lawns, paved and gravel areas from OSM. */
   ground?: {
     dataset: string;
@@ -195,6 +210,7 @@ export class TileIndex {
   private readonly tiles = new Map<string, TileInfo>();
   /** Root tiles by `rx * 65536 + ry`: whether the root manifest is loaded, and the road flag. */
   private readonly rootState = new Map<number, { loaded: boolean; roads: boolean }>();
+  private railRoots: Set<number> | null = null;
 
   constructor(manifest: TerrainManifest, baseUrl: string) {
     this.manifest = manifest;
@@ -273,6 +289,15 @@ export class TileIndex {
     const [rx, ry] = this.rootOf(info);
     if (!this.rootState.get(rx * 65536 + ry)?.roads) return null;
     return this.baseUrl + roads.path.replace('{x}', String(rx)).replace('{y}', String(ry));
+  }
+
+  /** URL of the guard-rail file of root tile (rx, ry), or null if it has none. */
+  railFileUrl(rx: number, ry: number): string | null {
+    const rails = this.manifest.rails;
+    if (!rails) return null;
+    this.railRoots ??= new Set(rails.roots.map(([x, y]) => x * 65536 + y));
+    if (!this.railRoots.has(rx * 65536 + ry)) return null;
+    return this.baseUrl + rails.path.replace('{x}', String(rx)).replace('{y}', String(ry));
   }
 
   /** Base-level tile containing a projected point, if there is one with data. */

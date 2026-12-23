@@ -190,6 +190,11 @@ camera, so what is drawn under the vehicle is exactly what it drives on.
   fall through missing ground. Invisible walls along the region boundary keep the vehicle on the
   data. As a final safety net, the vehicle is placed back on the surface if it is ever found
   below it.
+- **Guard rails are solid** (`src/physics/RailColliders.ts`): the main thread fetches the rail
+  files of roots near the car, places them like the worker (with `RoadNetwork.query`), and keeps
+  thin cuboid colliders (4 m pieces, 0.4 m deep behind the face) within 60 m of the car,
+  rebuilt every 10 m of movement. The chassis has continuous collision detection, so it cannot
+  tunnel through them at speed.
 - **Surface grip** (`src/vehicle/Surfaces.ts`, `src/terrain/RoadNetwork.ts`):
   - `RoadNetwork` loads the road files of root tiles near the car and keeps a spatial hash of
     their segments (48 m cells). Its allocation-free queries return the nearest road: class,
@@ -497,6 +502,25 @@ stores the car's projected position and heading every 5 s when it is dry and int
   - Edges fade into the terrain. Lines are antialiased with derivatives and fade to their
     average brightness below a pixel.
   - Minor classes are drawn before major ones, so main roads stay on top at junctions.
+- **Road furniture** (`src/terrain/furniture.ts`, pure; `config.furniture`) is built in the worker
+  with the ribbons, on level-0 tiles only, as one mesh per tile (`FurnitureMaterial.ts`), hidden on
+  tiles beyond `drawDistance` (1.5 km) of the focus:
+  - *Edge posts* (vegstikur) every 50 m of a road's arc length (so tiles agree), on both sides,
+    0.5 m beyond the shoulder, on the rural classes. None in junction zones (+ 8 m), near line
+    ends, on water, on another road, within 4 m of a guard rail, or in town: the land cover marks
+    road corridors themselves as man-made land, so "town" means urban land 30 m out on *both*
+    sides. A `RoadIndex` (segment hash, 32 m cells) answers "which road is here" per root file.
+  - Their reflectors carry corner codes in a `glow` attribute: the vertex shader grows them to a
+    minimum size on screen, and the fragment shader adds a retroreflection from the headlight
+    uniforms (inside the beam, on faces turned to the lamps, fading slowly with distance), so a chain of dots recedes
+    down the road at night.
+  - *Guard rails* are Vegagerðin's surveyed lines (`manifest.rails`, `rails/{x}_{y}.json`, fetched
+    once per root by the worker). The survey runs along the rail but is often a metre or two off,
+    so `placeRails` densifies each line to 3 m and pushes points that fall on a carriageway out to
+    its driven edge + 0.6 m (median rails stay), and sets the rail's road side by majority vote.
+    W-beams have four tilted rows (lit like the real profile) and posts every 2 m on the far side;
+    wire rope, pipe and New Jersey concrete profiles are drawn too. Heights come from the tile's
+    height grid like the ribbons.
 - **Atmosphere** (`Atmosphere.ts`): Three.js fog is replaced by height-dependent haze, the
   optical depth through air that thins exponentially with height (hazier valleys and sea, clearer
   summits), tinted warm towards the sun and forced to 1 just before the view distance so tiles

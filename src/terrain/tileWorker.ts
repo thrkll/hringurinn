@@ -5,6 +5,7 @@
  */
 import { buildTileMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays } from './heightGrid.ts';
 import { buildRoadMesh, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshParams } from './roads.ts';
+import { buildFurniture, parseRailFile, placeRails, RoadIndex, type FurnitureArrays, type FurnitureParams, type RailFile } from './furniture.ts';
 
 export interface TileWorkerRequest {
   id: number;
@@ -20,6 +21,8 @@ export interface TileWorkerRequest {
   mesh: MeshParams | null;
   /** Also build the road ribbons on this tile from this road file (with a mesh only). */
   roads?: { url: string; params: RoadMeshParams } | null;
+  /** Also build edge posts and guard rails (with roads only); rails from this file, if any. */
+  furniture?: { railsUrl: string | null; params: FurnitureParams; clearance: number } | null;
 }
 
 export interface TileWorkerResponse {
@@ -28,6 +31,7 @@ export interface TileWorkerResponse {
   materials?: Uint8Array | null;
   mesh?: TileMeshArrays | null;
   roads?: RoadMeshArrays | null;
+  furniture?: FurnitureArrays | null;
   /** Bytes downloaded (0 when the data was supplied). */
   bytes?: number;
   error?: string;
@@ -67,6 +71,33 @@ function roadFile(url: string, drivenHalf: number[]): Promise<RoadFile> {
   return file;
 }
 
+/** Segment index per road file, for the furniture. */
+const roadIndexes = new WeakMap<RoadFile, RoadIndex>();
+
+function roadIndex(file: RoadFile, drivenHalf: number[]): RoadIndex {
+  let index = roadIndexes.get(file);
+  if (!index) roadIndexes.set(file, (index = new RoadIndex(file.roads, drivenHalf)));
+  return index;
+}
+
+/** Guard rails per root, placed beside that root's roads; kept as long as the road file. */
+const railFiles = new Map<string, Promise<RailFile>>();
+
+function railFile(url: string, roads: RoadFile, drivenHalf: number[], clearance: number): Promise<RailFile> {
+  let file = railFiles.get(url);
+  if (!file) {
+    if (railFiles.size >= ROAD_FILES_KEPT) railFiles.delete(railFiles.keys().next().value!);
+    file = readTile(url).then((r) => {
+      const f = parseRailFile(JSON.parse(new TextDecoder().decode(r.data)));
+      placeRails(f.rails, roadIndex(roads, drivenHalf).closestRoad(), clearance);
+      return f;
+    });
+    file.catch(() => railFiles.delete(url));
+    railFiles.set(url, file);
+  }
+  return file;
+}
+
 scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
   const req = event.data;
   try {
@@ -80,12 +111,22 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     }
     const mesh = req.mesh ? buildTileMesh(heights, materials, req.mesh) : null;
     let roads: RoadMeshArrays | null = null;
-    if (mesh && req.roads) roads = buildRoadMesh((await roadFile(req.roads.url, req.roads.params.drivenHalf)).roads, heights, req.roads.params);
+    let furniture: FurnitureArrays | null = null;
+    if (mesh && req.roads) {
+      const file = await roadFile(req.roads.url, req.roads.params.drivenHalf);
+      roads = buildRoadMesh(file.roads, heights, req.roads.params);
+      const f = req.furniture;
+      if (f) {
+        const rails = f.railsUrl ? (await railFile(f.railsUrl, file, f.params.drivenHalf, f.clearance)).rails : null;
+        furniture = buildFurniture(file.roads, roadIndex(file, f.params.drivenHalf), rails, heights, materials, f.params);
+      }
+    }
     const transfer: Transferable[] = [heights.buffer];
     if (materials) transfer.push(materials.buffer);
     if (mesh) transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colours.buffer, mesh.detail.buffer);
     if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.join.buffer, roads.indices.buffer);
-    const msg: TileWorkerResponse = { id: req.id, heights, materials, mesh, roads, bytes };
+    if (furniture) transfer.push(furniture.positions.buffer, furniture.normals.buffer, furniture.colours.buffer, furniture.glow.buffer, furniture.indices.buffer);
+    const msg: TileWorkerResponse = { id: req.id, heights, materials, mesh, roads, furniture, bytes };
     scope.postMessage(msg, transfer);
   } catch (err) {
     const msg: TileWorkerResponse = { id: req.id, error: err instanceof Error ? err.message : String(err) };

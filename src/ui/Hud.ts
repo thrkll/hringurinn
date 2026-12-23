@@ -66,7 +66,9 @@ export class Hud {
     $('attribution').replaceChildren(`${manifest.title} · ${tr('Elevation', 'Hæðargögn')}: `, link(s.attribution, s.url), ', ', link(s.license, s.licenseUrl));
     if (lc) $('attribution').append(` · ${tr('Land cover', 'Vistgerðir')}: `, link(lc.attribution, lc.url), ', ', link(lc.license, lc.licenseUrl));
     const rd = manifest.roads;
-    if (rd) $('attribution').append(` · ${tr('Roads', 'Vegir')}: `, link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
+    // Guard rails come from the same agency under the same licence (full credit in the menu).
+    const roadsWhat = manifest.rails ? tr('Roads and guard rails', 'Vegir og vegrið') : tr('Roads', 'Vegir');
+    if (rd) $('attribution').append(` · ${roadsWhat}: `, link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
     // OpenStreetMap layers (streets, buildings, land use, place names, street lamps) share one credit line.
     const streets = rd?.sources?.find((src) => src.url.includes('openstreetmap.org'));
     const osm = [streets, manifest.buildings, manifest.ground, manifest.places, manifest.features].filter((d) => !!d);
