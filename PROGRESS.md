@@ -25,13 +25,32 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | 5.5 Real driving character per car | done |
 | 6 Buildings | done |
 | 7 Car health | done |
-| 8 Icelandic radio | next |
-| 8b Exploration features | not started |
-| 9 Whole-game test | not started |
-| 10 Iceland scaling plan | not started |
+| 8 Icelandic radio | done |
+| 8b Exploration features | done |
+| 9 Whole-game test | done |
+| 10 Iceland scaling plan | done ([MORNING_REPORT.md](MORNING_REPORT.md)) |
+| Follow-up (owner's six changes, same day) | done, see below |
 
-**Exact next step:** task 8: Icelandic radio (verify official public stream URLs, terms,
-station switching, volume, offline handling; no proxying).
+## Follow-up: the owner's six changes
+
+| Change | Commit | Notes |
+| --- | --- | --- |
+| A very hard crash explodes the car at once | c5813c9 | `config.damage.explodeDamage` 160: about 85 km/h into a wall in a Polo, 110 km/h in a Pajero |
+| Rocks more forgiving, lava more rugged | 58aa95f | per-rule `bury`; fewer, smaller rocks off lava. Top speed in rough country, before → after: Polo 5 → 21 km/h, Tesla 7 → 36 km/h |
+| See-through car models | 75923b9 | Tesla rear window, Pajero sunroof, seals and underbody; Volvo is a 185 kB .glb (was an 840 kB JS chunk); dark underbody panel for all cars |
+| Larger map | ffa8b61 | Golden Circle, 15 roots, 102 × 61 km (`?region=sw`, the default); 87 MB of tiles. Route: 59.9 FPS, CPU 1.71 ms, GPU 1.91 ms, 7.9 MB at start |
+| Car colours | a852115 | 10 colours plus the original, per car; the Duster's texture paint recoloured in the shader |
+| Icelandic interface | a852115 | default; Íslenska / English on the main menu and in Settings. The F3 overlay stays English |
+
+Known issues after the follow-up:
+- The game reports "ready" when the physics has ground, about 1–3 s before the nearby terrain
+  mesh is drawn: the title screen briefly shows the car over sea colour (sky on Hengill). It
+  was like this before the follow-up.
+- `buildings.json` is loaded whole (4 MB, 1.3 MB gzipped for the Golden Circle); splitting it
+  per root tile would save about 1 MB at start.
+- Selfoss has no streets in the road data (state roads only).
+- The Suzuki stays at about 100 k triangles (its mesh resists simplification).
+- The worst frame at spawn is 66 ms (was 50 ms on Hengill before); not investigated.
 
 ## Task 1: what the earlier sessions left (no git history existed)
 
