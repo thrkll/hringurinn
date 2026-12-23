@@ -1,0 +1,74 @@
+/** Building footprints and their geometry (src/terrain/buildings.ts). Run with: npm test */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { config } from '../src/config.ts';
+import { BuildingSet, buildingGeometry, type BuildingFile } from '../src/terrain/buildings.ts';
+
+// A 10 m x 6 m gable house (counter-clockwise seen from above: x east, z south) and an L-shaped flat building.
+const file: BuildingFile = {
+  version: 1,
+  kinds: ['house', 'cabin', 'farm', 'industrial', 'greenhouse', 'apartments', 'church'],
+  buildings: [
+    [0, 60, 15, 1000, 1000, 1000, 1060, 1100, 1060, 1100, 1000],
+    [3, 80, 0, 2000, 2000, 2000, 2200, 2200, 2200, 2200, 2100, 2100, 2100, 2100, 2000],
+  ],
+};
+
+test('footprints: point-in-polygon with a margin, including concave shapes', () => {
+  const set = new BuildingSet(file, 256);
+  assert.equal(set.count, 2);
+  assert.ok(set.contains(105, 103, 0), 'inside the house');
+  assert.ok(!set.contains(105, 108, 0), 'outside the house');
+  assert.ok(set.contains(105, 107, 1.5), 'within the margin');
+  assert.ok(set.contains(205, 215, 0), 'inside the L');
+  assert.ok(!set.contains(215, 205, 0), 'in the notch of the L');
+});
+
+test('geometry: closed walls from below the ground to the eaves, a gable ridge, outward normals', () => {
+  const set = new BuildingSet(file, 256);
+  const slope = (gx: number) => 50 + 0.1 * gx; // ground rising to the east
+  const mesh = buildingGeometry(set, [0, 1], (gx) => slope(gx), () => 0, config.buildings.palette, 0, 0)!;
+  assert.ok(mesh);
+  const p = mesh.positions, n = mesh.normals;
+  let minY = Infinity, maxY = -Infinity;
+  for (let k = 0; k < 4 * 3 * 2 * 3; k += 3) { // the house's wall vertices come first
+    minY = Math.min(minY, p[k + 1]);
+    maxY = Math.max(maxY, p[k + 1]);
+  }
+  const lo = slope(100), hi = slope(110);
+  assert.ok(Math.abs(minY - (lo - 0.3)) < 1e-4, `walls start below the lowest ground (${minY})`);
+  assert.ok(Math.abs(maxY - ((lo + hi) / 2 + 6 - 1.5)) < 1e-4, `eaves at floor + height - roof (${maxY})`);
+  let top = -Infinity;
+  for (let k = 1; k < mesh.count * 3; k += 3) if (p[k - 1] < 150) top = Math.max(top, p[k]);
+  assert.ok(Math.abs(top - ((lo + hi) / 2 + 6)) < 1e-4, `ridge at floor + height (${top})`);
+  // Every triangle's winding agrees with its normal (front faces outward).
+  for (let t = 0; t < mesh.count / 3; t++) {
+    const o = t * 9;
+    const ux = p[o + 3] - p[o], uy = p[o + 4] - p[o + 1], uz = p[o + 5] - p[o + 2];
+    const vx = p[o + 6] - p[o], vy = p[o + 7] - p[o + 1], vz = p[o + 8] - p[o + 2];
+    const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+    assert.ok(fx * n[o] + fy * n[o + 1] + fz * n[o + 2] >= -1e-6, `triangle ${t} faces its normal`);
+  }
+  // Wall normals point away from the footprint's centre.
+  const cx = 105, cz = 103;
+  for (let t = 0; t < 8; t++) {
+    const o = t * 9;
+    const mx = (p[o] + p[o + 3] + p[o + 6]) / 3, mz = (p[o + 2] + p[o + 5] + p[o + 8]) / 3;
+    assert.ok((mx - cx) * n[o] + (mz - cz) * n[o + 2] > 0, `wall ${t} faces outward`);
+  }
+});
+
+test('geometry waits for the ground', () => {
+  const set = new BuildingSet(file, 256);
+  assert.equal(buildingGeometry(set, [0], () => null, () => 0, config.buildings.palette, 0, 0), null);
+});
+
+test('the Hengill buildings file is valid', () => {
+  const data = JSON.parse(readFileSync(new URL('../public/terrain/hengill/buildings.json', import.meta.url), 'utf8')) as BuildingFile;
+  const set = new BuildingSet(data, config.buildings.cell);
+  assert.ok(set.count > 1000, `${set.count} buildings`);
+  const mesh = buildingGeometry(set, Array.from({ length: set.count }, (_, i) => i), () => 100, () => 0, config.buildings.palette, 0, 0)!;
+  for (let k = 0; k < mesh.count * 3; k++) assert.ok(Number.isFinite(mesh.positions[k]));
+  console.log(`  ${set.count} buildings, ${mesh.count / 3} triangles, ${set.cells.size} cells`);
+});

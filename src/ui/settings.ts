@@ -3,7 +3,7 @@
  *
  * A quality preset (config.ui.presets) sets view distance, LOD factor, pixel ratio cap, ground
  * detail and road level; changing one of those by hand makes the preset "custom". URL parameters
- * (view, lod, dpr, detail, roadlod, rocks, trees, quality) override the saved values for the session only.
+ * (view, lod, dpr, detail, roadlod, rocks, trees, buildings, quality) override the saved values for the session only.
  * No DOM access apart from localStorage and location.
  */
 import { cars, config, type CarId } from '../config.ts';
@@ -25,6 +25,8 @@ export interface Settings {
   /** Rock and tree drawing radii (m). */
   rocks: number;
   trees: number;
+  /** Building drawing radius (m). */
+  buildings: number;
   units: 'kmh' | 'mph';
   showHud: boolean;
   invertY: boolean;
@@ -38,7 +40,7 @@ export interface Settings {
 
 type Key = keyof Settings;
 /** The options a quality preset sets. */
-const PRESET_KEYS = ['view', 'lod', 'dpr', 'detail', 'roadlod', 'rocks', 'trees'] as const;
+const PRESET_KEYS = ['view', 'lod', 'dpr', 'detail', 'roadlod', 'rocks', 'trees', 'buildings'] as const;
 
 /** Ground detail strength when detail is on (the ?detail= value, else the config default). */
 const detailStrength = config.detail.strength > 0 ? config.detail.strength : 0.75;
@@ -103,6 +105,7 @@ export class SettingsStore {
       roadlod: config.roads.maxLevel,
       rocks: config.rocks.radius,
       trees: config.rocks.trees.radius,
+      buildings: config.buildings.radius,
     };
     for (const k of PRESET_KEYS) {
       if (!params.has(k)) continue;
@@ -138,6 +141,7 @@ export class SettingsStore {
     config.roads.maxLevel = v.roadlod;
     config.rocks.radius = v.rocks;
     config.rocks.trees.radius = v.trees;
+    config.buildings.radius = v.buildings;
     this.applyCameraAndSound();
     this.detailAvailable = v.detail || (v.quality === 'auto' && !this.pinned.has('detail'));
     config.detail.strength = this.detailAvailable ? detailStrength : 0;

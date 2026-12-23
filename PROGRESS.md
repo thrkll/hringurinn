@@ -23,15 +23,15 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | 4 Graphics plan | done ([docs/GRAPHICS_PLAN.md](docs/GRAPHICS_PLAN.md)) |
 | 5 Build the graphics plan | done (5a–5c; 5d deferred) |
 | 5.5 Real driving character per car | done |
-| 6 Buildings | next |
-| 7 Car health | not started |
+| 6 Buildings | done |
+| 7 Car health | next |
 | 8 Icelandic radio | not started |
 | 8b Exploration features | not started |
 | 9 Whole-game test | not started |
 | 10 Iceland scaling plan | not started |
 
-**Exact next step:** task 6: buildings. Check OSM / IS open data coverage and licence for Hengill,
-preprocess footprints into the tile pipeline, extrude with colliders.
+**Exact next step:** task 7: car health (impact-force damage, smoke/fire/explosion stages,
+respawn on the nearest road, thresholds in config).
 
 ## Task 1: what the earlier sessions left (no git history existed)
 
@@ -237,6 +237,37 @@ Known issues:
 - In the browser, a straight run across real lava/moss is slow for low cars (4–22 km/h on the
   ground-test spots against 35 km/h for the Duster and Pajero). Intended, but worth a feel test.
 - Engine sound still uses one shared gearbox model for all petrol/diesel cars.
+
+## Task 6: buildings (done)
+
+Source decision: **OpenStreetMap** (ODbL, which the owner accepted earlier). Checked Icelandic
+open data first: HMS's address register (Staðfangaskrá) has points, IS 50V has structure points;
+neither has footprints for this area. OSM coverage is good: 2,124 buildings in Hengill
+(Hveragerði, Hellisheiði and Nesjavellir power plants, farms, summer houses) and 1,768 in Reykjanes.
+
+- `pipeline/build_buildings.py` (+ `pipeline/buildings/osm.json`): one Overpass query per region,
+  cached in `data/cache/`; footprints projected to the region CRS, simplified (0.4 m), classified
+  (house, cabin, farm, industrial, greenhouse, apartments, church), heights from `height` /
+  `building:levels`, else per-kind estimates; rectangular houses get a gable roof. Output
+  `public/terrain/<region>/buildings.json` (180 kB / 156 kB) and a `buildings` entry with
+  attribution in the manifest. The game never calls OSM.
+- In game: 512 m cells, one merged mesh per cell (white/pastel walls, red/green/grey/blue roofs);
+  walls go 0.3 m below the lowest corner, the floor sits at the mean ground height (slopes bury
+  the uphill side); trimesh colliders from the same triangles within 250 m of the car; rocks and
+  trees keep out of footprints; spawn/teleport avoids buildings. "Buildings drawn to" setting
+  (presets 1.5 / 3 / 5 km). Attribution in the HUD line and Credits.
+- Checks: `tests/buildings.test.ts` (point-in-polygon incl. concave, wall/eave/ridge heights on a
+  slope, triangle winding, the real file); `npm run test:buildings` in the browser: roofs from
+  physics = drawn (max 0.000 m), every building within 120 m has its collider, a car driven at a
+  wall stops outside it, 0 of 5,450 rocks/trees inside buildings. Screenshots
+  `test-results/buildings-*.png`. Cost in Hveragerði at 5 km: +11 draw calls, about +6 k triangles.
+
+Decisions: flat floor at the mean corner height (not terraced); heights are estimates for most
+buildings (OSM rarely has them here); gable only on four-cornered footprints.
+
+Known issues: town streets in Hveragerði are missing (Vegagerðin's data has state roads only;
+OSM streets could fill this later); no windows or doors (flat colours); some OSM footprints of
+complex buildings are approximate.
 
 ## Decisions
 

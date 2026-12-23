@@ -66,6 +66,17 @@ export interface TerrainManifest {
     path: string;
     classes: { name: string; surface: string; width: number }[];
   } | null;
+  /** Building footprints (pipeline/build_buildings.py): one JSON file for the region. */
+  buildings?: {
+    dataset: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    url: string;
+    downloaded: string;
+    path: string;
+    count: number;
+  } | null;
   spawn: { x: number; y: number; elevation: number; headingDeg: number };
   /**
    * Root tiles of the world: [x, y, minHeight, maxHeight, filledFraction, hasRoadFile]. Root

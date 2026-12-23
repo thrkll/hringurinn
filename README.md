@@ -17,6 +17,8 @@ is to make the whole of Iceland explorable, including the seabed.
   heath, wetland, woodland, lakes, towns …) in a stylised summer palette, with procedural
   ground detail near the camera, height-dependent haze and a sky with the sun, all without
   post-processing passes.
+- Buildings from OpenStreetMap (2,100 in the Hengill region, Hveragerði included): extruded
+  footprints with gable or flat roofs in Icelandic colours, solid to drive into.
 - Real roads from Vegagerðin, from the Ring Road to F-road tracks. Asphalt carries Icelandic
   markings; gravel roads and tracks have their own look. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
@@ -134,6 +136,10 @@ Náttúrufræðistofnun Íslands (the Natural Science Institute of Iceland, form
 Íslands** (habitat types, 5 m), also by Náttúrufræðistofnun Íslands, fetched from its WCS
 service. Roads come from **Vegagerðin** (the Icelandic Road and Coastal Administration): the
 public road network and the register of roads in nature, fetched from its WFS service.
+Buildings come from **OpenStreetMap** (footprints and, where tagged, heights; other heights are
+estimates by building type), fetched once from the Overpass API by `pipeline/build_buildings.py`
+(run it after `build_terrain.py`; the game reads the processed `buildings.json` and never calls
+OSM). Official Icelandic open data has address points but no building footprints for this area.
 
 ```bash
 python -m venv .venv
@@ -158,6 +164,12 @@ download the data manually.
 > Roads: **Road data © Vegagerðin** (Icelandic Road and Coastal Administration), datasets
 > `vegakerfi_ist120_2024_1` and `vegirinatturuislands_2022_1`, downloaded December 2026, licensed
 > under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://gagnaveita.vegagerdin.is/>.
+>
+> Buildings: **© OpenStreetMap contributors**, available under the
+> [Open Database Licence (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+> Source: <https://www.openstreetmap.org/copyright>. `public/terrain/*/buildings.json` is a
+> derived database (simplified, classified footprints with estimated heights) and is itself
+> available under the ODbL.
 
 The processed tiles in `public/terrain/` are derived from ÍslandsDEM, Vistgerðakort Íslands and
 Vegagerðin's road data:
@@ -166,7 +178,7 @@ Vegagerðin's road data:
 - the habitat classes are grouped into materials;
 - the road lines are classified and simplified.
 
-The game shows all three attributions on screen. Anyone who
+The game shows all the attributions on screen (and in Credits). Anyone who
 redistributes the tiles must keep them.
 
 Vehicle model: [Volkswagen Polo GTI Mk5 Typ 6R 2012](https://sketchfab.com/3d-models/volkswagen-polo-gti-mk5-typ-6r-2012-021de920b682415c9de3737154cddedb)
@@ -213,6 +225,7 @@ npm run perf         # teleports across the region and reports frame-time percen
 npm run test:ground  # every car drives varied terrain; fails if a visible wheel sinks into the drawn ground
 npm run route -- --label x  # fixed test route (use with vite preview on :4173): load, download, frame times, screenshots
 npm run test:rocks   # rock colliders match the drawn rocks, roads stay clear, boulders are solid
+npm run test:buildings # building colliders match the drawn roofs, walls are solid, no rocks inside
 node scripts/views.mjs --label x  # fixed close-up viewpoints per land-cover type, for before/after looks
 ```
 

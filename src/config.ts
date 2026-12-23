@@ -333,9 +333,9 @@ export const config = {
     storageKey: 'hringurinn.settings.v1',
     /** View distance (m), LOD split factor, max pixel ratio, ground detail, road level, rock and tree drawing radii (m). */
     presets: {
-      low: { view: 8000, lod: 0.8, dpr: 1.0, detail: false, roadlod: 1, rocks: 60, trees: 0 },
-      medium: { view: 12000, lod: 1.0, dpr: 1.25, detail: true, roadlod: 2, rocks: 250, trees: 400 },
-      high: { view: 16000, lod: 1.2, dpr: 1.5, detail: true, roadlod: 2, rocks: 500, trees: 800 },
+      low: { view: 8000, lod: 0.8, dpr: 1.0, detail: false, roadlod: 1, rocks: 60, trees: 0, buildings: 1500 },
+      medium: { view: 12000, lod: 1.0, dpr: 1.25, detail: true, roadlod: 2, rocks: 250, trees: 400, buildings: 3000 },
+      high: { view: 16000, lod: 1.2, dpr: 1.5, detail: true, roadlod: 2, rocks: 500, trees: 800, buildings: 5000 },
     },
     /**
      * Auto quality: averages the GPU time over `window` seconds of driving and steps down above
@@ -357,6 +357,45 @@ export const config = {
     colliderHysteresis: 500,
     /** Seconds a vehicle may stay sunk below sea level before it is put back on the last road. */
     seaResetSeconds: 1.5,
+  },
+
+  /**
+   * Buildings (src/terrain/buildings.ts, src/render/Buildings.ts) from the region's
+   * buildings.json (OpenStreetMap footprints, pipeline/build_buildings.py).
+   */
+  buildings: {
+    /** Cell size (m): one mesh (one draw call) and one collider per cell. */
+    cell: 512,
+    /** Drawing radius (m; the quality preset's `buildings`, ?buildings=). */
+    radius: num('buildings', 3000),
+    /** Cells this close to the camera or car are rebuilt from the finest ground heights. */
+    fineRadius: 1200,
+    /** Cells this close to the vehicle get a triangle-mesh collider. */
+    collideRadius: 250,
+    buildsPerUpdate: 4,
+    /** Rocks and trees keep this far (m) from walls. */
+    scatterMargin: 1.5,
+    /** sRGB colours; one per building, picked from its id. Icelandic houses: white or pale walls, coloured tin roofs. */
+    palette: {
+      walls: {
+        house: [[0.93, 0.93, 0.91], [0.93, 0.93, 0.91], [0.93, 0.93, 0.91], [0.86, 0.87, 0.86], [0.9, 0.86, 0.74], [0.95, 0.87, 0.55], [0.7, 0.24, 0.2], [0.66, 0.78, 0.84]],
+        cabin: [[0.55, 0.38, 0.26], [0.88, 0.88, 0.86], [0.45, 0.33, 0.25], [0.6, 0.26, 0.2]],
+        farm: [[0.92, 0.92, 0.9], [0.92, 0.92, 0.9], [0.66, 0.22, 0.18], [0.8, 0.8, 0.78]],
+        industrial: [[0.78, 0.78, 0.76], [0.7, 0.71, 0.7], [0.86, 0.84, 0.78], [0.6, 0.64, 0.66]],
+        greenhouse: [[0.86, 0.92, 0.9]],
+        apartments: [[0.92, 0.92, 0.9], [0.84, 0.84, 0.82], [0.9, 0.86, 0.76]],
+        church: [[0.96, 0.96, 0.95]],
+      } as Record<string, number[][]>,
+      roofs: {
+        house: [[0.62, 0.16, 0.14], [0.62, 0.16, 0.14], [0.2, 0.36, 0.26], [0.27, 0.28, 0.3], [0.27, 0.28, 0.3], [0.2, 0.3, 0.5], [0.14, 0.14, 0.15], [0.42, 0.3, 0.22]],
+        cabin: [[0.2, 0.22, 0.2], [0.2, 0.36, 0.26], [0.62, 0.16, 0.14], [0.15, 0.15, 0.16]],
+        farm: [[0.62, 0.16, 0.14], [0.35, 0.36, 0.37], [0.2, 0.36, 0.26]],
+        industrial: [[0.42, 0.43, 0.44], [0.33, 0.34, 0.35], [0.5, 0.5, 0.5]],
+        greenhouse: [[0.8, 0.88, 0.86]],
+        apartments: [[0.35, 0.36, 0.37], [0.28, 0.29, 0.3]],
+        church: [[0.62, 0.16, 0.14]],
+      } as Record<string, number[][]>,
+    },
   },
 
   /**

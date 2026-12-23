@@ -18,6 +18,7 @@ import { Environment } from '../render/Environment.ts';
 import { createRoadMaterial } from '../render/RoadMaterial.ts';
 import { setDetailOrigin, setDetailStrength } from '../render/TerrainMaterial.ts';
 import { loadManifest, TileIndex } from '../terrain/manifest.ts';
+import { Buildings } from '../render/Buildings.ts';
 import { GroundScatter } from '../render/GroundScatter.ts';
 import { RoadNetwork } from '../terrain/RoadNetwork.ts';
 import { TerrainManager } from '../terrain/TerrainManager.ts';
@@ -60,6 +61,7 @@ export class App {
   // Driving surfaces: per-wheel surface index and the blended grip and rolling resistance.
   private readonly roads: RoadNetwork | null;
   private readonly scatter: GroundScatter;
+  private readonly buildings: Buildings;
   private readonly placeSpot = { x: 0, z: 0 };
   private readonly pendingPlace = { active: false, x: 0, z: 0, heading: 0 };
   private readonly surfaces: SurfaceModel;
@@ -130,7 +132,10 @@ export class App {
     const offsetZ = m.grid.originY - this.geo.projectedY(0);
     this.roads = m.roads ? new RoadNetwork(index, offsetX, offsetZ) : null;
     this.surfaces = new SurfaceModel(index, offsetX, offsetZ, this.roads, (key) => this.terrain.materials(key));
-    this.scatter = new GroundScatter(index, this.geo, this.terrain.sampler, this.surfaces, this.roads, this.env.atmosphere);
+    this.buildings = new Buildings(index, this.geo, this.terrain.sampler, this.env.atmosphere);
+    this.env.scene.add(this.buildings.group);
+    this.scatter = new GroundScatter(index, this.geo, this.terrain.sampler, this.surfaces, this.roads, this.env.atmosphere, this.buildings);
+    this.buildings.load(index.baseUrl).catch((err) => console.warn('Buildings unavailable', err));
     this.env.scene.add(this.scatter.group);
     this.audio.setSurfaceKeys(this.surfaces.keys);
     this.audio.onMessage = (text) => this.hud.notice(text, config.audio.radio.messageSeconds);
@@ -211,6 +216,7 @@ export class App {
     this.physics = new PhysicsWorld(R, this.terrain.index, this.geo, (key) => this.terrain.heights(key));
     this.vehicle = new VehiclePhysics(R, this.physics.world);
     this.scatter.setPhysics(R, this.physics.world);
+    this.buildings.setPhysics(R, this.physics.world);
     this.vehicle.fitCar(cars[this.settings.values.car]);
   }
 
@@ -242,6 +248,7 @@ export class App {
 
     this.terrain.update(dt, this.env.camera.position);
     this.scatter.update(dt, this.env.camera.position, this.state === 'driving' ? this.vehiclePos : null);
+    this.buildings.update(dt, this.env.camera.position, this.state === 'driving' ? this.vehiclePos : null);
     this.env.render();
     this.photo.afterRender(this.env.renderer.domElement); // same frame as the render
     this.perf.afterRender(this.env.renderer);
@@ -522,6 +529,7 @@ export class App {
     config.roads.maxLevel = v.roadlod; // applies to tiles built from now on
     config.rocks.radius = v.rocks;
     config.rocks.trees.radius = v.trees;
+    config.buildings.radius = v.buildings;
     this.scatter?.refresh();
     setDetailStrength(this.env.terrainMaterial, this.settings.detailStrength);
     this.settings.applyCameraAndSound(); // orbit inversion, mouse sensitivity, volumes (config)

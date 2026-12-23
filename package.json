@@ -14,6 +14,7 @@
     "perf": "node scripts/perf.mjs",
     "test:ground": "node scripts/ground-test.mjs",
     "test:rocks": "node scripts/rocks-check.mjs",
+    "test:buildings": "node scripts/buildings-check.mjs",
     "route": "node scripts/baseline.mjs"
   },
   "dependencies": {

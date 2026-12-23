@@ -63,6 +63,7 @@ const OPTIONS: Option[] = [
   },
   { key: 'rocks', label: 'Rocks drawn to', section: 'Graphics', type: 'range', min: 60, max: 800, step: 20, format: (v) => `${v} m` },
   { key: 'trees', label: 'Trees drawn to', section: 'Graphics', type: 'range', min: 0, max: 1200, step: 50, format: (v) => (v ? `${v} m` : 'Off') },
+  { key: 'buildings', label: 'Buildings drawn to', section: 'Graphics', type: 'range', min: 500, max: 6000, step: 250, format: (v) => `${(v / 1000).toFixed(v % 1000 ? 2 : 0)} km` },
   {
     key: 'units',
     label: 'Speed',
@@ -185,6 +186,10 @@ export class Menu {
     if (m.roads) {
       const rd = m.roads;
       rows.push(this.creditRow('Roads', `${rd.attribution} (${rd.downloaded})`, rd.url, rd.license, rd.licenseUrl));
+    }
+    if (m.buildings) {
+      const bd = m.buildings;
+      rows.push(this.creditRow('Buildings', `${bd.attribution} (${bd.downloaded})`, bd.url, bd.license, bd.licenseUrl));
     }
     rows.push(this.creditRow('Vehicle', '2012 Polo GTI by giuffrida.rosario (adapted)',
       'https://sketchfab.com/3d-models/volkswagen-polo-gti-mk5-typ-6r-2012-021de920b682415c9de3737154cddedb',

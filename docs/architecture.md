@@ -38,7 +38,7 @@ Road lines (WFS) → classes, road files       │
 | Vehicle controller | `src/vehicle/VehiclePhysics.ts` (physics), `VehicleView.ts` (visual) |
 | Road lookup and surface grip | `src/terrain/RoadNetwork.ts`, `src/vehicle/Surfaces.ts` |
 | Camera controllers | `src/camera/CameraRig.ts` (modes, V), `ChaseCamera.ts` (chase and drone profiles: orbit, zoom, terrain clearance), `HoodCamera.ts`, `OrbitInput.ts` (canvas drag and wheel), `PhotoMode.ts` (P: `body.photo-mode`, PNG via `toBlob` right after the render, no `preserveDrawingBuffer`), `FreeCamera.ts` |
-| Rendering and environment | `src/render/Environment.ts`, `Atmosphere.ts` (haze, sky), `TerrainMaterial.ts` (terrain shader, detail, relief), `RoadMaterial.ts` (road surfaces, markings), `GroundScatter.ts` and `treeShapes.ts` (scattered rocks and trees, colliders; placement in `src/terrain/scatter.ts`) |
+| Rendering and environment | `src/render/Environment.ts`, `Atmosphere.ts` (haze, sky), `TerrainMaterial.ts` (terrain shader, detail, relief), `RoadMaterial.ts` (road surfaces, markings), `GroundScatter.ts` and `treeShapes.ts` (scattered rocks and trees, colliders; placement in `src/terrain/scatter.ts`), `Buildings.ts` (building cells and colliders; footprints and geometry in `src/terrain/buildings.ts`) |
 | User interface | `src/ui/Hud.ts` (HUD), `Menu.ts` (start and pause menu), `settings.ts` (saved settings, quality presets, Auto quality), `controls.ts` and `credits.ts` (data for the Controls and Credits screens), `style.css`, `index.html` |
 | Sound and radio | `src/audio/AudioEngine.ts`, `VehicleSound.ts`, `Gearbox.ts`, `engineLoops.ts`, `Radio.ts`, `AmbientStation.ts` |
 | Performance monitoring | `src/perf/PerfMonitor.ts` |
@@ -252,6 +252,17 @@ once per frame in `Input.ts` (standard mapping), only after one has connected. O
   the same points as the drawn near shape, so they match exactly (`scripts/rocks-check.mjs`).
   Collision never depends on the quality setting; only the drawing radius does. A placed or
   reset car is moved to the nearest spot clear of solid rocks (`GroundScatter.clearSpot`).
+- **Buildings** (`src/terrain/buildings.ts`, `src/render/Buildings.ts`): OpenStreetMap footprints
+  preprocessed by `pipeline/build_buildings.py` into one `buildings.json` per region (decimetre
+  rings in grid coordinates, kind, height, gable height; 180 kB for Hengill). In the game they are
+  grouped in 512 m cells; a cell becomes one merged, vertex-coloured Lambert mesh when the ground
+  under it has loaded: walls from 0.3 m below the lowest corner, eaves at the mean ground height
+  plus the wall height, a gable roof on rectangular houses (ridge along the long side) and a flat
+  ear-clipped roof otherwise. Cells within 1.2 km are rebuilt from base-level heights once those
+  load. Cells within 250 m of the car get a static triangle-mesh collider made from the same
+  triangles, so collision matches what is drawn (`scripts/buildings-check.mjs`). Rocks and trees
+  keep 1.5 m clear of footprints, and spawning avoids them. Drawing radius per quality preset
+  (1.5 / 3 / 5 km); about 11 extra draw calls in Hveragerði at 5 km.
 - **Roads** are ribbon meshes. Each tile up to `roads.maxLevel` (default 2, i.e. 40 m samples,
   about 3–5 km from the camera) gets one road mesh, built in the worker together with the tile
   mesh and attached to it as a child:

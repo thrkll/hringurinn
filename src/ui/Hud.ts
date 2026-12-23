@@ -52,6 +52,8 @@ export class Hud {
     if (lc) $('attribution').append(' · Land cover: ', link(lc.attribution, lc.url), ', ', link(lc.license, lc.licenseUrl));
     const rd = manifest.roads;
     if (rd) $('attribution').append(' · Roads: ', link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
+    const bd = manifest.buildings;
+    if (bd) $('attribution').append(' · Buildings: ', link(bd.attribution, bd.url), ', ', link(bd.license, bd.licenseUrl));
   }
 
   show(): void {

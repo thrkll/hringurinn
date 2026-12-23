@@ -1,0 +1,26 @@
+{
+  "$comment": "Building footprints from OpenStreetMap (Overpass API, fetched once and cached; the game reads the preprocessed file and never calls OSM). Official Icelandic open data has address points and the IS 50V structures layer, but no footprints for this area, so OSM is the source. Heights: the height tag, else building:levels x level_m + roof, else a default per kind (all estimates). Kinds: house, cabin (summer houses), farm (barns, sheds, garages), industrial (commercial, public, power plants), greenhouse, apartments, church.",
+  "dataset": "OpenStreetMap buildings (way and multipolygon outer rings with a building tag)",
+  "attribution": "Buildings © OpenStreetMap contributors",
+  "license": "ODbL 1.0",
+  "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+  "url": "https://www.openstreetmap.org/copyright",
+  "overpass": "https://overpass-api.de/api/interpreter",
+  "simplify_m": 0.4,
+  "min_area_m2": 8,
+  "level_m": 2.8,
+  "kinds": ["house", "cabin", "farm", "industrial", "greenhouse", "apartments", "church"],
+  "tags": {
+    "house": "house", "detached": "house", "residential": "house", "semidetached_house": "house", "terrace": "house", "bungalow": "house",
+    "cabin": "cabin", "hut": "cabin", "static_caravan": "cabin",
+    "farm": "farm", "barn": "farm", "farm_auxiliary": "farm", "shed": "farm", "garage": "farm", "garages": "farm", "stable": "farm", "cowshed": "farm", "sty": "farm", "carport": "farm", "roof": "farm",
+    "industrial": "industrial", "commercial": "industrial", "retail": "industrial", "warehouse": "industrial", "office": "industrial", "service": "industrial", "hangar": "industrial", "hospital": "industrial", "school": "industrial", "public": "industrial", "civic": "industrial", "government": "industrial", "kindergarten": "industrial", "sports_hall": "industrial", "power": "industrial", "transformer_tower": "industrial", "storage_tank": "industrial", "supermarket": "industrial", "university": "industrial", "college": "industrial", "train_station": "industrial", "fire_station": "industrial",
+    "greenhouse": "greenhouse", "glasshouse": "greenhouse",
+    "apartments": "apartments", "dormitory": "apartments", "hotel": "apartments",
+    "church": "church", "chapel": "church", "cathedral": "church"
+  },
+  "height_m": { "house": 6.0, "cabin": 4.2, "farm": 5.0, "industrial": 8.0, "greenhouse": 4.2, "apartments": 10.0, "church": 9.0 },
+  "small": { "area_m2": 30, "kind": "farm", "height_m": 3.0 },
+  "large": { "area_m2": 400, "kind": "industrial" },
+  "gable": { "kinds": ["house", "cabin", "farm", "church", "greenhouse"], "max_area_m2": 700, "rect_fill": 0.86, "pitch": 0.5, "max_share": 0.45 }
+}
