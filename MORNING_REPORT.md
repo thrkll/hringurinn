@@ -36,7 +36,7 @@ server running: `npm run smoke`, `npm run test:ground` / `test:rocks` / `test:bu
 | | Before (task 1) | After |
 | --- | --- | --- |
 | FPS / worst p99 frame | 59.9 / 16.8 ms | 59.9 / 16.9 ms |
-| CPU / GPU per frame | 1.30 / 1.85 ms | 1.47 / 2.3 ms (the GPU timer is noisy: 2.0–3.2 across runs) |
+| CPU / GPU per frame | 1.30 / 1.85 ms | 1.5 / 2.3–2.5 ms (the GPU timer is noisy: 2.0–3.2 across runs; `docs/perf/route-final-morning.json`) |
 | Draw calls / triangles | 63 / 1.32 M | 91–116 / 1.5–1.6 M (mostly terrain tiles; buildings, rocks and trees add 30–40) |
 | Load / download at start | 1.3 s / 5.7 MB | 1.3 s / 5.9 MB (hls.js loads only when the radio is turned on) |
 | Worst frame after the start | 67–84 ms (first second of driving: 184 + 100 + 83 ms) | 50 ms (shaders and first physics step done while loading) |
