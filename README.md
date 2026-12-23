@@ -79,8 +79,7 @@ selected car (the palette is `config.carPaints`); each car keeps its own colour.
 The interface is in Icelandic by default; switch to English (or back) under the main menu or in
 **Settings**. The choice is saved with the other settings.
 
-The game opens on a start menu while the terrain streams in behind it: **Drive** (or W / ↑)
-starts, **Esc** pauses (the simulation stops; also when the tab is hidden). **Settings** are saved in
+The game opens on a start menu while the terrain streams in behind it: **Drive** starts, **Esc** pauses (the simulation stops; also when the tab is hidden). **Settings** are saved in
 the browser (`localStorage`) and apply without a reload: quality preset (Low, Medium, High, or
 **Auto**, which steps between them from the measured GPU time), view distance, terrain detail (LOD),
 maximum pixel ratio, ground texture, road distance (new tiles only), km/h or mph, HUD on/off,
@@ -115,6 +114,7 @@ in step with it.
 | F4 | Wireframe (shows the LOD tiles) |
 | [ / ] | Decrease / increase the view distance |
 | Esc | Pause menu (in menus: back) |
+| W S / ↑ ↓, A D / ← →, Enter | In menus: move, change a value (or move along a row of colours), select. The whole game can be played from the keyboard |
 
 Gamepad (standard mapping, e.g. Xbox): left stick steers, RT accelerates, LT brakes and reverses,
 A handbrake, Y puts the car upright, Start opens the pause menu. In menus the d-pad or stick moves

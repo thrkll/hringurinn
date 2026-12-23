@@ -938,8 +938,8 @@ export class App {
       if ((esc || start) && !this.photo.active) menu.open('pause');
       return menu.isOpen;
     }
-    if (menu.atTitle && (i.wasPressed('KeyW') || i.wasPressed('ArrowUp') || i.padPressed(PAD.RT))) {
-      menu.startPressed(); // accelerating on the start menu starts driving
+    if (menu.atTitle && i.padPressed(PAD.RT)) {
+      menu.startPressed(); // accelerating on the start menu starts driving (W and ↑ move in the menu)
       return false;
     }
     if (start) menu.startPressed();

@@ -181,6 +181,10 @@ export class Menu {
   constructor(settings: SettingsStore) {
     this.settings = settings;
     onLanguage(() => this.rerender());
+    // Keyboard only: W/S or ↑/↓ move, A/D or ←/→ change a value (or move along a row), Enter or
+    // Space selects. Handled here, before the browser's own handling (which would press a
+    // focused button a second time, or change a focused slider on ↑/↓).
+    document.addEventListener('keydown', (e) => this.onKey(e), true);
     this.render();
     document.body.classList.add('menu-open');
     this.focusFirst(); // Enter or Space starts driving
@@ -258,15 +262,46 @@ export class Menu {
     if (detailNote) detailNote.textContent = v.detail && !this.settings.detailAvailable ? tr('after reload', 'eftir endurræsingu') : '';
   }
 
-  // ---- gamepad navigation -------------------------------------------------------------------
+  // ---- keyboard and gamepad navigation ------------------------------------------------------
 
-  /** Moves the focus to the previous (-1) or next (+1) control. */
+  private onKey(e: KeyboardEvent): void {
+    if (!this.isOpen || e.altKey || e.ctrlKey || e.metaKey) return;
+    switch (e.code) {
+      case 'KeyW': case 'ArrowUp': this.move(-1); break;
+      case 'KeyS': case 'ArrowDown': this.move(1); break;
+      case 'KeyA': case 'ArrowLeft': this.adjust(-1); break;
+      case 'KeyD': case 'ArrowRight': this.adjust(1); break;
+      case 'Enter': case 'NumpadEnter': case 'Space': if (!e.repeat) this.activate(); break;
+      default: return;
+    }
+    e.preventDefault();
+  }
+
+  /**
+   * Moves the focus to the previous (-1) or next (+1) control. A row of buttons (colours,
+   * languages) counts as one item: it is entered at its selected button.
+   */
   move(delta: number): void {
     const items = this.focusables();
     if (!items.length) return;
     const i = items.indexOf(document.activeElement as HTMLElement);
-    const next = i < 0 ? 0 : (i + delta + items.length) % items.length;
-    items[next].focus();
+    if (i < 0) {
+      items[0].focus();
+      return;
+    }
+    const from = Menu.row(items[i]);
+    let next = i;
+    do next = (next + delta + items.length) % items.length;
+    while (from && Menu.row(items[next]) === from && next !== i);
+    const to = Menu.row(items[next]);
+    const pressed = to?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    (pressed ?? items[next]).focus();
+  }
+
+  /** The row of buttons that `e` belongs to, if any (moved along with A/D or ←/→). */
+  private static row(e: HTMLElement): HTMLElement | null {
+    const p = e.parentElement;
+    return p && p.matches('.paint-swatches, .menu-lang') ? p : null;
   }
 
   /** Changes the focused slider or list by one step. */
@@ -285,14 +320,21 @@ export class Menu {
         e.selectedIndex = i;
         e.dispatchEvent(new Event('change'));
       }
+    } else if (e instanceof HTMLElement && Menu.row(e)) {
+      ((delta > 0 ? e.nextElementSibling : e.previousElementSibling) as HTMLElement | null)?.focus();
     }
   }
 
-  /** Activates the focused control (gamepad A). */
+  /** Activates the focused control (Enter, gamepad A); on a list, the next choice. */
   activate(): void {
     const e = document.activeElement;
-    if (e instanceof HTMLElement && this.root.contains(e) && !(e instanceof HTMLSelectElement)) e.click();
-    else if (!this.root.contains(e)) this.focusFirst();
+    if (e instanceof HTMLSelectElement && this.root.contains(e)) {
+      if (e.selectedIndex === e.options.length - 1) {
+        e.selectedIndex = 0;
+        e.dispatchEvent(new Event('change'));
+      } else this.adjust(1);
+    } else if (e instanceof HTMLElement && this.root.contains(e)) e.click();
+    else this.focusFirst();
   }
 
   // ---- screens -----------------------------------------------------------------------------
