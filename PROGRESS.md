@@ -20,8 +20,8 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | 1 Get up to date, baseline | done |
 | 2 Car sinking into the landscape | done |
 | 3 Add Duster, Tesla, Pajero | done |
-| 4 Graphics plan | next |
-| 5 Build the graphics plan | not started |
+| 4 Graphics plan | done ([docs/GRAPHICS_PLAN.md](docs/GRAPHICS_PLAN.md)) |
+| 5 Build the graphics plan | next |
 | 5.5 Real driving character per car | not started |
 | 6 Buildings | not started |
 | 7 Car health | not started |
@@ -30,8 +30,8 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | 9 Whole-game test | not started |
 | 10 Iceland scaling plan | not started |
 
-**Exact next step:** task 4: write docs/GRAPHICS_PLAN.md (compare current tiles / fully
-procedural / hybrid, choose, budget), then start task 5 with ground materials.
+**Exact next step:** task 5a: per-material normal detail in TerrainMaterial (derivatives of the
+detail texture), then 5b instanced seeded rocks with colliders.
 
 ## Task 1: what the earlier sessions left (no git history existed)
 
@@ -122,6 +122,15 @@ and computes missing normals; the Polo credit was missing from the Credits scree
 
 Not yet: the new cars still share the common engine and suspension tune (task 5.5). The Duster's
 body colour is baked into its texture, so it is always orange.
+
+## Task 4: graphics plan (done)
+
+Chose the hybrid (c), as the owner guessed: real heights and land cover, with detail generated
+on the device from world-coordinate seeds. No imagery (it costs as much to host as the heights,
+is blurry at 10 m and breaks the project rules). No generated sub-10 m displacement for now:
+rocks and lava blocks give most of the gain with less risk to the one-surface rule. Measured:
+moss heath (mostly moss on lava) is 47–49 % of both regions. The open server has ÍslandsDEM at
+10 m at best; a 2 m version could not be confirmed (question for the owner).
 
 ## Decisions
 
