@@ -421,7 +421,9 @@ texture and no extra triangles:
   buildings, tall narrow windows on churches, none on greenhouses;
 - the pattern fades to its average tone with distance, so it doesn't shimmer.
 
-Each wall vertex carries a small `facade` attribute (4 floats), and a unit test checks it. GPU time
+Each building also gets a door in the middle of its longest wall: dark wood on houses and churches,
+grey on apartment blocks, and a wide grey door on farm and industrial buildings. Each wall vertex
+carries a small `facade` attribute (4 floats), and a unit test checks it. GPU time
 in Hveragerði is unchanged within the timer's noise (2.3–2.7 ms with and without windows).
 The route and buildings-check pass, and the console is clean.
 Image: `docs/screenshots/windows-before-after.jpg`.

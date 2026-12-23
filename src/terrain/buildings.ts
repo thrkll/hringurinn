@@ -123,8 +123,8 @@ export interface BuildingMesh {
   colours: Float32Array;
   /**
    * Per vertex, for the window pattern: (u, v, half, w). u is metres along the wall from its middle,
-   * v metres above the floor, half the wall's half length, and w = style * 1000 + wall height
-   * (0 on roofs and gable triangles: no windows).
+   * v metres above the floor, half the wall's half length, and w = style * 1000 + wall height,
+   * plus 500 on the wall with the door (the longest). w is 0 on roofs and gable triangles.
    */
   facade: Float32Array;
   count: number;
@@ -211,6 +211,12 @@ export function buildingGeometry(
     fFloor = (lo + hi) / 2;
 
     // Walls: one quad per edge, normal outward (the ring is counter-clockwise seen from above).
+    let doorWall = 0, longest = 0;
+    for (let k = 0; k < n; k++) {
+      const a = s + k, b = s + ((k + 1) % n);
+      const l = Math.hypot(set.xs[b] - set.xs[a], set.zs[b] - set.zs[a]);
+      if (l > longest) { longest = l; doorWall = k; }
+    }
     for (let k = 0; k < n; k++) {
       const a = s + k, b = s + ((k + 1) % n);
       const ax = set.xs[a], az = set.zs[a], bx = set.xs[b], bz = set.zs[b];
@@ -218,7 +224,7 @@ export function buildingGeometry(
       const len = Math.hypot(dx, dz) || 1;
       const nx = -dz / len, nz = dx / len;
       fAx = ax; fAz = az; fDx = dx / len; fDz = dz / len; fHalf = len / 2;
-      fW = style > 0 ? style * 1000 + (eave - fFloor) : 0;
+      fW = style > 0 ? style * 1000 + (eave - fFloor) + (k === doorWall ? 500 : 0) : 0;
       tri(ax, base, az, bx, base, bz, bx, eave, bz, nx, 0, nz, wall);
       tri(ax, base, az, bx, eave, bz, ax, eave, az, nx, 0, nz, wall);
     }

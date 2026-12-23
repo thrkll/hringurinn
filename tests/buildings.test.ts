@@ -77,6 +77,12 @@ test('window pattern data: wall vertices know their place on the wall, roofs hav
   // The house's first wall (6 m long, eaves 4.5 m above the floor): half length, style and wall height.
   assert.ok(Math.abs(f[2] - 3) < 1e-4);
   assert.ok(Math.abs(f[3] - (style * 1000 + 4.5)) < 1e-4);
+  // One door, on the house's longest wall (10 m): the 500 flag on that wall's 6 vertices only.
+  const doorWalls = new Set<number>();
+  for (let v = 0; v < 4 * 6; v++) if (f[v * 4 + 3] % 1000 >= 500) doorWalls.add(Math.floor(v / 6));
+  assert.equal(doorWalls.size, 1);
+  const wall = [...doorWalls][0];
+  assert.ok(Math.abs(f[wall * 6 * 4 + 2] - 5) < 1e-4, 'the door is on a 10 m wall');
 });
 
 test('geometry waits for the ground', () => {

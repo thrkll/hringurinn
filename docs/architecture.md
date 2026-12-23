@@ -311,7 +311,8 @@ stores the car's projected position and heading every 5 s when it is dry and int
   ear-clipped roof otherwise. Windows are a shader pattern, with no texture and no extra triangles. A `facade`
   attribute gives each wall vertex its place on the wall and its kind's window style
   (`config.buildings.windows`). The pattern draws framed rows per storey, centred on each wall,
-  and fades to their average tone where they would shimmer. Cells within 1.2 km are rebuilt from base-level heights once those
+  and fades to their average tone where they would shimmer. A door goes in the middle of each
+  building's longest wall: wide on farm and industrial buildings. Cells within 1.2 km are rebuilt from base-level heights once those
   load. Cells within 250 m of the car get a static triangle-mesh collider made from the same
   triangles, so collision matches what is drawn (`scripts/buildings-check.mjs`). Rocks and trees
   keep 1.5 m clear of footprints, and spawning avoids them. Drawing radius per quality preset

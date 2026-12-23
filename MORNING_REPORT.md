@@ -26,7 +26,7 @@ server running: `npm run smoke`, `npm run test:ground` / `test:rocks` / `test:bu
 
 **Added this morning, once the tasks were done** (separate commits; each one checked in the browser):
 - no more stalls in the first second of driving;
-- windows on buildings;
+- windows and doors on buildings;
 - wet roads in rain;
 - Enter starts the game;
 - town ground that is lawn instead of grey.
@@ -69,7 +69,7 @@ Screenshots: [before/after](docs/screenshots/final-before-after.jpg),
 
 - Low cars stall on moss hummocks and rough lava (B returns you to the road).
 - Hveragerði's streets are missing: Vegagerðin's data has state roads only.
-- Buildings have no doors. All combustion cars share one gearbox sound. There are no touch controls.
+- All combustion cars share one gearbox sound. There are no touch controls.
 - Not tested: an integrated laptop GPU, Firefox and Safari, a phone, a gamepad, the sound by ear.
 - **For you (permissions, accounts or money; not done):**
   - the Volvo model's Sketchfab licence (may it ship in a public game?);

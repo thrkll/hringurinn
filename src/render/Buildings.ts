@@ -229,6 +229,8 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
     uWinFrame: { value: frame },
     uWinFrameWidth: { value: w.frame },
     uWinFade: { value: w.fade },
+    uDoor: { value: w.doors.map((d) => new THREE.Vector2(d[0], d[1])) },
+    uDoorColour: { value: w.doors.map((d) => new THREE.Color().setRGB(d[2], d[3], d[4], THREE.SRGBColorSpace)) },
   });
   const n = w.styles.length;
   shader.vertexShader = patchChunks(shader.vertexShader, [
@@ -243,13 +245,17 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
       uniform vec3 uWinGlass;
       uniform vec3 uWinFrame;
       uniform float uWinFrameWidth;
-      uniform float uWinFade;`],
+      uniform float uWinFade;
+      uniform vec2 uDoor[${n}]; // width, height (m)
+      uniform vec3 uDoorColour[${n}];`],
     ['#include <color_fragment>', /* glsl */ `#include <color_fragment>
       // Derivatives outside the branch: they are undefined in divergent control flow.
       float fu = fwidth(vFacade.x) + 1e-4, fv = fwidth(vFacade.y) + 1e-4;
       if (vFacade.w > 0.5) {
         float style = floor(vFacade.w / 1000.0);
         float top = vFacade.w - style * 1000.0; // wall height above the floor
+        float hasDoor = step(500.0, top);
+        top -= 500.0 * hasDoor;
         int si = clamp(int(style) - 1, 0, ${n - 1});
         vec4 st = uWinStyle[si];
         float width = uWinWidth[si];
@@ -264,6 +270,16 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
         float fy = v - storey * st.x;
         float fr = uWinFrameWidth;
         float here = step(0.0, v) * step(storey * st.x + st.z, top - 0.25) * step(0.5, cols);
+        // The door, in the middle of the longest wall; no window next to it in its storey.
+        vec2 dr = uDoor[si];
+        float dh = min(dr.y, top - 0.3);
+        float doorZone = hasDoor * step(abs(u), 0.5 * dr.x + fr + 0.25) * step(v, max(st.x, dh + 0.3));
+        here *= 1.0 - doorZone;
+        float onDoorWall = hasDoor * step(0.0, v) * step(1.0, hl) * step(1.8, dh);
+        float door = onDoorWall * (1.0 - smoothstep(0.5 * dr.x - fu, 0.5 * dr.x + fu, abs(u)))
+          * (1.0 - smoothstep(dh - fv, dh + fv, v));
+        float doorFrame = onDoorWall * (1.0 - smoothstep(0.5 * dr.x + fr - fu, 0.5 * dr.x + fr + fu, abs(u)))
+          * (1.0 - smoothstep(dh + fr - fv, dh + fr + fv, v));
         float g = (1.0 - smoothstep(width * 0.5 - fu, width * 0.5 + fu, du))
           * smoothstep(st.y - fv, st.y + fv, fy) * (1.0 - smoothstep(st.z - fv, st.z + fv, fy)) * here;
         float f = (1.0 - smoothstep(width * 0.5 + fr - fu, width * 0.5 + fr + fu, du))
@@ -276,6 +292,9 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
         f = mix(f, wall * ((width + 2.0 * fr) / st.w) * ((st.z - st.y + 2.0 * fr) / st.x), far);
         diffuseColor.rgb = mix(diffuseColor.rgb, uWinFrame, f);
         diffuseColor.rgb = mix(diffuseColor.rgb, uWinGlass, f > 1e-3 ? min(g / f, 1.0) : 0.0);
+        float nearDoor = 1.0 - far; // one door per building is too small to matter far away
+        diffuseColor.rgb = mix(diffuseColor.rgb, uWinFrame, doorFrame * nearDoor);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uDoorColour[si], door * nearDoor);
       }`],
   ]);
 }

@@ -575,6 +575,13 @@ export const config = {
         [4.0, 1.6, 2.4, 6.0, 1.6], // farm and industrial: one row, far apart
         [6.0, 1.4, 4.6, 3.5, 1.0], // church: tall and narrow
       ],
+      /** Door per style, in the middle of the longest wall: width, height (m), colour (sRGB). */
+      doors: [
+        [1.0, 2.1, 0.33, 0.22, 0.15], // house, cabin: dark wood
+        [1.4, 2.2, 0.3, 0.3, 0.32], // apartments
+        [3.0, 3.0, 0.72, 0.73, 0.72], // farm and industrial: a wide grey door
+        [1.4, 2.8, 0.33, 0.22, 0.15], // church
+      ],
       /** Glass and frame colours (sRGB); frame width (m) around the glass. */
       glass: [0.26, 0.32, 0.38],
       frameColour: [0.94, 0.94, 0.92],
