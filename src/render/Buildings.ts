@@ -245,6 +245,8 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
       uniform float uWinFrameWidth;
       uniform float uWinFade;`],
     ['#include <color_fragment>', /* glsl */ `#include <color_fragment>
+      // Derivatives outside the branch: they are undefined in divergent control flow.
+      float fu = fwidth(vFacade.x) + 1e-4, fv = fwidth(vFacade.y) + 1e-4;
       if (vFacade.w > 0.5) {
         float style = floor(vFacade.w / 1000.0);
         float top = vFacade.w - style * 1000.0; // wall height above the floor
@@ -260,7 +262,7 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
         // Rows: one per storey whose window head stays 0.25 m under the eaves.
         float storey = floor(v / st.x);
         float fy = v - storey * st.x;
-        float fu = fwidth(u) + 1e-4, fv = fwidth(v) + 1e-4, fr = uWinFrameWidth;
+        float fr = uWinFrameWidth;
         float here = step(0.0, v) * step(storey * st.x + st.z, top - 0.25) * step(0.5, cols);
         float g = (1.0 - smoothstep(width * 0.5 - fu, width * 0.5 + fu, du))
           * smoothstep(st.y - fv, st.y + fv, fy) * (1.0 - smoothstep(st.z - fv, st.z + fv, fy)) * here;
