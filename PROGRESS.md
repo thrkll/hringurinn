@@ -436,6 +436,10 @@ It works at Low quality as well (that patch does not depend on ground detail). O
 no extra pass. Image: `docs/screenshots/wet-roads.jpg`. Checks pass: test, smoke, and a clean
 console at High and Low.
 
+**Enter starts the game, after the report.** The title menu never focused its first button (this
+was already so in the original). Only W or ↑ started the drive, and Enter did nothing. The Drive
+button now has focus when the menu is built and keeps it when the Places list re-renders the menu.
+
 **Regression checks** (all pass, console clean): `npm test` (59), typecheck, smoke,
 `radio-check` (7 live stations), `radio-check --offline`, `water-check`; earlier tonight
 `ground-test`, `rocks-check`, `buildings-check`, `check-cars` per task.

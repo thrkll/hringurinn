@@ -148,7 +148,10 @@ export class Menu {
   /** Adds the Places screen (the app calls this once it has the place list). */
   setPlaces(list: () => { name: string; kind: string; found: boolean }[]): void {
     this.places = list;
-    if (this.screen === 'main') this.render();
+    if (this.screen !== 'main') return;
+    const focused = this.root.contains(document.activeElement);
+    this.render();
+    if (focused) this.focusFirst(); // the re-render replaced the focused button
   }
   /** Settings controls by key, for refresh(). */
   private readonly inputs = new Map<keyof Settings, HTMLInputElement | HTMLSelectElement>();
@@ -160,6 +163,7 @@ export class Menu {
     this.settings = settings;
     this.render();
     document.body.classList.add('menu-open');
+    this.focusFirst(); // Enter or Space starts driving
   }
 
   get isOpen(): boolean {
