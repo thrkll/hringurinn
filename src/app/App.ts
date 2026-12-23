@@ -54,6 +54,11 @@ export class App {
   private physics: PhysicsWorld | null = null;
   private vehicle: VehiclePhysics | null = null;
   private state: State = 'loading';
+  /** Shaders compiled before the first drive (warmShaders). */
+  private warm: 'idle' | 'compiling' | 'done' = 'idle';
+  private warmSince = 0;
+  /** Materials of meshes that do not exist yet when driving starts (road ribbons). */
+  private readonly warmMaterials: THREE.Material[] = [];
   private paused = false;
   private accumulator = 0;
   private last = 0;
@@ -152,6 +157,7 @@ export class App {
     this.geo = new GeoReference(m, saved ? { x: saved.x, y: saved.y } : undefined);
     const roadMaterial = m.roads ? createRoadMaterial(this.env.atmosphere, m.roads.classes, this.env.terrainMaterial.userData.detail) : null;
     this.terrain = new TerrainManager(index, this.geo, this.env.terrainMaterial, roadMaterial);
+    if (roadMaterial) this.warmMaterials.push(roadMaterial);
     this.env.scene.add(this.terrain.group);
     if (m.elevation.min <= m.seaLevel) this.env.addWater(m.seaLevel);
     this.hud = new Hud(m);
@@ -367,6 +373,66 @@ export class App {
     this.perf.endCpu();
   }
 
+  /**
+   * Compiles every shader the first seconds of driving need while the loading status still shows,
+   * in parallel where the browser supports it (KHR_parallel_shader_compile). Otherwise the hidden
+   * car compiles on the first driving frame and the road ribbons a moment later: a 100–200 ms
+   * stall each. The first physics step is taken here too. Returns true when done.
+   */
+  private warmShaders(): boolean {
+    if (this.warm === 'done') return true;
+    if (this.warm === 'compiling' && performance.now() - this.warmSince > config.render.warmTimeoutMs) {
+      this.warm = 'done'; // never keep the player waiting on it (a lost context, a driver quirk)
+      return true;
+    }
+    if (this.warm === 'idle') {
+      this.warm = 'compiling';
+      this.warmSince = performance.now();
+      const { scene, camera, renderer } = this.env;
+      // Stand-ins for meshes not built yet. Hidden: compile() covers hidden objects, and drawing
+      // one would wait for its shader.
+      const standIns = new THREE.Group();
+      standIns.visible = false;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
+      for (const m of this.warmMaterials) standIns.add(new THREE.Mesh(g, m));
+      scene.add(standIns);
+      const done = () => {
+        // Draw the compiled objects once into one pixel: a program's first draw also finishes
+        // linking it in the driver (~50 ms in Edge with ANGLE/D3D11).
+        const root = this.view.root, shown = root.visible;
+        const culled: THREE.Object3D[] = [];
+        const uncull = (o: THREE.Object3D) => {
+          if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); }
+        };
+        root.traverse(uncull);
+        standIns.traverse(uncull);
+        root.visible = standIns.visible = true;
+        try {
+          renderer.setScissorTest(true);
+          renderer.setScissor(0, 0, 1, 1);
+          renderer.render(scene, camera);
+        } finally {
+          renderer.setScissorTest(false);
+          root.visible = shown;
+          for (const o of culled) o.frustumCulled = true;
+          scene.remove(standIns);
+          g.dispose();
+          this.warm = 'done';
+        }
+      };
+      renderer.compileAsync(scene, camera).then(done, done);
+      // The first physics step compiles Rapier's WebAssembly on demand (~80 ms in Edge): take it
+      // here as well, with the car where it will start (placeVehicle places it again).
+      const ground = this.terrain.sampler.heightAt(this.start.x, this.start.z) ?? 0;
+      this.vehicle!.placeAt(this.start.x, ground + config.vehicle.spawnHeightAboveGround, this.start.z, this.start.heading);
+      this.vehicle!.update(this.drive, config.physics.timestep);
+      this.physics!.step();
+    }
+    return false;
+  }
+
   private updateVehicle(dt: number): void {
     const physics = this.physics!;
     const vehicle = this.vehicle!;
@@ -380,6 +446,7 @@ export class App {
       this.roads?.update(this.start.x, this.start.z); // the rocks keep off roads, so the spot needs them
       const roadsReady = !this.roads || this.roads.loadedAt(this.start.x, this.start.z);
       if (ground === null || !roadsReady || !physics.groundReady(this.start.x, this.start.z) || this.terrain.stats().displayed === 0) return;
+      if (!this.warmShaders()) return;
       // A first drive starts on the nearest road, along it (a saved position is kept as it was).
       if (!this.resumed && this.roads?.nearest(this.start.x, this.start.z, config.vehicle.spawnRoadRadius)) {
         const r = this.roads;

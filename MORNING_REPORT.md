@@ -32,6 +32,7 @@ with the dev server running: `npm run smoke`, `npm run test:ground` / `test:rock
 | CPU / GPU per frame | 1.30 / 1.85 ms | 1.55 / 2.0–3.2 ms (the GPU timer is noisy) |
 | Draw calls / triangles | 63 / 1.32 M | 102–116 / 1.5–1.6 M (mostly buildings near towns) |
 | Load / download at start | 1.3 s / 5.7 MB | 1.3 s / 5.8 MB (hls.js loads only when RÚV is tuned) |
+| Worst frame after the start | 184 + 100 + 83 ms stalls | 50 ms (shaders and physics warmed while loading) |
 | CPU 4× slower | – | 57.5 FPS, driving after 2.4 s |
 
 Screenshots: [before/after](docs/screenshots/final-before-after.jpg),

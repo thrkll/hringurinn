@@ -23,6 +23,8 @@ export const config = {
     antialias: true,
     fov: 60,
     near: 1.0, // larger near plane = better depth precision far away
+    /** Driving starts after at most this long (ms) waiting for the shaders to compile (App.warmShaders). */
+    warmTimeoutMs: 3000,
     /** Terrain further away than this (metres) is neither loaded nor drawn (?view=metres). */
     renderDistance: num('view', 14000),
     /** Tone mapping inside the material shaders (?tone=neutral|aces|agx|none), and exposure. */

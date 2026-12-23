@@ -238,7 +238,10 @@ uniform, road level for new tiles, units, HUD visibility, mouse look, volumes). 
 compiled into the terrain shader only when it is on or Auto may need it. App state: `state`
 (`loading`/`driving`), `paused` (ground under the car not loaded), and `menu.mode`
 (`title`/`pause`/null): the pause menu freezes the simulation; on the start menu the car settles
-with the handbrake on. Auto quality averages the GPU timer over 10 s of driving and steps the
+with the handbrake on. Before `loading` turns into `driving`, `App.warmShaders` compiles every
+shader in parallel (`compileAsync`, with a hidden stand-in for the road ribbons), draws them once
+into one pixel and takes the first physics step. Without this, the first second of driving
+stalls for 100–200 ms at a time. Auto quality averages the GPU timer over 10 s of driving and steps the
 preset down above 12 ms or up below 5 ms, never back up to a level it left. Gamepads are polled
 once per frame in `Input.ts` (standard mapping), only after one has connected. Overlays respect
 `body.menu-open`, `body.hud-off` and `body.photo-mode`.

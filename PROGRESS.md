@@ -402,6 +402,18 @@ the spawn (89 → 88). Each cell would hold four times as many buildings, so its
 would be bigger, and culling would be coarser. Kept 512 m. The remaining calls are mostly terrain
 tiles, and about 100 calls is well within an integrated GPU's budget.
 
+**Spawn stall fixed after the report** (`App.warmShaders`). A frame trace showed the first second
+of driving stalled three times:
+- 184–200 ms compiling the car's shaders (the car was hidden while loading);
+- 80 ms in the first Rapier step (WebAssembly compiled on demand);
+- 100 ms compiling the road ribbon's shader 0.7 s later.
+
+These now happen while the loading status still shows: parallel compile, one draw into one pixel,
+then one physics step. A 3 s timeout keeps a driver quirk from blocking the start. The route's
+spawn maximum fell from 67–84 ms to 50 ms; the first second of driving had been 184 + 100 + 83 ms.
+Time to driving is still 1.3 s. Checks pass: test, smoke, ground test, check-cars, the route, and
+a clean console.
+
 **Regression checks** (all pass, console clean): `npm test` (59), typecheck, smoke,
 `radio-check` (7 live stations), `radio-check --offline`, `water-check`; earlier tonight
 `ground-test`, `rocks-check`, `buildings-check`, `check-cars` per task.
