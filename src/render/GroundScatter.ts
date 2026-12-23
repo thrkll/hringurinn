@@ -25,7 +25,13 @@ import {
 } from '../terrain/scatter.ts';
 import { treeGeometry, TRUNK_RADIUS } from './treeShapes.ts';
 import type { SurfaceModel } from '../vehicle/Surfaces.ts';
-import type { BuildingSet } from '../terrain/buildings.ts';
+
+/** What the scatter asks of the buildings (src/render/Buildings.ts), in grid metres. */
+export interface BuildingQueries {
+  readyAt(gx: number, gz: number): boolean;
+  contains(gx: number, gz: number, margin: number): boolean;
+  near(gx: number, gz: number, radius: number): boolean;
+}
 import { patchChunks, patchSnow, type Atmosphere } from './Atmosphere.ts';
 
 /** Height (m) above the ground plane at which a rock collider's buried part is cut off. */
@@ -123,10 +129,10 @@ export class GroundScatter {
   private readonly counts = new Array<number>(2 * KINDS).fill(0);
 
   /** Buildings: rocks and trees keep out of their footprints. */
-  private readonly buildings: { set: BuildingSet | null; settled: boolean } | null;
+  private readonly buildings: BuildingQueries | null;
 
   constructor(index: TileIndex, geo: GeoReference, sampler: HeightSampler, surfaces: SurfaceModel, roads: RoadNetwork | null, atmosphere: Atmosphere,
-    buildings: { set: BuildingSet | null; settled: boolean } | null = null) {
+    buildings: BuildingQueries | null = null) {
     this.buildings = buildings;
     this.index = index;
     this.geo = geo;
@@ -148,8 +154,8 @@ export class GroundScatter {
         return h === null || this.sampler.lastLevel !== 0 ? null : h;
       },
       onRoad: (gx, gz, margin) => (!!this.roads && this.roads.onRoad(this.geo.localX(grid.originX + gx), this.geo.localZ(grid.originY - gz), margin))
-        || (!!this.buildings?.set && this.buildings.set.contains(gx, gz, config.buildings.scatterMargin)),
-      nearBuilding: (gx, gz, radius) => !!this.buildings?.set && this.buildings.set.near(gx, gz, radius),
+        || (!!this.buildings && this.buildings.contains(gx, gz, config.buildings.scatterMargin)),
+      nearBuilding: (gx, gz, radius) => !!this.buildings && this.buildings.near(gx, gz, radius),
     };
     this.scratch = new Float32Array(chunkCapacity(c) * ROCK_STRIDE);
     this.hullScratch = new Float32Array(0); // sized to the largest hull below
@@ -238,8 +244,8 @@ export class GroundScatter {
         const a = (k / steps) * Math.PI * 2;
         const px = x + Math.cos(a) * ring * 2.5, pz = z + Math.sin(a) * ring * 2.5;
         const gx = this.gridX(px), gz = this.gridZ(pz);
-        if (this.buildings && !this.buildings.settled) return false;
-        let blocked = !!this.buildings?.set?.contains(gx, gz, clearance + 0.5);
+        if (this.buildings && !this.buildings.readyAt(gx, gz)) return false;
+        let blocked = !!this.buildings?.contains(gx, gz, clearance + 0.5);
         for (let cz = Math.floor((gz - 8) / size); cz <= Math.floor((gz + 8) / size) && !blocked; cz++) {
           for (let cx = Math.floor((gx - 8) / size); cx <= Math.floor((gx + 8) / size) && !blocked; cx++) {
             const key = GroundScatter.key(cx, cz);
@@ -372,16 +378,15 @@ export class GroundScatter {
     return added;
   }
 
-  /** Road files covering the chunk's corners have loaded (rocks must never land on a road). */
+  /** Road and building files covering the chunk's corners have loaded (rocks never land on a road or in a house). */
   private roadsReady(cx: number, cz: number): boolean {
-    if (this.buildings && !this.buildings.settled) return false;
-    if (!this.roads) return true;
     const size = this.cfg.chunk;
     const { grid } = this.index.manifest;
     for (let k = 0; k < 4; k++) {
       const gx = (cx + (k & 1)) * size;
       const gz = (cz + (k >> 1)) * size;
-      if (!this.roads.loadedAt(this.geo.localX(grid.originX + gx), this.geo.localZ(grid.originY - gz))) return false;
+      if (this.buildings && !this.buildings.readyAt(gx, gz)) return false;
+      if (this.roads && !this.roads.loadedAt(this.geo.localX(grid.originX + gx), this.geo.localZ(grid.originY - gz))) return false;
     }
     return true;
   }

@@ -1,7 +1,7 @@
 {
-  "$comment": "South Iceland on the national ÍslandsDEM lattice: Hengill and Hellisheiði, Hveragerði, Selfoss, Þingvellir, Laugarvatn, Geysir and Gullfoss (the Golden Circle). Root tiles x 6..10, y 12..14 (20.48 km each, 102 x 61 km); open-sea root tiles are not written.",
+  "$comment": "South-west Iceland on the national ÍslandsDEM lattice: the capital area (Reykjavík, Seltjarnarnes, Kópavogur, Garðabær, Hafnarfjörður, Mosfellsbær), Hengill and Hellisheiði, Hveragerði, Selfoss, Þingvellir, Laugarvatn, Geysir and Gullfoss (the Golden Circle). Root tiles x 5..10, y 12..14 (20.48 km each, 123 x 61 km); open-sea root tiles are not written.",
   "name": "sw",
-  "title": "Gullni hringurinn · Golden Circle",
+  "title": "Reykjavík · Gullni hringurinn",
   "source": {
     "path": "/vsicurl/https://ftp.lmi.is/gisdata/raster/IslandsDEMv1.0_10x10m_isn2016_zmasl.tif",
     "crs": "EPSG:8088",
@@ -14,7 +14,7 @@
   "target_crs": "EPSG:8088",
   "frame": "source",
   "roots": [
-    6,
+    5,
     12,
     10,
     14
@@ -30,6 +30,7 @@
   "spawn_heading_deg": 129,
   "landcover": "landcover/vistgerdir.json",
   "roads": "roads/vegagerdin.json",
+  "streets": "roads/osm-streets.json",
   "nodata": {
     "max_search_px": 4,
     "fallback_elevation_m": -20.0

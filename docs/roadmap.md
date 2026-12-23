@@ -23,7 +23,8 @@
 - **Roads have no bridges or tunnels.** Ribbons follow the terrain, so at a bridge the road dips
   into the gorge or river below. Vegagerðin publishes bridge data that could fix this later.
 - **Road gaps:**
-  - Town streets are missing: Vegagerðin covers only public roads, so OSM is needed for streets.
+  - OpenStreetMap streets skip bridges and tunnels, and a street that leaves a public road along
+    a stretch it shared with it is cut there (so each road is drawn once).
   - Ribbons are drawn only up to about 3–5 km away (`?roadlod=`).
   - Junctions are plain overlaps, with no junction geometry.
   - Bends tighter than half the road width get a small gap on their inside.
@@ -46,7 +47,7 @@ cover and roads, following [research/land-cover-roads-and-look.md](research/land
       anti-tiling, faded with distance.
 - [x] Roads from Vegagerðin (public roads and the register of roads in nature): corridors
       flattened into the DEM, ribbon meshes with procedural markings, surface-dependent grip.
-- [ ] OpenStreetMap town streets as a supplement (ODbL accepted).
+- [x] OpenStreetMap town streets as a supplement (ODbL accepted), with the capital area.
 - [ ] Lakes and rivers as water surfaces, from the habitat classes.
 
 After the slice (a detailed, researched plan with milestones and open questions is in

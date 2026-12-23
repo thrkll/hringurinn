@@ -21,8 +21,10 @@ is to make the whole of Iceland explorable, including the seabed.
   post-processing passes.
 - Car damage from real impacts (bumps do nothing): light smoke, heavy smoke, fire, an explosion,
   then a fresh car on the nearest road. A condition bar in the HUD.
-- Buildings from OpenStreetMap (38,700 in the Golden Circle world, 2,100 in Hengill): extruded
-  footprints with gable or flat roofs in Icelandic colours, solid to drive into.
+- The capital area (Reykjavík, Seltjarnarnes, Kópavogur, Garðabær, Hafnarfjörður, Mosfellsbær)
+  with its streets from OpenStreetMap, sidewalks and kerbs.
+- Buildings from OpenStreetMap (72,900 in the Reykjavík and Golden Circle world, 2,100 in
+  Hengill): extruded footprints with gable or flat roofs in Icelandic colours, solid to drive into.
 - Real roads from Vegagerðin, from the Ring Road to F-road tracks. Asphalt carries Icelandic
   markings; gravel roads and tracks have their own look. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
@@ -167,10 +169,14 @@ Náttúrufræðistofnun Íslands (the Natural Science Institute of Iceland, form
 Íslands** (habitat types, 5 m), also by Náttúrufræðistofnun Íslands, fetched from its WCS
 service. Roads come from **Vegagerðin** (the Icelandic Road and Coastal Administration): the
 public road network and the register of roads in nature, fetched from its WFS service.
-Buildings come from **OpenStreetMap** (footprints and, where tagged, heights; other heights are
-estimates by building type), fetched once from the Overpass API by `pipeline/build_buildings.py`
-(run it after `build_terrain.py`; the game reads the processed `buildings.json` and never calls
-OSM). Official Icelandic open data has address points but no building footprints for this area.
+Town streets (which Vegagerðin does not cover) and buildings come from **OpenStreetMap**, read
+from Geofabrik's daily Iceland extract (`iceland-latest.osm.pbf`, downloaded once into
+`data/cache/osm/` and decoded by `pipeline/demtiles/osmpbf.py`; without an `extract` in the
+config the pipeline queries the Overpass API instead). Buildings are footprints and, where tagged,
+heights (other heights are estimates by building type), processed by
+`pipeline/build_buildings.py` (run it after `build_terrain.py`) into one file per 20 km root tile;
+the game never calls OSM. Official Icelandic open data has address points but no building
+footprints for this area.
 Place names and landmarks (towns, peaks, waterfalls, hot springs, lakes, viewpoints …) also come
 from OpenStreetMap, by `pipeline/build_places.py`; Landmælingar's official place-name database
 (Örnefnagrunnur, CC BY 4.0) is richer and the natural next source.
@@ -178,7 +184,7 @@ from OpenStreetMap, by `pipeline/build_places.py`; Landmælingar's official plac
 ```bash
 python -m venv .venv
 .venv/Scripts/pip install -r pipeline/requirements.txt        # Windows (Linux/macOS: .venv/bin/pip)
-.venv/Scripts/python pipeline/build_terrain.py pipeline/regions/sw.json      # about 12 min
+.venv/Scripts/python pipeline/build_terrain.py pipeline/regions/sw.json      # about 8 min
 .venv/Scripts/python pipeline/build_buildings.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_places.py pipeline/regions/sw.json
 ```
@@ -201,11 +207,12 @@ download the data manually.
 > `vegakerfi_ist120_2024_1` and `vegirinatturuislands_2022_1`, downloaded December 2026, licensed
 > under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://gagnaveita.vegagerdin.is/>.
 >
-> Buildings and place names: **© OpenStreetMap contributors**, available under the
+> Streets, buildings and place names: **© OpenStreetMap contributors**, available under the
 > [Open Database Licence (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
-> Source: <https://www.openstreetmap.org/copyright>. `public/terrain/*/buildings.json` and
-> `places.json` are derived databases (simplified, classified footprints with estimated heights;
-> named points by kind) and are themselves available under the ODbL.
+> Source: <https://www.openstreetmap.org/copyright>. `public/terrain/*/buildings/`, `places.json`
+> and the street lines in `public/terrain/*/roads/` are derived databases (simplified, classified
+> footprints with estimated heights; named points by kind; classified, simplified centrelines)
+> and are themselves available under the ODbL.
 
 The processed tiles in `public/terrain/` are derived from ÍslandsDEM, Vistgerðakort Íslands and
 Vegagerðin's road data:

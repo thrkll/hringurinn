@@ -65,8 +65,10 @@ export interface TerrainManifest {
     downloaded: string;
     path: string;
     classes: { name: string; surface: string; width: number }[];
+    /** Every source, the main one (also above) first; then e.g. OpenStreetMap streets. */
+    sources?: { dataset: string; attribution: string; license: string; licenseUrl: string; url: string; downloaded: string }[];
   } | null;
-  /** Building footprints (pipeline/build_buildings.py): one JSON file for the region. */
+  /** Building footprints (pipeline/build_buildings.py): one JSON file per root tile in `roots`. */
   buildings?: {
     dataset: string;
     attribution: string;
@@ -74,7 +76,10 @@ export interface TerrainManifest {
     licenseUrl: string;
     url: string;
     downloaded: string;
+    /** With {x} and {y}: the root tile. */
     path: string;
+    /** Root tiles that have a file: [x, y, count]. */
+    roots: [number, number, number][];
     count: number;
   } | null;
   /** Named places and landmarks (pipeline/build_places.py). */

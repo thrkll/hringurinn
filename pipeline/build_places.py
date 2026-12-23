@@ -17,6 +17,7 @@ import datetime
 import hashlib
 import json
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -24,6 +25,9 @@ import urllib.request
 from pathlib import Path
 
 from pyproj import CRS, Transformer
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from demtiles import osmpbf  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -92,7 +96,14 @@ def main() -> None:
     crs = CRS.from_user_input(manifest["crs"]["proj4"])
     to_grid = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     lon, lat = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform([x0, x1, x0, x1], [y0, y0, y1, y1])
-    data = fetch(cfg, query_for(cfg, (min(lon), min(lat), max(lon), max(lat))), Path(args.cache))
+    bbox = (min(lon), min(lat), max(lon), max(lat))
+    if cfg.get("extract"):
+        # The local OSM extract (see demtiles/osmpbf.py): named elements of any kind.
+        path = osmpbf.extract(cfg["extract"], Path(args.cache))
+        data = {"elements": osmpbf.points(path, lambda t: "name" in t and classify(t, cfg) >= 0, bbox),
+                "osm3s": {"timestamp_osm_base": osmpbf.timestamp(path)}}
+    else:
+        data = fetch(cfg, query_for(cfg, bbox), Path(args.cache))
     stamp = data.get("osm3s", {}).get("timestamp_osm_base", "")[:10] or datetime.date.today().isoformat()
 
     w, h = grid["cellsX"] * grid["resolution"], grid["cellsY"] * grid["resolution"]

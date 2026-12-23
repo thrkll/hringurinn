@@ -61,6 +61,7 @@ export class TerrainManager {
   private readonly roadMaterial: THREE.Material | null;
   /** Ribbon half width per road class (driven half width + soft edge). */
   private readonly roadHalfWidths: number[];
+  private readonly roadClassMaxLevel: number[];
   private readonly sharedIndex: THREE.BufferAttribute;
   private readonly cache = new Map<string, CachedTile>();
   /** Material colours in the manifest's material order (see ColourParams.palette). */
@@ -88,9 +89,11 @@ export class TerrainManager {
     this.material = material;
     const m = index.manifest;
     this.roadMaterial = m.roads ? roadMaterial : null;
+    const r = config.roads;
     this.roadHalfWidths = (m.roads?.classes ?? []).map(
-      (c) => c.width / 2 + (config.roads.shoulder[c.surface] ?? 0) + (config.roads.softEdge[c.surface] ?? 0.5),
+      (c) => c.width / 2 + (r.sidewalk[c.name] ?? r.classShoulder[c.name] ?? r.shoulder[c.surface] ?? 0) + (r.softEdge[c.surface] ?? 0.5),
     );
+    this.roadClassMaxLevel = (m.roads?.classes ?? []).map((c) => r.classMaxLevel[c.name] ?? Infinity);
     this.loader = new TileLoader(config.terrain.workers, config.terrain.maxConcurrentLoads, m.tiling.tileCells + 1 + 2 * m.tiling.apron, {
       scale: m.encoding.scale,
       offset: m.encoding.offset,
@@ -318,7 +321,8 @@ export class TerrainManager {
         cellSize: info.cellSize,
         offsetX: info.west - grid.originX,
         offsetZ: grid.originY - info.north,
-        halfWidths: this.roadHalfWidths,
+        // Minor classes only on the finer levels (config.roads.classMaxLevel).
+        halfWidths: this.roadHalfWidths.map((w, c) => (info.level > (this.roadClassMaxLevel[c] ?? Infinity) ? 0 : w)),
         lifts: this.roadHalfWidths.map(() => lift),
         spacing: Math.max(r.minSpacing, r.spacingPerCell * info.cellSize),
       },

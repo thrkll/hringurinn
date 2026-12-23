@@ -1,10 +1,11 @@
 """Building footprints for a built region: OpenStreetMap via Overpass (cached), projected to the
-region's CRS, simplified, classified and given heights, written to <output>/buildings.json and
-recorded (with attribution) in the region's manifest.json. Run after build_terrain.py:
+region's CRS, simplified, classified and given heights, written to <output>/buildings/{x}_{y}.json
+(one file per root tile, by each building's first point) and recorded (with attribution and the
+list of files) in the region's manifest.json. Run after build_terrain.py:
 
     .venv/Scripts/python pipeline/build_buildings.py pipeline/regions/hengill.json
 
-Output format (buildings.json): {"version": 1, "units": ..., "kinds": [...], "buildings": [[kind,
+Output format (each file): {"version": 2, "units": ..., "kinds": [...], "buildings": [[kind,
 height_dm, roof_dm, x0, z0, x1, z1, ...], ...]} with coordinates in decimetres from the grid origin
 (x east, z south), outer ring without the closing point, counter-clockwise seen from above.
 roof_dm > 0 means a gable roof of that height on a four-cornered footprint (its ridge along the
@@ -14,37 +15,31 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import hashlib
 import json
 import sys
 import time
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 import numpy as np
 from pyproj import CRS, Transformer
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from demtiles import osmpbf  # noqa: E402
+from demtiles.roads import overpass_tiled  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def fetch(cfg: dict, bbox: tuple[float, float, float, float], cache: Path) -> dict:
-    """Overpass result (JSON) for buildings in a lon/lat bbox, cached by query."""
-    w, s, e, n = bbox
-    query = (f'[out:json][timeout:300];(way["building"]({s},{w},{n},{e});'
-             f'relation["building"]["type"="multipolygon"]({s},{w},{n},{e}););out geom;')
-    key = hashlib.sha1(query.encode()).hexdigest()[:16]
-    path = cache / f"osm-buildings-{key}.json"
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    print("  fetching OSM buildings from Overpass ...")
-    req = urllib.request.Request(cfg["overpass"], data=urllib.parse.urlencode({"data": query}).encode(),
-                                 headers={"User-Agent": "terrain-explorer-pipeline/0.1"})
-    with urllib.request.urlopen(req, timeout=400) as res:
-        data = json.loads(res.read().decode("utf-8"))
-    cache.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data), encoding="utf-8")
-    return data
+    """Buildings in a lon/lat bbox: from the local OSM extract if one is configured (see
+    demtiles/osmpbf.py), else from Overpass (fetched in tiles and cached)."""
+    if cfg.get("extract"):
+        path = osmpbf.extract(cfg["extract"], cache)
+        elements = osmpbf.query(path, lambda t: "building" in t, bbox, lambda t: "building" in t)
+        return {"elements": elements, "osm3s": {"timestamp_osm_base": osmpbf.timestamp(path)}}
+    template = ('[out:json][timeout:300];(way["building"]({bbox});'
+                'relation["building"]["type"="multipolygon"]({bbox}););out geom;')
+    return overpass_tiled([cfg["overpass"], *cfg.get("overpass_mirrors", [])], template, bbox, cache, "osm-buildings")
 
 
 def rings(el: dict) -> list[tuple[list[tuple[float, float]], dict]]:
@@ -192,13 +187,37 @@ def main() -> None:
             coords = np.round(xy * 10).astype(int).ravel().tolist()
             out.append([kind, int(round(height * 10)), int(round(roof * 10)), *coords])
 
-    out.sort(key=lambda b: (b[4] // 2560, b[3] // 2560))  # roughly by 256 m cells
-    (out_dir / "buildings.json").write_text(json.dumps({
-        "version": 1,
-        "units": "decimetres; coordinates from the grid origin, x east, z south",
-        "kinds": cfg["kinds"],
-        "buildings": out,
-    }, separators=(",", ":")), encoding="utf-8")
+    # One file per root tile (by the building's first point, so a building stays in the file of
+    # the game's 512 m cell it belongs to), loaded by the game as the car comes near.
+    t = manifest["tiling"]
+    root_dm = int(round(t["tileCells"] * 2 ** (t["levels"] - 1) * grid["resolution"] * 10))
+    built = {(r[0], r[1]) for r in manifest["roots"]}
+    by_root: dict[tuple[int, int], list] = {}
+    for b in out:
+        key = (b[3] // root_dm, b[4] // root_dm)
+        if key in built:  # the lon/lat query box reaches beyond the terrain's root tiles
+            by_root.setdefault(key, []).append(b)
+    out = [b for items in by_root.values() for b in items]
+    counts = np.bincount([b[0] for b in out], minlength=len(cfg["kinds"]))
+    folder = out_dir / "buildings"
+    if folder.exists():
+        for old in folder.glob("*.json"):
+            old.unlink()
+    folder.mkdir(parents=True, exist_ok=True)
+    (out_dir / "buildings.json").unlink(missing_ok=True)  # the former single file
+    size = 0
+    roots = []
+    for (rx, ry), items in sorted(by_root.items()):
+        items.sort(key=lambda b: (b[4] // 2560, b[3] // 2560))  # roughly by 256 m cells
+        path = folder / f"{rx}_{ry}.json"
+        path.write_text(json.dumps({
+            "version": 2,
+            "units": "decimetres; coordinates from the grid origin, x east, z south",
+            "kinds": cfg["kinds"],
+            "buildings": items,
+        }, separators=(",", ":")), encoding="utf-8")
+        size += path.stat().st_size
+        roots.append([rx, ry, len(items)])
     manifest["buildings"] = {
         "dataset": cfg["dataset"],
         "attribution": cfg["attribution"],
@@ -206,13 +225,13 @@ def main() -> None:
         "licenseUrl": cfg["license_url"],
         "url": cfg["url"],
         "downloaded": stamp,
-        "path": "buildings.json",
+        "path": "buildings/{x}_{y}.json",
+        "roots": roots,
         "count": len(out),
     }
     manifest_path.write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
-    size = (out_dir / "buildings.json").stat().st_size
     print(f"  {len(out)} buildings ({', '.join(f'{k} {c}' for k, c in zip(cfg['kinds'], counts))}), "
-          f"{skipped} skipped, {sum(1 for b in out if b[2] > 0)} gable roofs, {size / 1e3:.0f} kB, {time.time() - t0:.1f} s")
+          f"{skipped} skipped, {sum(1 for b in out if b[2] > 0)} gable roofs, {len(roots)} files, {size / 1e3:.0f} kB, {time.time() - t0:.1f} s")
 
 
 if __name__ == "__main__":

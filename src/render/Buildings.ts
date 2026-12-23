@@ -1,6 +1,7 @@
 /**
- * Buildings around the camera, from the region's buildings.json (OpenStreetMap footprints,
- * preprocessed by pipeline/build_buildings.py). Buildings are grouped in square cells; each cell
+ * Buildings around the camera, from the region's building files (OpenStreetMap footprints,
+ * preprocessed by pipeline/build_buildings.py; one file per root tile, fetched when the camera or
+ * the car comes within `config.buildings.loadRadius`). Buildings are grouped in square cells; each cell
  * becomes one merged mesh (one draw call) when the ground under it has loaded, and a static
  * triangle-mesh collider from the same triangles when the vehicle is near.
  *
@@ -13,7 +14,7 @@ import { config } from '../config.ts';
 import type { GeoReference } from '../geo/GeoReference.ts';
 import type { HeightSampler } from '../terrain/HeightSampler.ts';
 import type { TileIndex } from '../terrain/manifest.ts';
-import { BuildingSet, buildingGeometry, type BuildingFile } from '../terrain/buildings.ts';
+import { BuildingSet, buildingGeometry, cellKey, type BuildingData } from '../terrain/buildings.ts';
 import { patchChunks, patchSnow, type Atmosphere } from './Atmosphere.ts';
 
 interface Cell {
@@ -22,6 +23,8 @@ interface Cell {
   x: number;
   z: number;
   ids: number[];
+  /** The root tile's footprints the ids refer to. */
+  set: BuildingSet;
   mesh: THREE.Mesh | null;
   /** Terrain level the ground heights came from (rebuilt with level 0 when near). */
   level: number;
@@ -30,9 +33,6 @@ interface Cell {
 
 export class Buildings {
   readonly group = new THREE.Group();
-  set: BuildingSet | null = null;
-  /** The footprints have loaded (or failed, or the region has none): rocks and trees may be placed. */
-  settled = false;
   private readonly index: TileIndex;
   private readonly geo: GeoReference;
   private readonly sampler: HeightSampler;
@@ -41,12 +41,21 @@ export class Buildings {
   private physics: { R: typeof RAPIER.default; world: RAPIER.World } | null = null;
   private timer = 0;
   private drawnCount = 0;
+  private baseUrl: string | null = null;
+  /** Root tile size (m) and the state of each root tile's file by key: loading or loaded (or failed). */
+  private readonly rootSize: number;
+  private readonly files = new Map<number, 'loading' | 'loaded'>();
+  /** Root tiles that have a building file. */
+  private readonly withFile = new Set<number>();
 
   constructor(index: TileIndex, geo: GeoReference, sampler: HeightSampler, atmosphere: Atmosphere) {
     this.index = index;
     this.geo = geo;
     this.sampler = sampler;
     this.group.name = 'buildings';
+    const t = index.manifest.tiling;
+    this.rootSize = t.tileCells * 2 ** (t.levels - 1) * index.manifest.grid.resolution;
+    for (const [rx, ry] of index.manifest.buildings?.roots ?? []) this.withFile.add(cellKey(rx, ry));
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.material.onBeforeCompile = (shader) => {
       atmosphere.patchShader(shader);
@@ -62,28 +71,98 @@ export class Buildings {
     });
   }
 
-  /** Loads the footprints (resolves at once if the region has none). */
-  async load(baseUrl: string): Promise<void> {
-    try {
-      await this.loadFile(baseUrl);
-    } finally {
-      this.settled = true;
+  /** Starts loading the footprints around the spawn point (the rest follow the camera and car). */
+  start(baseUrl: string): void {
+    this.baseUrl = baseUrl;
+    const { grid, spawn } = this.index.manifest;
+    this.requestNear(spawn.x - grid.originX, grid.originY - spawn.y);
+  }
+
+  /**
+   * Whether the footprints at grid point (gx, gz) are known: its root tile's file has loaded (or
+   * failed), or it has none. Rocks and trees wait for this, so none lands inside a building.
+   */
+  readyAt(gx: number, gz: number): boolean {
+    const key = cellKey(Math.floor(gx / this.rootSize), Math.floor(gz / this.rootSize));
+    return !this.withFile.has(key) || this.files.get(key) === 'loaded';
+  }
+
+  /** Whether (gx, gz) lies inside a footprint or within `margin` metres of one. */
+  contains(gx: number, gz: number, margin: number): boolean {
+    const c = config.buildings.cell;
+    // Footprints are much smaller than a cell, but one can reach into the next cell.
+    const cx = Math.floor(gx / c), cz = Math.floor(gz / c);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const cell = this.cells.get(cellKey(cx + dx, cz + dz));
+        if (!cell) continue;
+        for (let k = 0; k < cell.ids.length; k++) if (cell.set.inside(cell.ids[k], gx, gz, margin)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether a building's bounding box is within `radius` metres of (gx, gz) (radius ≤ cell size). */
+  near(gx: number, gz: number, radius: number): boolean {
+    const c = config.buildings.cell;
+    const cx = Math.floor(gx / c), cz = Math.floor(gz / c);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const cell = this.cells.get(cellKey(cx + dx, cz + dz));
+        if (cell && cell.set.nearAny(cell.ids, gx, gz, radius)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Fetches the files of the root tiles within the load radius of grid point (gx, gz). */
+  private requestNear(gx: number, gz: number): void {
+    if (this.baseUrl === null || !this.withFile.size) return;
+    const r = Math.max(config.buildings.loadRadius, config.buildings.radius + 1000);
+    const size = this.rootSize;
+    for (let ry = Math.floor((gz - r) / size); ry <= Math.floor((gz + r) / size); ry++) {
+      for (let rx = Math.floor((gx - r) / size); rx <= Math.floor((gx + r) / size); rx++) {
+        const key = cellKey(rx, ry);
+        if (!this.withFile.has(key) || this.files.has(key)) continue;
+        const ex = Math.max(rx * size - gx, 0, gx - (rx + 1) * size);
+        const ez = Math.max(ry * size - gz, 0, gz - (ry + 1) * size);
+        if (ex * ex + ez * ez > r * r) continue;
+        this.files.set(key, 'loading');
+        this.loadFile(rx, ry)
+          .catch((err) => console.warn(`Buildings ${rx},${ry} unavailable`, err))
+          .finally(() => this.files.set(key, 'loaded'));
+      }
     }
   }
 
-  private async loadFile(baseUrl: string): Promise<void> {
-    const info = this.index.manifest.buildings;
-    if (!info) return;
-    const res = await fetch(new URL(info.path, baseUrl));
-    if (!res.ok) throw new Error(`buildings: HTTP ${res.status}`);
-    const file = (await res.json()) as BuildingFile;
-    const set = new BuildingSet(file, config.buildings.cell);
+  private worker: Worker | null = null;
+  private readonly pending = new Map<number, { resolve: (d: BuildingData) => void; reject: (e: Error) => void }>();
+  private nextJob = 0;
+
+  /** Fetches and decodes a root tile's file in the worker (no hitch for a city's few MB). */
+  private async loadFile(rx: number, ry: number): Promise<void> {
+    const info = this.index.manifest.buildings!;
+    const path = info.path.replace('{x}', String(rx)).replace('{y}', String(ry));
+    if (!this.worker) {
+      this.worker = new Worker(new URL('../terrain/buildingsWorker.ts', import.meta.url), { type: 'module' });
+      this.worker.onmessage = (e: MessageEvent<{ id: number; data?: BuildingData; error?: string }>) => {
+        const job = this.pending.get(e.data.id);
+        this.pending.delete(e.data.id);
+        if (e.data.data) job?.resolve(e.data.data);
+        else job?.reject(new Error(e.data.error));
+      };
+    }
+    const id = this.nextJob++;
+    const data = await new Promise<BuildingData>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.worker!.postMessage({ id, url: new URL(path, this.baseUrl!).href });
+    });
+    const set = new BuildingSet(data, config.buildings.cell);
     for (const [key, ids] of set.cells) {
       const cx = Math.floor(set.xs[set.start[ids[0]]] / set.cellSize);
       const cz = Math.floor(set.zs[set.start[ids[0]]] / set.cellSize);
-      this.cells.set(key, { key, x: cx * set.cellSize, z: cz * set.cellSize, ids, mesh: null, level: 99, collider: null });
+      this.cells.set(key, { key, x: cx * set.cellSize, z: cz * set.cellSize, ids, set, mesh: null, level: 99, collider: null });
     }
-    this.set = set;
   }
 
   setPhysics(R: typeof RAPIER.default, world: RAPIER.World): void {
@@ -107,14 +186,14 @@ export class Buildings {
   }
 
   update(dt: number, camera: THREE.Vector3, vehicle: THREE.Vector3 | null): void {
-    const set = this.set;
-    if (!set) return;
     const { grid } = this.index.manifest;
-    const half = set.cellSize / 2;
+    const cfg = config.buildings;
+    const half = cfg.cell / 2;
     this.timer -= dt;
     if (this.timer > 0) return;
     this.timer = 0.25;
-    const cfg = config.buildings;
+    this.requestNear(this.geo.projectedX(camera.x) - grid.originX, grid.originY - this.geo.projectedY(camera.z));
+    if (vehicle) this.requestNear(this.geo.projectedX(vehicle.x) - grid.originX, grid.originY - this.geo.projectedY(vehicle.z));
     const radius = cfg.radius;
     let built = 0;
     let drawn = 0;
@@ -144,7 +223,7 @@ export class Buildings {
 
   /** Whether finer terrain than the cell was built from has loaded (checked at its first corner). */
   private finerGround(c: Cell): boolean {
-    const set = this.set!;
+    const set = c.set;
     const { grid } = this.index.manifest;
     const k = set.start[c.ids[0]];
     if (this.sampler.heightAt(this.geo.localX(grid.originX + set.xs[k]), this.geo.localZ(grid.originY - set.zs[k])) === null) return false;
@@ -152,7 +231,7 @@ export class Buildings {
   }
 
   private build(c: Cell): boolean {
-    const set = this.set!;
+    const set = c.set;
     const { grid } = this.index.manifest;
     const geo = this.geo;
     const sampler = this.sampler;

@@ -37,6 +37,8 @@ from demtiles.roads import (  # noqa: E402
     fetched_on,
     finish_roadside,
     load_roads,
+    load_streets,
+    osm_streets,
     road_profile,
     roads_manifest,
     world_roads,
@@ -132,10 +134,16 @@ def main() -> None:
 
     # ---- 2. Roads: world-level lines and profiles, corridors applied per root tile --------------
     roads_cfg = None
+    streets_cfg = None
     roads: list = []
     if cfg.roads:
         roads_cfg = load_roads(Path(__file__).resolve().parent / cfg.roads)
         roads = world_roads(roads_cfg, frame.crs, bounds, cache)
+        if cfg.streets:
+            streets_cfg = load_streets(Path(__file__).resolve().parent / cfg.streets)
+            offset = len(roads_cfg.classes)
+            roads += osm_streets(streets_cfg, frame.crs, bounds, cache, roads, [c.width for c in roads_cfg.classes], offset)
+            roads_cfg.classes = roads_cfg.classes + streets_cfg.classes
         lengths = np.zeros(len(roads_cfg.classes))
         for r in roads:
             lengths[r.cls] += float(np.hypot(*np.diff(r.xy, axis=0).T).sum())
@@ -258,7 +266,7 @@ def main() -> None:
     key = (int(srx[0]), int(sry[0]))
     sh = float(bilinear(work.load(*key, "cur", True), frame.root_grid(*key), pad, np.array([sx]), np.array([sy]))[0])
     spawn = {"x": round(sx, 2), "y": round(sy, 2), "elevation": round(sh, 2), "headingDeg": cfg.spawn_heading_deg}
-    roads_info = roads_manifest(roads_cfg, fetched_on(roads_cfg, cache)) if roads_cfg else None
+    roads_info = roads_manifest(roads_cfg, fetched_on(roads_cfg, cache), streets_cfg, streets_cfg.downloaded if streets_cfg else "") if roads_cfg else None
     manifest = write_manifest(cfg, frame, bounds, (scale, offset), (elev_lo, elev_hi), root_entries, spawn, out_dir, landcover, roads_info)
     verify_tiles(out_dir, manifest)
     if not args.keep_work:

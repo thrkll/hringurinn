@@ -629,6 +629,7 @@ export class Menu {
       if (lc) parent.append(this.creditRow(tr('Land cover', 'Vistgerðir'), lc.attribution, lc.url, lc.license, lc.licenseUrl));
       const rd = m.roads;
       if (rd) parent.append(this.creditRow(tr('Roads', 'Vegir'), `${rd.attribution} (${rd.downloaded})`, rd.url, rd.license, rd.licenseUrl));
+      for (const src of rd?.sources?.slice(1) ?? []) parent.append(this.creditRow(tr('Streets', 'Götur'), `${src.attribution} (${src.downloaded})`, src.url, src.license, src.licenseUrl));
       const bd = m.buildings;
       if (bd) parent.append(this.creditRow(tr('Buildings', 'Byggingar'), `${bd.attribution} (${bd.downloaded})`, bd.url, bd.license, bd.licenseUrl));
       const pl = m.places;

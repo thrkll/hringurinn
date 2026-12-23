@@ -1,5 +1,6 @@
 /**
- * Building footprints (pipeline/build_buildings.py → <region>/buildings.json): parsing, a cell
+ * Building footprints (pipeline/build_buildings.py → <region>/buildings/{x}_{y}.json, one file per
+ * root tile): parsing, a cell
  * index, point-in-footprint queries (rocks and trees keep out of buildings) and the geometry of
  * a set of buildings: extruded walls with flat or gable roofs, standing on the ground. The same
  * triangles are drawn and used as the collider, so collision matches what is seen.
@@ -14,57 +15,85 @@ export interface BuildingFile {
   buildings: number[][];
 }
 
-export class BuildingSet {
+/** The footprints of a file as typed arrays (transferable from a worker; see parseBuildings). */
+export interface BuildingData {
+  count: number;
+  kinds: string[];
+  kind: Uint8Array;
+  height: Float32Array;
+  roof: Float32Array;
+  /** Ring of building i: points start[i] .. start[i + 1] - 1 in xs/zs. */
+  start: Int32Array;
+  xs: Float32Array;
+  zs: Float32Array;
+  /** Bounding boxes (minX, minZ, maxX, maxZ) per building. */
+  box: Float32Array;
+}
+
+/** Decodes a building file (decimetres) into typed arrays (metres). */
+export function parseBuildings(file: BuildingFile): BuildingData {
+  const list = file.buildings;
+  const count = list.length;
+  let points = 0;
+  for (const b of list) points += (b.length - 3) >> 1;
+  const d: BuildingData = {
+    count, kinds: file.kinds, kind: new Uint8Array(count), height: new Float32Array(count), roof: new Float32Array(count),
+    start: new Int32Array(count + 1), xs: new Float32Array(points), zs: new Float32Array(points), box: new Float32Array(count * 4),
+  };
+  let p = 0;
+  for (let i = 0; i < count; i++) {
+    const b = list[i];
+    d.kind[i] = b[0];
+    d.height[i] = b[1] / 10;
+    d.roof[i] = b[2] / 10;
+    d.start[i] = p;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let k = 3; k + 1 < b.length; k += 2, p++) {
+      const x = b[k] / 10, z = b[k + 1] / 10;
+      d.xs[p] = x;
+      d.zs[p] = z;
+      x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
+    }
+    d.box[i * 4] = x0; d.box[i * 4 + 1] = z0; d.box[i * 4 + 2] = x1; d.box[i * 4 + 3] = z1;
+  }
+  d.start[count] = p;
+  return d;
+}
+
+export class BuildingSet implements BuildingData {
   readonly count: number;
   readonly kinds: string[];
   readonly kind: Uint8Array;
   readonly height: Float32Array;
   readonly roof: Float32Array;
-  /** Ring of building i: points start[i] .. start[i + 1] - 1 in xs/zs. */
   readonly start: Int32Array;
   readonly xs: Float32Array;
   readonly zs: Float32Array;
-  /** Bounding boxes (minX, minZ, maxX, maxZ) per building. */
   readonly box: Float32Array;
   readonly cellSize: number;
   /** Building ids by cell key (see cellKey). */
   readonly cells = new Map<number, number[]>();
 
-  constructor(file: BuildingFile, cellSize: number) {
-    const list = file.buildings;
-    this.count = list.length;
-    this.kinds = file.kinds;
+  /** From a building file, or from its decoded arrays (parseBuildings, e.g. in a worker). */
+  constructor(file: BuildingFile | BuildingData, cellSize: number) {
+    const d = 'buildings' in file ? parseBuildings(file) : file;
+    this.count = d.count;
+    this.kinds = d.kinds;
+    this.kind = d.kind;
+    this.height = d.height;
+    this.roof = d.roof;
+    this.start = d.start;
+    this.xs = d.xs;
+    this.zs = d.zs;
+    this.box = d.box;
     this.cellSize = cellSize;
-    this.kind = new Uint8Array(this.count);
-    this.height = new Float32Array(this.count);
-    this.roof = new Float32Array(this.count);
-    this.start = new Int32Array(this.count + 1);
-    let points = 0;
-    for (const b of list) points += (b.length - 3) >> 1;
-    this.xs = new Float32Array(points);
-    this.zs = new Float32Array(points);
-    this.box = new Float32Array(this.count * 4);
-    let p = 0;
-    list.forEach((b, i) => {
-      this.kind[i] = b[0];
-      this.height[i] = b[1] / 10;
-      this.roof[i] = b[2] / 10;
-      this.start[i] = p;
-      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-      for (let k = 3; k + 1 < b.length; k += 2, p++) {
-        const x = b[k] / 10, z = b[k + 1] / 10;
-        this.xs[p] = x;
-        this.zs[p] = z;
-        x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
-      }
-      this.box.set([x0, z0, x1, z1], i * 4);
+    for (let i = 0; i < this.count; i++) {
       // A building belongs to the cell of its first point (cells are drawn and collided as units).
       const key = cellKey(Math.floor(this.xs[this.start[i]] / cellSize), Math.floor(this.zs[this.start[i]] / cellSize));
       let cell = this.cells.get(key);
       if (!cell) this.cells.set(key, (cell = []));
       cell.push(i);
-    });
-    this.start[this.count] = p;
+    }
   }
 
   /** Whether (gx, gz) lies inside a footprint or within `margin` metres of one. */
@@ -89,19 +118,25 @@ export class BuildingSet {
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const cell = this.cells.get(cellKey(cx + dx, cz + dz));
-        if (!cell) continue;
-        for (let k = 0; k < cell.length; k++) {
-          const b = cell[k] * 4;
-          const ex = Math.max(this.box[b] - gx, 0, gx - this.box[b + 2]);
-          const ez = Math.max(this.box[b + 1] - gz, 0, gz - this.box[b + 3]);
-          if (ex * ex + ez * ez <= radius * radius) return true;
-        }
+        if (cell && this.nearAny(cell, gx, gz, radius)) return true;
       }
     }
     return false;
   }
 
-  private inside(i: number, x: number, z: number, margin: number): boolean {
+  /** Whether one of the buildings `ids` has its bounding box within `radius` of (gx, gz). */
+  nearAny(ids: readonly number[], gx: number, gz: number, radius: number): boolean {
+    for (let k = 0; k < ids.length; k++) {
+      const b = ids[k] * 4;
+      const ex = Math.max(this.box[b] - gx, 0, gx - this.box[b + 2]);
+      const ez = Math.max(this.box[b + 1] - gz, 0, gz - this.box[b + 3]);
+      if (ex * ex + ez * ez <= radius * radius) return true;
+    }
+    return false;
+  }
+
+  /** Whether (x, z) lies inside building i or within `margin` metres of it. */
+  inside(i: number, x: number, z: number, margin: number): boolean {
     const b = i * 4;
     if (x < this.box[b] - margin || x > this.box[b + 2] + margin || z < this.box[b + 1] - margin || z > this.box[b + 3] + margin) return false;
     const s = this.start[i], e = this.start[i + 1];

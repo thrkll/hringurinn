@@ -117,8 +117,8 @@ export const config = {
     woodland: [[0.24, 0.38, 0.18], [0.29, 0.42, 0.2]],
     lupine: [[0.37, 0.46, 0.31], [0.46, 0.41, 0.58]],
     geothermal: [[0.72, 0.6, 0.42], [0.8, 0.74, 0.64]],
-    // Towns: lawns and gardens between the (mostly unmapped) streets and yards, so grey-green to grey.
-    urban: [[0.45, 0.53, 0.34], [0.54, 0.54, 0.52]],
+    // Towns: yards, car parks and paving between gardens (the streets are drawn on top): grey to grey-green.
+    urban: [[0.5, 0.53, 0.43], [0.57, 0.57, 0.55]],
     shore: [[0.34, 0.33, 0.29], [0.41, 0.39, 0.33]],
   },
 
@@ -181,6 +181,9 @@ export const config = {
     bends: { maxTrim: 35, maxOffset: 2.5, chordError: 0.035, maxStepDegrees: 6 },
     /** Ribbons are built for tiles up to this level (0 = 10 m samples); coarser tiles show none (?roadlod=). */
     maxLevel: num('roadlod', 2),
+    /** Per class, a lower limit: town streets are a few pixels wide on coarser tiles, and a city
+     *  has many of them (level 1 = 20 m samples, about 1.5–2.5 km from the camera). */
+    classMaxLevel: { street: 1, street_service: 0, street_gravel: 1 } as Record<string, number>,
     /** Cross-section spacing = max(minSpacing, spacingPerCell × sample spacing). */
     spacingPerCell: 0.2,
     minSpacing: 2,
@@ -198,6 +201,10 @@ export const config = {
     /** Gravel shoulder drawn beyond the driven edge (metres); the land cover beside roads is
      *  gravel as well (pipeline/roads/*.json, `roadside`). */
     shoulder: { paved: 1.1, gravel: 0.5, track: 0 } as Record<string, number>,
+    /** Per class, instead of the surface's shoulder: a pale concrete sidewalk of this width with
+     *  a kerb line (town streets from OpenStreetMap), or a plain shoulder width. */
+    sidewalk: { street_main: 2.0, street: 1.6 } as Record<string, number>,
+    classShoulder: { street_service: 0, street_gravel: 0.3 } as Record<string, number>,
     /** sRGB colours. */
     colours: {
       paved: [0.37, 0.375, 0.38],
@@ -205,11 +212,13 @@ export const config = {
       track: [0.48, 0.42, 0.34],
       /** Close to the land-cover gravel (materialColours.gravel), so the shoulder runs into the verge. */
       shoulder: [0.55, 0.535, 0.495],
+      sidewalk: [0.64, 0.64, 0.62],
+      kerb: [0.5, 0.5, 0.49],
       marking: [0.9, 0.9, 0.86],
     },
     /** Markings per class: full = dashed centre + solid edges, centre = dashed centre + dashed
      *  edges, edges = dashed edges only, wide = double centre + lane lines + solid edges. */
-    markings: { motorway: 'wide', trunk_wide: 'wide', trunk: 'full', paved: 'centre', paved_narrow: 'edges' } as Record<string, string>,
+    markings: { motorway: 'wide', trunk_wide: 'wide', trunk: 'full', paved: 'centre', paved_narrow: 'edges', street_main: 'centre' } as Record<string, string>,
   },
 
   /**
@@ -633,13 +642,15 @@ export const config = {
 
   /**
    * Buildings (src/terrain/buildings.ts, src/render/Buildings.ts) from the region's
-   * buildings.json (OpenStreetMap footprints, pipeline/build_buildings.py).
+   * building files (OpenStreetMap footprints, pipeline/build_buildings.py; one per root tile).
    */
   buildings: {
     /** Cell size (m): one mesh (one draw call) and one collider per cell. */
     cell: 512,
     /** Drawing radius (m; the quality preset's `buildings`, ?buildings=). */
     radius: num('buildings', 3000),
+    /** A root tile's building file is fetched when the camera or car comes this close to it (m). */
+    loadRadius: 4500,
     /** Cells this close to the camera or car are rebuilt from the finest ground heights. */
     fineRadius: 1200,
     /** Cells this close to the vehicle get a triangle-mesh collider. */

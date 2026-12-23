@@ -212,7 +212,7 @@ export class App {
     this.buildings = new Buildings(index, this.geo, this.terrain.sampler, this.env.atmosphere);
     this.env.scene.add(this.buildings.group);
     this.scatter = new GroundScatter(index, this.geo, this.terrain.sampler, this.surfaces, this.roads, this.env.atmosphere, this.buildings);
-    this.buildings.load(index.baseUrl).catch((err) => console.warn('Buildings unavailable', err));
+    this.buildings.start(index.baseUrl);
     this.env.scene.add(this.scatter.group);
     this.audio.setSurfaceKeys(this.surfaces.keys);
     this.wheelKick = Uint8Array.from(this.surfaces.keys, (k) => config.effects.dust.includes(k) ? 2 : config.effects.grit.includes(k) ? 3 : 0);

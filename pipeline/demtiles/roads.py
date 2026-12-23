@@ -242,38 +242,54 @@ def _simplify(xy: np.ndarray, tol: float) -> np.ndarray:
 
 
 def _join(roads: list[Road], tol: float) -> list[Road]:
-    """Join roads of the same class and name whose ends meet where exactly two ends meet."""
+    """Join roads of the same class and name whose ends meet where exactly two ends meet.
+
+    Such meetings link each road to at most one other road per end, so the links form simple
+    chains (and rings): each is walked once from a free end (linear time)."""
 
     def key(p: np.ndarray) -> tuple[int, int]:
         return (int(round(p[0] / tol)), int(round(p[1] / tol)))
 
-    alive = list(roads)
-    changed = True
-    while changed:
-        changed = False
-        ends: dict[tuple[int, int], list[tuple[int, int]]] = {}
-        for i, r in enumerate(alive):
-            if r is None:
-                continue
-            ends.setdefault(key(r.xy[0]), []).append((i, 0))
-            ends.setdefault(key(r.xy[-1]), []).append((i, 1))
-        for node in ends.values():
-            if len(node) != 2:
-                continue
-            (i, ei), (j, ej) = node
-            if i == j or alive[i] is None or alive[j] is None:
-                continue
-            a, b = alive[i], alive[j]
-            if a.cls != b.cls or a.name != b.name:
-                continue
-            # Orient so that a ends where b starts.
-            ax = a.xy if ei == 1 else a.xy[::-1]
-            bx = b.xy if ej == 0 else b.xy[::-1]
-            alive[i] = Road(a.cls, a.name, np.vstack([ax, bx[1:]]), a.ids + b.ids)
-            alive[j] = None
-            changed = True
-            break  # endpoint table is stale; rebuild
-    return [r for r in alive if r is not None]
+    ends: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for i, r in enumerate(roads):
+        ends.setdefault(key(r.xy[0]), []).append((i, 0))
+        ends.setdefault(key(r.xy[-1]), []).append((i, 1))
+    link: dict[tuple[int, int], tuple[int, int]] = {}
+    for node in ends.values():
+        if len(node) != 2:
+            continue
+        (i, ei), (j, ej) = node
+        if i == j or roads[i].cls != roads[j].cls or roads[i].name != roads[j].name:
+            continue
+        link[i, ei] = (j, ej)
+        link[j, ej] = (i, ei)
+
+    used = [False] * len(roads)
+
+    def walk(i: int, enter: int) -> Road:
+        """The chain starting at road i, entered at its end `enter` (0 start, 1 end)."""
+        pieces: list[np.ndarray] = []
+        ids: list[str] = []
+        cur = i
+        while True:
+            used[cur] = True
+            xy = roads[cur].xy if enter == 0 else roads[cur].xy[::-1]
+            pieces.append(xy if not pieces else xy[1:])
+            ids += roads[cur].ids
+            nxt = link.get((cur, 1 - enter))
+            if nxt is None or used[nxt[0]]:
+                break
+            cur, enter = nxt
+        return Road(roads[i].cls, roads[i].name, np.vstack(pieces), ids)
+
+    out = []
+    for i in range(len(roads)):
+        if not used[i] and ((i, 0) not in link or (i, 1) not in link):
+            out.append(walk(i, 0 if (i, 0) not in link else 1))
+    for i in range(len(roads)):  # rings: no free end
+        if not used[i]:
+            out.append(walk(i, 0))
+    return out
 
 
 def _densify(xy: np.ndarray, step: float) -> tuple[np.ndarray, np.ndarray]:
@@ -319,7 +335,7 @@ def fetched_on(cfg: RoadsConfig, cache_dir: Path) -> str:
     """Date (YYYY-MM-DD) of the oldest cached road download, for the attribution."""
     import datetime
 
-    times = [p.stat().st_mtime for p in cache_dir.glob("roads-*.json")]
+    times = [p.stat().st_mtime for p in cache_dir.glob("roads-*.json") if not p.name.startswith("roads-osm-")]
     return datetime.date.fromtimestamp(min(times)).isoformat() if times else datetime.date.today().isoformat()
 
 
@@ -410,6 +426,247 @@ def world_roads(cfg: RoadsConfig, crs, rect: tuple[float, float, float, float], 
                     kept += 1
         print(f"  {layer.type_name}: {len(feats)} features, {kept} lines kept")
 
+    roads = _join(roads, cfg.join_tolerance_m)
+    out = []
+    for r in roads:
+        for part in _clip(r.xy, rect):
+            xy = _simplify(part, cfg.simplify_m)
+            if len(xy) >= 2:
+                out.append(Road(r.cls, r.name, xy, r.ids))
+    return out
+
+
+# --- OpenStreetMap streets (a supplement) --------------------------------------------------------
+
+
+@dataclass
+class StreetsConfig:
+    dataset: str
+    attribution: str
+    license: str
+    license_url: str
+    url: str
+    overpass_urls: list[str]
+    highway: dict[str, str]
+    unpaved_class: str
+    unpaved: set[str]
+    default_unpaved: set[str]
+    skip: dict[str, list[str]]
+    margin_m: float
+    min_run_m: float
+    step_m: float
+    classes: list[RoadClass]
+    simplify_m: float = 0.3
+    join_tolerance_m: float = 0.5
+    extract: str | None = None
+    """URL of an .osm.pbf extract to read instead of querying Overpass (see osmpbf.py)."""
+    downloaded: str = ""
+    """Date of the data (set when the streets are read)."""
+
+
+def load_streets(path: str | Path) -> StreetsConfig:
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    classes = [RoadClass(**c) for c in raw["classes"]]
+    names = {c.name for c in classes}
+    for cls in [*raw["highway"].values(), raw["unpaved_class"]]:
+        if cls not in names:
+            raise ValueError(f"Unknown street class {cls!r} in {path}")
+    d = raw["dedupe"]
+    return StreetsConfig(
+        dataset=raw["dataset"], attribution=raw["attribution"], license=raw["license"], license_url=raw["license_url"],
+        url=raw["url"], overpass_urls=[raw["overpass"], *raw.get("overpass_mirrors", [])], highway=raw["highway"], unpaved_class=raw["unpaved_class"],
+        unpaved=set(raw["unpaved"]), default_unpaved=set(raw.get("default_unpaved", [])), skip=raw.get("skip", {}),
+        margin_m=float(d["margin_m"]), min_run_m=float(d["min_run_m"]), step_m=float(d["step_m"]), classes=classes,
+        simplify_m=float(raw.get("simplify_m", 0.3)), join_tolerance_m=float(raw.get("join_tolerance_m", 0.5)),
+        extract=raw.get("extract"),
+    )
+
+
+def overpass_tiled(urls: list[str], template: str, bbox: tuple[float, float, float, float], cache_dir: Path,
+                   prefix: str, tile_deg: tuple[float, float] = (0.25, 0.125)) -> dict:
+    """Overpass query `template` (with {bbox} as south,west,north,east) over `bbox` (west, south,
+    east, north), split into tiles of `tile_deg` (lon, lat) so each query stays small. Each tile is
+    cached; elements are merged by type and id. Returns {"elements": [...], "osm3s": first tile's}."""
+    import time
+
+    w, s_, e, n = bbox
+    nx, ny = max(1, math.ceil((e - w) / tile_deg[0])), max(1, math.ceil((n - s_) / tile_deg[1]))
+    seen: set[tuple[str, int]] = set()
+    elements: list[dict] = []
+    meta: dict = {}
+    for j in range(ny):
+        for i in range(nx):
+            tw, ts = w + i * (e - w) / nx, s_ + j * (n - s_) / ny
+            te, tn = tw + (e - w) / nx, ts + (n - s_) / ny
+            query = template.replace("{bbox}", f"{ts:.5f},{tw:.5f},{tn:.5f},{te:.5f}")
+            key = hashlib.sha1(query.encode()).hexdigest()[:16]
+            path = cache_dir / f"{prefix}-{key}.json"
+            if path.exists():
+                data = json.loads(path.read_text(encoding="utf-8"))
+            else:
+                print(f"  fetching {prefix} tile {j * nx + i + 1}/{nx * ny} from Overpass ...")
+                data = json.loads(overpass(urls, query, timeout=400))
+                time.sleep(3)  # a polite pause: the public servers allow few requests per minute
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".part")
+                tmp.write_text(json.dumps(data), encoding="utf-8")
+                tmp.replace(path)
+            meta = meta or data.get("osm3s", {})
+            for el in data.get("elements", []):
+                k = (el.get("type", ""), el.get("id", 0))
+                if k not in seen:
+                    seen.add(k)
+                    elements.append(el)
+    return {"elements": elements, "osm3s": meta}
+
+
+def _fetch_osm_streets(cfg: StreetsConfig, bbox: tuple[float, float, float, float], cache_dir: Path) -> list[dict]:
+    """Highway ways in a lon/lat bbox (west, south, east, north) with geometry: from the local
+    extract if one is configured, else from Overpass (cached per tile). Sets cfg.downloaded."""
+    if cfg.extract:
+        from . import osmpbf
+
+        path = osmpbf.extract(cfg.extract, cache_dir)
+        cfg.downloaded = osmpbf.timestamp(path)
+        kinds_set = set(cfg.highway)
+        return osmpbf.query(path, lambda t: t.get("highway") in kinds_set, bbox)
+    import datetime
+
+    cfg.downloaded = datetime.date.today().isoformat()
+    kinds = "|".join(sorted(cfg.highway))
+    template = f'[out:json][timeout:300];way["highway"~"^({kinds})$"]({{bbox}});out tags geom;'
+    data = overpass_tiled(cfg.overpass_urls, template, bbox, cache_dir, "roads-osm-streets")
+    return [el for el in data["elements"] if el.get("type") == "way" and el.get("geometry")]
+
+
+def overpass(urls: list[str], query: str, timeout: int, tries: int = 3) -> str:
+    """POST an Overpass query, trying each server in turn (busy servers answer 429, 502 or 504)."""
+    import time
+    import urllib.error
+
+    last: Exception | None = None
+    for attempt in range(tries):
+        for url in urls:
+            try:
+                req = urllib.request.Request(url, data=urllib.parse.urlencode({"data": query}).encode(),
+                                             headers={"User-Agent": "hringurinn-terrain-pipeline"})
+                with urllib.request.urlopen(req, timeout=timeout) as res:
+                    return res.read().decode("utf-8")
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+                print(f"    {url}: {e}; trying again")
+                last = e
+        time.sleep(30 * (attempt + 1))
+    raise RuntimeError(f"Overpass failed: {last}")
+
+
+def _street_class(cfg: StreetsConfig, tags: dict) -> str | None:
+    hw = tags.get("highway", "")
+    if hw not in cfg.highway:
+        return None
+    for k, values in cfg.skip.items():
+        if tags.get(k) in values:
+            return None
+    if tags.get("bridge", "no") != "no" or tags.get("tunnel", "no") != "no" or tags.get("covered") == "yes":
+        return None
+    surface = tags.get("surface")
+    if surface in cfg.unpaved or (surface is None and hw in cfg.default_unpaved):
+        return cfg.unpaved_class
+    return cfg.highway[hw]
+
+
+def _drop_duplicates(xy: np.ndarray, tree, half: np.ndarray, cfg: StreetsConfig) -> list[np.ndarray]:
+    """Parts of a street that do not run along an existing road (see osm-streets.json)."""
+    pts, s = _densify(xy, cfg.step_m)
+    d, k = tree.query(pts, distance_upper_bound=float(half.max()) + cfg.margin_m)
+    near = np.zeros(len(pts), dtype=bool)
+    ok = np.isfinite(d)
+    near[ok] = d[ok] < half[k[ok]] + cfg.margin_m
+    if not near.any():
+        return [xy]
+    # Runs of near points longer than min_run_m are duplicates; shorter ones are crossings.
+    drop = np.zeros(len(pts), dtype=bool)
+    i = 0
+    while i < len(pts):
+        if not near[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(pts) and near[j + 1]:
+            j += 1
+        if s[j] - s[i] > cfg.min_run_m:
+            drop[i : j + 1] = True
+        i = j + 1
+    if not drop.any():
+        return [xy]
+    # Where a street leaves a public road, let it reach back to the road's middle (no gap).
+    grow = int(math.ceil(cfg.margin_m / cfg.step_m)) + 1
+    kept = ~drop
+    for _ in range(grow):
+        kept[:-1] |= kept[1:] & near[:-1]
+        kept[1:] |= kept[:-1] & near[1:]
+    drop = ~kept
+    parts = []
+    i = 0
+    while i < len(pts):
+        if drop[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(pts) and not drop[j + 1]:
+            j += 1
+        if s[j] - s[i] > 2 * cfg.step_m:
+            # Keep the original vertices inside [s_i, s_j], with the cut points at the ends.
+            seg = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+            inner = xy[(seg > s[i]) & (seg < s[j])]
+            parts.append(np.vstack([pts[i], inner, pts[j]]))
+        i = j + 1
+    return parts
+
+
+def osm_streets(cfg: StreetsConfig, crs, rect: tuple[float, float, float, float], cache_dir: Path,
+                existing: list[Road], existing_widths: list[float], class_offset: int) -> list[Road]:
+    """Fetch, classify, project, deduplicate against `existing` roads, join, clip and simplify the
+    OSM streets of the world. Classes are numbered from `class_offset` (after the main source's)."""
+    from scipy.spatial import cKDTree
+
+    to_ll = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+    to_dst = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+    min_x, min_y, max_x, max_y = rect
+    lon, lat = to_ll.transform([min_x, max_x, min_x, max_x], [min_y, min_y, max_y, max_y])
+    ways = _fetch_osm_streets(cfg, (min(lon) - 0.01, min(lat) - 0.01, max(lon) + 0.01, max(lat) + 0.01), cache_dir)
+
+    pts, half = [], []
+    for r in existing:
+        p, _ = _densify(r.xy, cfg.step_m)
+        pts.append(p)
+        half.append(np.full(len(p), existing_widths[r.cls] / 2))
+    tree = cKDTree(np.concatenate(pts)) if pts else None
+    half_arr = np.concatenate(half) if half else np.zeros(0)
+
+    class_index = {c.name: class_offset + i for i, c in enumerate(cfg.classes)}
+    roads: list[Road] = []
+    kept = cut = 0
+    for w in ways:
+        tags = w.get("tags", {})
+        cls = _street_class(cfg, tags)
+        if cls is None:
+            continue
+        g = w["geometry"]
+        x, y = to_dst.transform([p["lon"] for p in g], [p["lat"] for p in g])
+        xy = np.stack([x, y], axis=1)
+        if len(xy) < 2 or xy[:, 0].max() < min_x or xy[:, 0].min() > max_x or xy[:, 1].max() < min_y or xy[:, 1].min() > max_y:
+            continue
+        d = np.hypot(*np.diff(xy, axis=0).T)
+        xy = xy[np.concatenate([[True], d > 1e-3])]
+        if len(xy) < 2:
+            continue
+        parts = _drop_duplicates(xy, tree, half_arr, cfg) if tree is not None else [xy]
+        if len(parts) != 1 or len(parts[0]) != len(xy):
+            cut += 1
+        for part in parts:
+            roads.append(Road(class_index[cls], tags.get("name", ""), part, [f"osm:{w['id']}"]))
+            kept += 1
+    print(f"  OSM streets: {len(ways)} ways, {kept} lines kept ({cut} cut where they run along a public road)")
     roads = _join(roads, cfg.join_tolerance_m)
     out = []
     for r in roads:
@@ -623,9 +880,18 @@ def write_root_roads(roads: list[Road], frame: RegionGrid, rx: int, ry: int, out
     return len(data)
 
 
-def roads_manifest(cfg: RoadsConfig, downloaded: str) -> dict:
-    """The manifest's `roads` block (which root tiles have a road file is in the root list)."""
+def roads_manifest(cfg: RoadsConfig, downloaded: str, streets: StreetsConfig | None = None, streets_downloaded: str = "") -> dict:
+    """The manifest's `roads` block (which root tiles have a road file is in the root list). The
+    main source's credit is at the top level; `sources` lists every source (with the streets).
+    `cfg.classes` holds every class, the streets' included."""
+    classes = cfg.classes
+    sources = [{"dataset": cfg.dataset, "attribution": cfg.attribution, "license": cfg.license, "licenseUrl": cfg.license_url,
+                "url": cfg.url, "downloaded": downloaded}]
+    if streets:
+        sources.append({"dataset": streets.dataset, "attribution": streets.attribution, "license": streets.license,
+                        "licenseUrl": streets.license_url, "url": streets.url, "downloaded": streets_downloaded})
     return {
+        "sources": sources,
         "dataset": cfg.dataset,
         "attribution": cfg.attribution,
         "license": cfg.license,
@@ -634,5 +900,5 @@ def roads_manifest(cfg: RoadsConfig, downloaded: str) -> dict:
         "downloaded": downloaded,
         "path": ROADS_PATH,
         "units": "decimetres from the grid origin, x east, z south, delta coded",
-        "classes": [{"name": c.name, "surface": c.surface, "width": c.width} for c in cfg.classes],
+        "classes": [{"name": c.name, "surface": c.surface, "width": c.width} for c in classes],
     }

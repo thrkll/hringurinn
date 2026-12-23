@@ -1,0 +1,35 @@
+{
+  "$comment": "Town streets from OpenStreetMap (Overpass API, fetched once and cached; the game reads the preprocessed road files and never calls OSM), as a supplement to Vegagerðin's public roads, which do not include municipal streets. Ways that run along a Vegagerðin road for more than `dedupe.min_run_m` (within its half width + `dedupe.margin_m`) are cut there, so each road is drawn once; short stretches near one (crossings, junctions) are kept. Bridges and tunnels are skipped (the ribbons follow the terrain). Rules map the highway tag to a class; an unpaved `surface` tag switches to `unpaved_class`; `default_unpaved` lists highway values assumed unpaved when there is no surface tag (rural unclassified roads in Iceland are mostly gravel). Class settings as in vegagerdin.json; these classes come after Vegagerðin's, so the public roads keep their surface where they meet.",
+  "dataset": "OpenStreetMap streets (highway ways: primary to residential, living streets and service roads)",
+  "attribution": "Streets © OpenStreetMap contributors",
+  "license": "ODbL 1.0",
+  "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+  "url": "https://www.openstreetmap.org/copyright",
+  "extract": "https://download.geofabrik.de/europe/iceland-latest.osm.pbf",
+  "overpass": "https://z.overpass-api.de/api/interpreter",
+  "overpass_mirrors": ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"],
+  "highway": {
+    "primary": "street_main", "primary_link": "street_main",
+    "secondary": "street_main", "secondary_link": "street_main",
+    "tertiary": "street_main", "tertiary_link": "street",
+    "unclassified": "street", "residential": "street", "living_street": "street",
+    "service": "street_service"
+  },
+  "unpaved_class": "street_gravel",
+  "unpaved": ["unpaved", "gravel", "fine_gravel", "compacted", "dirt", "earth", "ground", "grass", "sand", "pebblestone", "rock", "mud"],
+  "default_unpaved": ["unclassified"],
+  "skip": {
+    "service": ["parking_aisle", "driveway", "drive-through", "emergency_access"],
+    "access": ["no"],
+    "area": ["yes"]
+  },
+  "dedupe": { "margin_m": 5.0, "min_run_m": 30.0, "step_m": 2.0 },
+  "simplify_m": 0.3,
+  "join_tolerance_m": 0.5,
+  "classes": [
+    { "name": "street_main", "surface": "paved", "width": 8.0, "shoulder": 0.5, "blend": 9, "wavelength": 160, "max_change": 4.0 },
+    { "name": "street", "surface": "paved", "width": 6.0, "shoulder": 0.4, "blend": 8, "wavelength": 120, "max_change": 3.0 },
+    { "name": "street_service", "surface": "paved", "width": 4.5, "shoulder": 0.3, "blend": 6, "wavelength": 90, "max_change": 2.5 },
+    { "name": "street_gravel", "surface": "gravel", "width": 4.5, "shoulder": 0.3, "blend": 6, "wavelength": 100, "max_change": 2.5 }
+  ]
+}

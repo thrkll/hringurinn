@@ -128,7 +128,7 @@ export interface RoadMeshParams {
   /** The tile's north-west corner relative to the grid origin (metres, x east, z south). */
   offsetX: number;
   offsetZ: number;
-  /** Ribbon half width per class (driven half width plus the soft edge), metres. */
+  /** Ribbon half width per class (driven half width plus the soft edge), metres; 0: not drawn. */
   halfWidths: number[];
   /** Height above the terrain surface per class (metres). */
   lifts: number[];
@@ -158,7 +158,9 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
   const z0 = p.offsetZ - maxHalf;
   const x1 = p.offsetX + size + maxHalf;
   const z1 = p.offsetZ + size + maxHalf;
-  const order = roads.filter((r) => r.maxX >= x0 && r.minX <= x1 && r.maxZ >= z0 && r.minZ <= z1).sort((a, b) => b.cls - a.cls || a.id - b.id);
+  const order = roads
+    .filter((r) => p.halfWidths[r.cls] > 0 && r.maxX >= x0 && r.minX <= x1 && r.maxZ >= z0 && r.minZ <= z1)
+    .sort((a, b) => b.cls - a.cls || a.id - b.id);
   if (order.length === 0) return null;
 
   const pos: number[] = [];

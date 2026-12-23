@@ -363,9 +363,12 @@ stores the car's projected position and heading every 5 s when it is dry and int
   Collision never depends on the quality setting; only the drawing radius does. A placed or
   reset car is moved to the nearest spot clear of solid rocks (`GroundScatter.clearSpot`).
 - **Buildings** (`src/terrain/buildings.ts`, `src/render/Buildings.ts`): OpenStreetMap footprints
-  preprocessed by `pipeline/build_buildings.py` into one `buildings.json` per region (decimetre
-  rings in grid coordinates, kind, height, gable height; 180 kB for Hengill). In the game they are
-  grouped in 512 m cells; a cell becomes one merged, vertex-coloured Lambert mesh when the ground
+  preprocessed by `pipeline/build_buildings.py` into one file per root tile,
+  `buildings/{x}_{y}.json` (decimetre rings in grid coordinates, kind, height, gable height;
+  180 kB for Hengill), listed in the manifest. A file is fetched when the camera or the car comes
+  within `config.buildings.loadRadius` (at least the drawing radius + 1 km) of its root tile;
+  rocks and trees wait for the file under them (`Buildings.readyAt`). In the game buildings are
+  grouped in 512 m cells (a building belongs to the cell, and so the file, of its first point); a cell becomes one merged, vertex-coloured Lambert mesh when the ground
   under it has loaded: walls from 0.3 m below the lowest corner, eaves at the mean ground height
   plus the wall height, a gable roof on rectangular houses (ridge along the long side) and a flat
   ear-clipped roof otherwise. Windows are a shader pattern, with no texture and no extra triangles. A `facade`
@@ -377,6 +380,13 @@ stores the car's projected position and heading every 5 s when it is dry and int
   triangles, so collision matches what is drawn (`scripts/buildings-check.mjs`). Rocks and trees
   keep 1.5 m clear of footprints, and spawning avoids them. Drawing radius per quality preset
   (1.5 / 3 / 5 km); about 11 extra draw calls in Hveragerði at 5 km.
+- **Road sources.** The region's `roads` file (Vegagerðin's public roads) can be supplemented by
+  `streets` (`pipeline/roads/osm-streets.json`: OpenStreetMap streets, read from the Geofabrik
+  Iceland extract by `pipeline/demtiles/osmpbf.py`, or from Overpass in cached tiles). Streets are classified by their `highway` and `surface` tags, skip bridges and
+  tunnels, and lose the stretches that run along a public road (`dedupe`: points within the road's
+  half width + 5 m for more than 30 m), so every road is drawn once while crossings and junctions
+  stay. Their classes come after Vegagerðin's, so public roads keep their surface where they
+  meet. The manifest's `roads.sources` credits both; the HUD adds streets to the OpenStreetMap line.
 - **Roads** are ribbon meshes. Each tile up to `roads.maxLevel` (default 2, i.e. 40 m samples,
   about 3–5 km from the camera) gets one road mesh, built in the worker together with the tile
   mesh and attached to it as a child:
@@ -401,6 +411,8 @@ stores the car's projected position and heading every 5 s when it is dry and int
       dashed or solid edge lines, and lane lines on 2+1 and divided roads, all faded out near
       junctions, plus a gravel shoulder strip (`roads.shoulder`) that runs into the gravel verge
       the pipeline puts in the land cover;
+    - town streets (OpenStreetMap) with a pale concrete sidewalk and a kerb line instead of the
+      gravel shoulder (`roads.sidewalk`), and service roads with none (`roads.classShoulder`);
     - gravel with darker wheel tracks;
     - tracks as two ruts, with the terrain showing in between.
   - Edges fade into the terrain. Lines are antialiased with derivatives and fade to their
@@ -446,6 +458,13 @@ graphics**, so verify it with the developer overlay (F3 shows CPU and GPU ms). T
 to turn are `?lod=0.8`, `?view=8000`, `?dpr=1` and `?detail=0` (removes the detail shader code).
 
 ## Dependency choices
+
+- **OpenStreetMap data from a Geofabrik extract, decoded in pure Python** (`pipeline/demtiles/osmpbf.py`).
+  Streets, buildings and place names are read from `iceland-latest.osm.pbf` (one 65 MB download,
+  cached). The public Overpass servers limit requests per client, which made a 7,500 km² region
+  take hours, and pyosmium's compiled module is blocked by Windows Application Control on the
+  development machine. The PBF format is protobuf + zlib; NumPy decodes the packed node arrays, so
+  a pass over Iceland takes about 30 s. Overpass remains the fallback when a config has no `extract`.
 
 | Need | Choice | Rationale | Alternatives considered |
 | --- | --- | --- | --- |

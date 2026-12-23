@@ -30,7 +30,10 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
         (c) => new THREE.Vector4(c.width / 2, SURFACES[c.surface] ?? 1, MARKINGS[r.markings[c.name] ?? 'none'] ?? 0, r.softEdge[c.surface] ?? 0.5),
       ),
     },
-    uRoadShoulder: { value: classes.map((c) => r.shoulder[c.surface] ?? 0) },
+    uRoadShoulder: { value: classes.map((c) => r.sidewalk[c.name] ?? r.classShoulder[c.name] ?? r.shoulder[c.surface] ?? 0) },
+    uRoadSidewalk: { value: classes.map((c) => (r.sidewalk[c.name] ? 1 : 0)) },
+    uSidewalk: { value: srgb(r.colours.sidewalk) },
+    uKerb: { value: srgb(r.colours.kerb) },
     uPaved: { value: srgb(r.colours.paved) },
     uGravel: { value: srgb(r.colours.gravel) },
     uTrack: { value: srgb(r.colours.track) },
@@ -60,7 +63,10 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
         varying vec4 vRoad;
         uniform sampler2D uDetail;
         uniform vec4 uRoadClass[ROAD_CLASSES]; // driven half width, surface, markings, soft edge
-        uniform float uRoadShoulder[ROAD_CLASSES]; // gravel shoulder width beyond the driven edge
+        uniform float uRoadShoulder[ROAD_CLASSES]; // shoulder (or sidewalk) width beyond the driven edge
+        uniform float uRoadSidewalk[ROAD_CLASSES]; // 1: the shoulder is a sidewalk with a kerb
+        uniform vec3 uSidewalk;
+        uniform vec3 uKerb;
         uniform vec3 uPaved;
         uniform vec3 uGravel;
         uniform vec3 uTrack;
@@ -100,6 +106,12 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
           // Gravel shoulder (lighter, loose) between the driven edge and the outer edge.
           float onShoulder = smoothstep(hw - 0.5 * fa, hw + 0.5 * fa, aa) * step(0.01, shoulder);
           vec3 shoulderCol = uShoulder * (1.0 + 0.5 * grain);
+          if (uRoadSidewalk[ci] > 0.5) {
+            // Concrete slabs (a faint joint every 2 m) and a kerb along the driven edge.
+            float joint = roadLine(mod(vRoad.y, 2.0), 1.0, 0.02, fs);
+            float kerb = 1.0 - smoothstep(0.15 - 0.5 * fa, 0.15 + 0.5 * fa, aa - hw);
+            shoulderCol = mix(uSidewalk * (1.0 + 0.25 * grain) * (1.0 - 0.12 * joint), uKerb, kerb);
+          }
           vec3 col;
           float mark = 0.0; // painted markings (they stay brighter when wet)
           int surface = int(rc.y + 0.5);

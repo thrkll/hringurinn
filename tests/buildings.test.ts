@@ -90,9 +90,15 @@ test('geometry waits for the ground', () => {
   assert.equal(buildingGeometry(set, [0], () => null, () => 0, config.buildings.palette, 0, 0), null);
 });
 
-test('the Hengill buildings file is valid', () => {
-  const data = JSON.parse(readFileSync(new URL('../public/terrain/hengill/buildings.json', import.meta.url), 'utf8')) as BuildingFile;
+test('the Hengill building files are valid and listed in the manifest', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../public/terrain/hengill/manifest.json', import.meta.url), 'utf8'));
+  const info = manifest.buildings as { path: string; roots: [number, number, number][]; count: number };
+  assert.equal(info.roots.reduce((n, r) => n + r[2], 0), info.count, 'the per-file counts add up');
+  const [rx, ry, count] = info.roots[0];
+  const path = info.path.replace('{x}', String(rx)).replace('{y}', String(ry));
+  const data = JSON.parse(readFileSync(new URL(`../public/terrain/hengill/${path}`, import.meta.url), 'utf8')) as BuildingFile;
   const set = new BuildingSet(data, config.buildings.cell);
+  assert.equal(set.count, count);
   assert.ok(set.count > 1000, `${set.count} buildings`);
   const mesh = buildingGeometry(set, Array.from({ length: set.count }, (_, i) => i), () => 100, () => 0, config.buildings.palette, 0, 0)!;
   for (let k = 0; k < mesh.count * 3; k++) assert.ok(Number.isFinite(mesh.positions[k]));
