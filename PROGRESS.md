@@ -453,7 +453,8 @@ down above 12 ms. This is an estimate, not a measurement. Figures:
 
 **Settled snow, after the report.** Snow weather used to show falling flakes over green ground.
 Now snow settles over about a minute and melts over about two. It covers ground and roofs that
-face up, leaves steep slopes bare, and turns roads a packed grey-white. It uses the same mechanism
+face up, leaves steep slopes bare, and turns roads a packed grey-white. Rocks and the tops of trees get
+some too, through one shared helper (`patchSnow` in `Atmosphere.ts`). It uses the same mechanism
 as the wet look: one shared uniform and no texture. It works at High and Low with a clean console.
 Image: `docs/screenshots/snow.jpg`.
 

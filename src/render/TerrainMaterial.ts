@@ -12,7 +12,7 @@
  */
 import * as THREE from 'three';
 import { config } from '../config.ts';
-import { patchChunks, type Atmosphere } from './Atmosphere.ts';
+import { patchChunks, patchSnow, type Atmosphere } from './Atmosphere.ts';
 
 export function createTerrainMaterial(atmosphere: Atmosphere, renderer: THREE.WebGLRenderer): THREE.MeshLambertMaterial {
   const d = config.detail;
@@ -51,12 +51,10 @@ export function createTerrainMaterial(atmosphere: Atmosphere, renderer: THREE.We
       [
         '#include <emissivemap_fragment>',
         /* glsl */ `#include <emissivemap_fragment>
-        diffuseColor.rgb *= mix(1.0, uWetGround, uWet);
-        // Settled snow on ground that faces up (normal is in view space here); steep slopes stay bare.
-        float snowUp = dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
-        diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColour, uSnow * smoothstep(0.72, 0.92, snowUp));`,
+        diffuseColor.rgb *= mix(1.0, uWetGround, uWet);`,
       ],
     ]);
+    patchSnow(shader, 0.72, 0.92); // steep slopes stay bare
     if (d.strength <= 0) return; // detail off (low quality): no extra shader work
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = patchChunks(shader.vertexShader, [

@@ -26,7 +26,7 @@ import {
 import { treeGeometry, TRUNK_RADIUS } from './treeShapes.ts';
 import type { SurfaceModel } from '../vehicle/Surfaces.ts';
 import type { BuildingSet } from '../terrain/buildings.ts';
-import { patchChunks, type Atmosphere } from './Atmosphere.ts';
+import { patchChunks, patchSnow, type Atmosphere } from './Atmosphere.ts';
 
 /** Height (m) above the ground plane at which a rock collider's buried part is cut off. */
 const GROUND_CLEARANCE = 0.08;
@@ -176,6 +176,7 @@ export class GroundScatter {
         ['#include <common>', '#include <common>\nuniform vec3 uMoss;\nvarying float vMoss;'],
         ['#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, uMoss, vMoss);'],
       ]);
+      patchSnow(shader, 0.55, 0.8); // caps on the rocks
     };
     material.fog = false;
     // Trees: vertex colours (trunk, foliage) tinted per instance.
@@ -185,6 +186,7 @@ export class GroundScatter {
       shader.vertexShader = patchChunks(shader.vertexShader, [
         ['vHazeWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;', 'vHazeWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;'],
       ]);
+      patchSnow(shader, 0.5, 0.9); // on the upper side of the foliage
     };
     treeMaterial.fog = false;
 

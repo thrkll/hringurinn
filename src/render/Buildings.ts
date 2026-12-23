@@ -14,7 +14,7 @@ import type { GeoReference } from '../geo/GeoReference.ts';
 import type { HeightSampler } from '../terrain/HeightSampler.ts';
 import type { TileIndex } from '../terrain/manifest.ts';
 import { BuildingSet, buildingGeometry, type BuildingFile } from '../terrain/buildings.ts';
-import { patchChunks, type Atmosphere } from './Atmosphere.ts';
+import { patchChunks, patchSnow, type Atmosphere } from './Atmosphere.ts';
 
 interface Cell {
   key: number;
@@ -296,12 +296,6 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
         diffuseColor.rgb = mix(diffuseColor.rgb, uWinFrame, doorFrame * nearDoor);
         diffuseColor.rgb = mix(diffuseColor.rgb, uDoorColour[si], door * nearDoor);
       }`],
-    [
-      '#include <emissivemap_fragment>',
-      /* glsl */ `#include <emissivemap_fragment>
-      // Settled snow on roofs (SkyController; normal is in view space here).
-      float roofUp = dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
-      diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColour, uSnow * smoothstep(0.6, 0.85, roofUp));`,
-    ],
   ]);
+  patchSnow(shader, 0.6, 0.85); // roofs
 }

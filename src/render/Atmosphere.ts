@@ -59,6 +59,24 @@ export function patchChunks(source: string, patches: [include: string, replaceme
 
 const srgb = (c: readonly number[]) => new THREE.Vector3(c[0], c[1], c[2]);
 
+/**
+ * Settled snow (the shared `uSnow` uniform, SkyController) on surfaces that face up: full cover
+ * above `upFull` (cosine of the slope), none below `upBare`. Call after patchShader.
+ */
+export function patchSnow(shader: THREE.WebGLProgramParametersWithUniforms, upBare: number, upFull: number): void {
+  shader.fragmentShader = patchChunks(shader.fragmentShader, [
+    [
+      '#include <emissivemap_fragment>',
+      /* glsl */ `#include <emissivemap_fragment>
+      {
+        // normal is in view space here
+        float up = dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+        diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColour, uSnow * smoothstep(${upBare.toFixed(3)}, ${upFull.toFixed(3)}, up));
+      }`,
+    ],
+  ]);
+}
+
 export class Atmosphere {
   /** Shared by every material the haze is applied to (and the sky). */
   readonly uniforms = {
