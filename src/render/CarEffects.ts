@@ -51,6 +51,7 @@ class Cloud {
   private readonly alpha: Float32Array;
   private readonly color: Float32Array;
   private next = 0;
+  private wasAlive = true;
   readonly count: number;
   private readonly palette: number[][];
 
@@ -120,8 +121,13 @@ class Cloud {
       const c = this.palette[this.kind[i]];
       this.color[o] = c[0] + (c[3] - c[0]) * t; this.color[o + 1] = c[1] + (c[4] - c[1]) * t; this.color[o + 2] = c[2] + (c[5] - c[2]) * t;
     }
-    const g = this.points.geometry;
-    for (const name of ATTRIBUTES) g.getAttribute(name).needsUpdate = true;
+    // Nothing alive: no draw call and no upload.
+    this.points.visible = alive > 0;
+    if (alive > 0 || this.wasAlive) {
+      const g = this.points.geometry;
+      for (const name of ATTRIBUTES) g.getAttribute(name).needsUpdate = true;
+    }
+    this.wasAlive = alive > 0;
     return alive;
   }
 
