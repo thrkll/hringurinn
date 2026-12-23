@@ -70,19 +70,21 @@ test('window pattern data: wall vertices know their place on the wall, roofs hav
     const w = f[v * 4 + 3];
     if (!wallVertex) { assert.equal(w, 0, `roof vertex ${v} has no windows`); continue; }
     if (w === 0) continue; // a gable triangle
-    const half = f[v * 4 + 2];
-    assert.ok(Math.abs(Math.abs(f[v * 4]) - half) < 1e-4, `wall vertex ${v} sits at a wall end (u = ±half)`);
+    const half = f[v * 4 + 2] % 1000; // + 1000 × the building's seed
+    assert.ok(Math.abs(Math.abs(f[v * 4]) - half) < 2e-3, `wall vertex ${v} sits at a wall end (u = ±half)`);
     assert.ok(Math.abs(f[v * 4 + 1] - (p[v * 3 + 1] - 50)) < 1e-4, `v is the height above the floor`);
   }
   // The house's first wall (6 m long, eaves 4.5 m above the floor): half length, style and wall height.
-  assert.ok(Math.abs(f[2] - 3) < 1e-4);
+  assert.ok(Math.abs((f[2] % 1000) - 3) < 2e-3);
+  const seed = Math.floor(f[2] / 1000);
+  assert.ok(seed >= 0 && seed < 32, `seed ${seed} in 0–31`);
   assert.ok(Math.abs(f[3] - (style * 1000 + 4.5)) < 1e-4);
   // One door, on the house's longest wall (10 m): the 500 flag on that wall's 6 vertices only.
   const doorWalls = new Set<number>();
   for (let v = 0; v < 4 * 6; v++) if (f[v * 4 + 3] % 1000 >= 500) doorWalls.add(Math.floor(v / 6));
   assert.equal(doorWalls.size, 1);
   const wall = [...doorWalls][0];
-  assert.ok(Math.abs(f[wall * 6 * 4 + 2] - 5) < 1e-4, 'the door is on a 10 m wall');
+  assert.ok(Math.abs((f[wall * 6 * 4 + 2] % 1000) - 5) < 2e-3, 'the door is on a 10 m wall');
 });
 
 test('geometry waits for the ground', () => {

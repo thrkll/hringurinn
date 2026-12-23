@@ -271,6 +271,12 @@ export class SkyController {
     const disc = blend(a.sunDisc, gd.sunDisc, tw.sunDisc, this.tmp);
     (this.skyUniforms.uSunColour.value as THREE.Vector3).set(disc[0] * w.sunDisc, disc[1] * w.sunDisc, disc[2] * w.sunDisc);
     this.env.atmosphere.uniforms.uHazeDensity.value = a.density * w.density;
+    // Lights come on at dusk and on dull days; the share of lit windows follows the hour.
+    const u = this.env.atmosphere.uniforms;
+    u.uLights.value = Math.max(1 - smooth(c.lightsOn[0], c.lightsOn[1], e), c.lightsWeather[this.weather] ?? 0);
+    const share = config.buildings.windows.lit.share;
+    const hr = this.solarHour(), h0 = Math.floor(hr) % 24;
+    u.uLitShare.value = share[h0] + (share[(h0 + 1) % 24] - share[h0]) * (hr - Math.floor(hr));
     const pc = this.precipitationMaterial.uniforms.uColour.value as THREE.Color;
     const bright = (0.55 + 0.45 * lit) * (0.35 + 0.65 * dusk);
     pc.setRGB(bright, bright, bright * 1.03);

@@ -26,6 +26,8 @@ uniform vec3 uWetRoad;
 uniform float uWetGround;
 uniform float uSnow;
 uniform vec3 uSnowColour;
+uniform float uLights;
+uniform float uLitShare;
 `;
 
 const GLSL_FUNCTIONS = /* glsl */ `
@@ -123,6 +125,9 @@ export class Atmosphere {
     /** Terrain sun shadows (SunShadow sets both; inactive until then). */
     uSunShadow: { value: whitePixel() as THREE.Texture },
     uShadowRect: { value: new THREE.Vector4(0, 0, 1, 0) },
+    /** Artificial light, 0 (day) to 1 (night), and the share of windows lit now (SkyController). */
+    uLights: { value: 0 },
+    uLitShare: { value: 0 },
   };
   readonly sky: THREE.Mesh;
 

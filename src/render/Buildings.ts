@@ -299,6 +299,10 @@ export class Buildings {
  */
 function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
   const w = config.buildings.windows;
+  const lit = w.lit;
+  const average = new THREE.Vector3();
+  for (const c of lit.colours) average.add(new THREE.Vector3(c[0], c[1], c[2]));
+  average.divideScalar(lit.colours.length);
   const glass = new THREE.Color().setRGB(w.glass[0], w.glass[1], w.glass[2], THREE.SRGBColorSpace);
   const frame = new THREE.Color().setRGB(w.frameColour[0], w.frameColour[1], w.frameColour[2], THREE.SRGBColorSpace);
   Object.assign(shader.uniforms, {
@@ -310,8 +314,13 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
     uWinFade: { value: w.fade },
     uDoor: { value: w.doors.map((d) => new THREE.Vector2(d[0], d[1])) },
     uDoorColour: { value: w.doors.map((d) => new THREE.Color().setRGB(d[2], d[3], d[4], THREE.SRGBColorSpace)) },
+    uLitColour: { value: lit.colours.map((c) => new THREE.Vector3(c[0], c[1], c[2])) },
+    uLitAverage: { value: average },
+    uLitIntensity: { value: lit.intensity },
+    uLitVary: { value: lit.vary },
   });
   const n = w.styles.length;
+  const nc = lit.colours.length;
   shader.vertexShader = patchChunks(shader.vertexShader, [
     ['#include <common>', '#include <common>\nattribute vec4 facade;\nvarying vec4 vFacade;'],
     ['#include <begin_vertex>', '#include <begin_vertex>\nvFacade = facade;'],
@@ -326,10 +335,15 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
       uniform float uWinFrameWidth;
       uniform float uWinFade;
       uniform vec2 uDoor[${n}]; // width, height (m)
-      uniform vec3 uDoorColour[${n}];`],
+      uniform vec3 uDoorColour[${n}];
+      uniform vec3 uLitColour[${nc}];
+      uniform vec3 uLitAverage;
+      uniform float uLitIntensity;
+      uniform float uLitVary;`],
     ['#include <color_fragment>', /* glsl */ `#include <color_fragment>
       // Derivatives outside the branch: they are undefined in divergent control flow.
       float fu = fwidth(vFacade.x) + 1e-4, fv = fwidth(vFacade.y) + 1e-4;
+      vec3 winGlow = vec3(0.0);
       if (vFacade.w > 0.5) {
         float style = floor(vFacade.w / 1000.0);
         float top = vFacade.w - style * 1000.0; // wall height above the floor
@@ -338,7 +352,8 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
         int si = clamp(int(style) - 1, 0, ${n - 1});
         vec4 st = uWinStyle[si];
         float width = uWinWidth[si];
-        float u = vFacade.x, v = vFacade.y, hl = vFacade.z;
+        float seed = floor(vFacade.z / 1000.0); // the building's, for lit windows
+        float u = vFacade.x, v = vFacade.y, hl = vFacade.z - 1000.0 * seed;
         // Columns: as many windows as fit, 0.4 m clear of the corners, centred on the wall.
         float cols = floor((2.0 * hl - 0.8 - width) / st.w) + 1.0;
         float t = u / st.w + (cols - 1.0) * 0.5;
@@ -371,10 +386,23 @@ function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
         f = mix(f, wall * ((width + 2.0 * fr) / st.w) * ((st.z - st.y + 2.0 * fr) / st.x), far);
         diffuseColor.rgb = mix(diffuseColor.rgb, uWinFrame, f);
         diffuseColor.rgb = mix(diffuseColor.rgb, uWinGlass, f > 1e-3 ? min(g / f, 1.0) : 0.0);
+        // Lit windows after dusk: a hash per window (building, wall, storey, column) decides
+        // whether it is lit, its colour and brightness; far away, the wall glows at the average.
+        if (uLights > 0.0) {
+          float hw = fract(sin(dot(vec4(seed, k, storey, hl + top * 7.31), vec4(12.9898, 78.233, 37.719, 4.581))) * 43758.5453);
+          int ci = int(min(fract(hw * 13.17 + 0.31) * ${nc}.0, ${nc - 1}.0));
+          // Brighter near the ceiling light; some windows behind warm curtains.
+          float rise = clamp((fy - st.y) / max(st.z - st.y, 0.1), 0.0, 1.0);
+          vec3 curtain = fract(hw * 3.11) < 0.3 ? vec3(0.95, 0.55, 0.32) : vec3(1.0);
+          vec3 litNear = step(hw, uLitShare) * uLitColour[ci] * curtain * (0.65 + 0.55 * rise)
+            * (1.0 + uLitVary * (2.0 * fract(hw * 7.73) - 1.0));
+          winGlow = mix(litNear, uLitShare * uLitAverage, far) * g * uLitIntensity * uLights;
+        }
         float nearDoor = 1.0 - far; // one door per building is too small to matter far away
         diffuseColor.rgb = mix(diffuseColor.rgb, uWinFrame, doorFrame * nearDoor);
         diffuseColor.rgb = mix(diffuseColor.rgb, uDoorColour[si], door * nearDoor);
-      }`],
+      }
+      totalEmissiveRadiance += winGlow;`],
   ]);
   patchSnow(shader, 0.6, 0.85); // roofs
 }

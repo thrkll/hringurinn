@@ -177,8 +177,9 @@ export interface BuildingMesh {
   colours: Float32Array;
   /**
    * Per vertex, for the window pattern: (u, v, half, w). u is metres along the wall from its middle,
-   * v metres above the floor, half the wall's half length, and w = style * 1000 + wall height,
-   * plus 500 on the wall with the door (the longest). w is 0 on roofs and gable triangles.
+   * v metres above the floor, half = the wall's half length + 1000 × the building's seed (0–31,
+   * which windows are lit at night), and w = style * 1000 + wall height, plus 500 on the wall
+   * with the door (the longest). w is 0 on roofs and gable triangles.
    */
   facade: Float32Array;
   count: number;
@@ -209,7 +210,7 @@ export function buildingGeometry(
   const fac = new Float32Array(tris * 12);
   let t = 0;
   // The wall being emitted (the window pattern); style 0 = none.
-  let fAx = 0, fAz = 0, fDx = 1, fDz = 0, fHalf = 0, fFloor = 0, fW = 0;
+  let fAx = 0, fAz = 0, fDx = 1, fDz = 0, fHalf = 0, fFloor = 0, fW = 0, fSeed = 0;
   let level = 0;
   const ys: number[] = [];
   let wall: number[] = [0, 0, 0];
@@ -222,7 +223,7 @@ export function buildingGeometry(
     const f = (o / 3) * 4;
     fac[f] = (x - fAx) * fDx + (z - fAz) * fDz - fHalf;
     fac[f + 1] = y - fFloor;
-    fac[f + 2] = fHalf;
+    fac[f + 2] = fHalf + 1000 * fSeed;
     fac[f + 3] = fW;
   };
   /** Triangle (a, b, c) facing along n (the winding is flipped if needed: front faces outward). */
@@ -263,6 +264,8 @@ export function buildingGeometry(
     const eave = (lo + hi) / 2 + set.height[i] - roof;
     const style = palette.windows[kindName] ?? 0;
     fFloor = (lo + hi) / 2;
+    // A seed from the footprint's first corner (stable across files and load order).
+    fSeed = (Math.imul(Math.round(set.xs[s] * 10) | 0, 0x27d4eb2d) ^ Math.imul(Math.round(set.zs[s] * 10) | 0, 0x165667b1)) >>> 27;
 
     // Walls: one quad per edge, normal outward (the ring is counter-clockwise seen from above).
     let doorWall = 0, longest = 0;

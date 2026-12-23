@@ -487,6 +487,13 @@ export const config = {
      */
     darkBelow: -13,
     /**
+     * Artificial light (lit windows, street lamps, headlights) fades in as the sun sinks from
+     * lightsOn[1] to lightsOn[0] degrees, and on dull days: `weather` is the least it gets per
+     * weather (cloud, rain and fog darken the day).
+     */
+    lightsOn: [-6, 1] as const,
+    lightsWeather: { clear: 0, cloudy: 0.15, rain: 0.35, fog: 0.4, snow: 0.3 } as Record<string, number>,
+    /**
      * Sun and sky light from clear-sky irradiance (SkyController.clearSky: Kasten–Young air mass,
      * Meinel direct beam, Haurwitz global). At the reference elevation, flat ground gets the total
      * light of config.render (sunIntensity · sin(elevation) + skyLightIntensity), split sun : sky
@@ -715,6 +722,17 @@ export const config = {
       frameColour: [0.94, 0.94, 0.92],
       frame: 0.08,
       fade: 0.45,
+      /**
+       * Lit windows after dusk (config.sky.lightsOn): the share of windows lit at each solar hour
+       * (0–23, interpolated), each picking one of the lamp colours (linear RGB) by its hash, at
+       * `intensity` with a ±`vary` brightness spread. Far away, walls glow at the average.
+       */
+      lit: {
+        share: [0.16, 0.1, 0.07, 0.06, 0.06, 0.09, 0.22, 0.34, 0.3, 0.2, 0.16, 0.15, 0.15, 0.15, 0.16, 0.2, 0.3, 0.42, 0.52, 0.58, 0.6, 0.55, 0.42, 0.26],
+        colours: [[1.0, 0.62, 0.3], [1.0, 0.74, 0.45], [0.95, 0.86, 0.7], [0.62, 0.72, 1.0]],
+        intensity: 1.15,
+        vary: 0.35,
+      },
     },
   },
 
