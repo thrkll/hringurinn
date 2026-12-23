@@ -548,6 +548,26 @@ export const config = {
         apartments: [[0.35, 0.36, 0.37], [0.28, 0.29, 0.3]],
         church: [[0.62, 0.16, 0.14]],
       } as Record<string, number[][]>,
+      /** Window style per kind: an index into `windows` below, from 1 (greenhouses: none). */
+      windows: { house: 1, cabin: 1, apartments: 2, farm: 3, industrial: 3, church: 4 } as Record<string, number>,
+    },
+    /**
+     * Window styles (shader pattern, no texture): storey height, sill and head height in the
+     * storey, spacing and width (m). The pattern fades to an average tone where windows get
+     * smaller than about `fade` metres per pixel.
+     */
+    windows: {
+      styles: [
+        [2.8, 0.9, 2.1, 3.2, 1.3], // house, cabin
+        [2.9, 0.8, 2.2, 2.6, 1.5], // apartments
+        [4.0, 1.6, 2.4, 6.0, 1.6], // farm and industrial: one row, far apart
+        [6.0, 1.4, 4.6, 3.5, 1.0], // church: tall and narrow
+      ],
+      /** Glass and frame colours (sRGB); frame width (m) around the glass. */
+      glass: [0.26, 0.32, 0.38],
+      frameColour: [0.94, 0.94, 0.92],
+      frame: 0.08,
+      fade: 0.45,
     },
   },
 

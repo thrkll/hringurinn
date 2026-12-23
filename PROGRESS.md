@@ -266,8 +266,8 @@ Decisions: flat floor at the mean corner height (not terraced); heights are esti
 buildings (OSM rarely has them here); gable only on four-cornered footprints.
 
 Known issues: town streets in Hveragerði are missing (Vegagerðin's data has state roads only;
-OSM streets could fill this later); no windows or doors (flat colours); some OSM footprints of
-complex buildings are approximate.
+OSM streets could fill this later); no doors (windows were added after the report, see Task 9);
+some OSM footprints of complex buildings are approximate.
 
 ## Task 7: car health (done)
 
@@ -413,6 +413,18 @@ then one physics step. A 3 s timeout keeps a driver quirk from blocking the star
 spawn maximum fell from 67–84 ms to 50 ms; the first second of driving had been 184 + 100 + 83 ms.
 Time to driving is still 1.3 s. Checks pass: test, smoke, ground test, check-cars, the route, and
 a clean console.
+
+**Windows on buildings, after the report.** Windows are a shader pattern on the walls, with no
+texture and no extra triangles:
+- framed rows per storey, centred on each wall;
+- a style per building kind: houses, apartment blocks, a sparse row on farm and industrial
+  buildings, tall narrow windows on churches, none on greenhouses;
+- the pattern fades to its average tone with distance, so it doesn't shimmer.
+
+Each wall vertex carries a small `facade` attribute (4 floats), and a unit test checks it. GPU time
+in Hveragerði is unchanged within the timer's noise (2.3–2.7 ms with and without windows).
+The route and buildings-check pass, and the console is clean.
+Image: `docs/screenshots/windows-before-after.jpg`.
 
 **Regression checks** (all pass, console clean): `npm test` (59), typecheck, smoke,
 `radio-check` (7 live stations), `radio-check --offline`, `water-check`; earlier tonight

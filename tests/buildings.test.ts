@@ -59,6 +59,26 @@ test('geometry: closed walls from below the ground to the eaves, a gable ridge, 
   }
 });
 
+test('window pattern data: wall vertices know their place on the wall, roofs have none', () => {
+  const set = new BuildingSet(file, 256);
+  const mesh = buildingGeometry(set, [0, 1], () => 50, () => 0, config.buildings.palette, 0, 0)!;
+  const f = mesh.facade, p = mesh.positions, n = mesh.normals;
+  assert.equal(f.length, (mesh.count / 3) * 12);
+  const style = config.buildings.palette.windows.house;
+  for (let v = 0; v < mesh.count; v++) {
+    const wallVertex = n[v * 3 + 1] === 0;
+    const w = f[v * 4 + 3];
+    if (!wallVertex) { assert.equal(w, 0, `roof vertex ${v} has no windows`); continue; }
+    if (w === 0) continue; // a gable triangle
+    const half = f[v * 4 + 2];
+    assert.ok(Math.abs(Math.abs(f[v * 4]) - half) < 1e-4, `wall vertex ${v} sits at a wall end (u = ±half)`);
+    assert.ok(Math.abs(f[v * 4 + 1] - (p[v * 3 + 1] - 50)) < 1e-4, `v is the height above the floor`);
+  }
+  // The house's first wall (6 m long, eaves 4.5 m above the floor): half length, style and wall height.
+  assert.ok(Math.abs(f[2] - 3) < 1e-4);
+  assert.ok(Math.abs(f[3] - (style * 1000 + 4.5)) < 1e-4);
+});
+
 test('geometry waits for the ground', () => {
   const set = new BuildingSet(file, 256);
   assert.equal(buildingGeometry(set, [0], () => null, () => 0, config.buildings.palette, 0, 0), null);

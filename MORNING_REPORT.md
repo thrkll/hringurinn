@@ -37,7 +37,8 @@ with the dev server running: `npm run smoke`, `npm run test:ground` / `test:rock
 
 Screenshots: [before/after](docs/screenshots/final-before-after.jpg),
 [time and weather](docs/screenshots/task8b-sky.jpg), [wading](docs/screenshots/task8b-wading.jpg),
-[place name](docs/screenshots/task8b-place.jpg), [minimap](docs/screenshots/task8b-map.jpg).
+[place name](docs/screenshots/task8b-place.jpg), [minimap](docs/screenshots/task8b-map.jpg),
+[windows](docs/screenshots/windows-before-after.jpg).
 
 ## Decisions you may disagree with
 
@@ -62,7 +63,7 @@ Screenshots: [before/after](docs/screenshots/final-before-after.jpg),
 
 - Low cars stall on moss hummocks and rough lava (partly by design; B returns you to the road).
   Hveragerði's town streets are missing because Vegagerðin has state roads only.
-- Buildings have no windows. All petrol and diesel cars share one gearbox sound. Approach and
+- Buildings have windows (added this morning) but no doors. All petrol and diesel cars share one gearbox sound. Approach and
   departure angles are only partly modelled. Detail level 5d is not done. There are no touch
   controls.
 - Not tested: a real integrated laptop GPU, Firefox and Safari, a phone, a gamepad, actually

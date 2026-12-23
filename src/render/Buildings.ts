@@ -14,7 +14,7 @@ import type { GeoReference } from '../geo/GeoReference.ts';
 import type { HeightSampler } from '../terrain/HeightSampler.ts';
 import type { TileIndex } from '../terrain/manifest.ts';
 import { BuildingSet, buildingGeometry, type BuildingFile } from '../terrain/buildings.ts';
-import type { Atmosphere } from './Atmosphere.ts';
+import { patchChunks, type Atmosphere } from './Atmosphere.ts';
 
 interface Cell {
   key: number;
@@ -48,7 +48,10 @@ export class Buildings {
     this.sampler = sampler;
     this.group.name = 'buildings';
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.material.onBeforeCompile = (shader) => atmosphere.patchShader(shader);
+    this.material.onBeforeCompile = (shader) => {
+      atmosphere.patchShader(shader);
+      patchWindows(shader);
+    };
     // Floating origin: move the cell meshes (their colliders are moved by PhysicsWorld).
     geo.onShift((dx, dz) => {
       for (const c of this.cells.values()) {
@@ -167,6 +170,7 @@ export class Buildings {
       colours[k] = tmp.r; colours[k + 1] = tmp.g; colours[k + 2] = tmp.b;
     }
     g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    g.setAttribute('facade', new THREE.BufferAttribute(mesh.facade.slice(), 4));
     g.computeBoundingSphere();
     this.removeCollider(c);
     if (c.mesh) {
@@ -207,4 +211,69 @@ export class Buildings {
     if (c.collider && this.physics) this.physics.world.removeCollider(c.collider, false);
     c.collider = null;
   }
+}
+
+/**
+ * Windows drawn by the building shader from the `facade` attribute (src/terrain/buildings.ts): rows
+ * per storey, centred on each wall, antialiased with screen-space derivatives, and blended into
+ * their average tone where they get too small to draw (no shimmer far away). No texture.
+ */
+function patchWindows(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  const w = config.buildings.windows;
+  const glass = new THREE.Color().setRGB(w.glass[0], w.glass[1], w.glass[2], THREE.SRGBColorSpace);
+  const frame = new THREE.Color().setRGB(w.frameColour[0], w.frameColour[1], w.frameColour[2], THREE.SRGBColorSpace);
+  Object.assign(shader.uniforms, {
+    uWinStyle: { value: w.styles.map((st) => new THREE.Vector4(st[0], st[1], st[2], st[3])) },
+    uWinWidth: { value: w.styles.map((st) => st[4]) },
+    uWinGlass: { value: glass },
+    uWinFrame: { value: frame },
+    uWinFrameWidth: { value: w.frame },
+    uWinFade: { value: w.fade },
+  });
+  const n = w.styles.length;
+  shader.vertexShader = patchChunks(shader.vertexShader, [
+    ['#include <common>', '#include <common>\nattribute vec4 facade;\nvarying vec4 vFacade;'],
+    ['#include <begin_vertex>', '#include <begin_vertex>\nvFacade = facade;'],
+  ]);
+  shader.fragmentShader = patchChunks(shader.fragmentShader, [
+    ['#include <common>', `#include <common>
+      varying vec4 vFacade;
+      uniform vec4 uWinStyle[${n}]; // storey, sill, head, spacing (m)
+      uniform float uWinWidth[${n}];
+      uniform vec3 uWinGlass;
+      uniform vec3 uWinFrame;
+      uniform float uWinFrameWidth;
+      uniform float uWinFade;`],
+    ['#include <color_fragment>', /* glsl */ `#include <color_fragment>
+      if (vFacade.w > 0.5) {
+        float style = floor(vFacade.w / 1000.0);
+        float top = vFacade.w - style * 1000.0; // wall height above the floor
+        int si = clamp(int(style) - 1, 0, ${n - 1});
+        vec4 st = uWinStyle[si];
+        float width = uWinWidth[si];
+        float u = vFacade.x, v = vFacade.y, hl = vFacade.z;
+        // Columns: as many windows as fit, 0.4 m clear of the corners, centred on the wall.
+        float cols = floor((2.0 * hl - 0.8 - width) / st.w) + 1.0;
+        float t = u / st.w + (cols - 1.0) * 0.5;
+        float k = clamp(floor(t + 0.5), 0.0, max(cols - 1.0, 0.0));
+        float du = abs(t - k) * st.w;
+        // Rows: one per storey whose window head stays 0.25 m under the eaves.
+        float storey = floor(v / st.x);
+        float fy = v - storey * st.x;
+        float fu = fwidth(u) + 1e-4, fv = fwidth(v) + 1e-4, fr = uWinFrameWidth;
+        float here = step(0.0, v) * step(storey * st.x + st.z, top - 0.25) * step(0.5, cols);
+        float g = (1.0 - smoothstep(width * 0.5 - fu, width * 0.5 + fu, du))
+          * smoothstep(st.y - fv, st.y + fv, fy) * (1.0 - smoothstep(st.z - fv, st.z + fv, fy)) * here;
+        float f = (1.0 - smoothstep(width * 0.5 + fr - fu, width * 0.5 + fr + fu, du))
+          * smoothstep(st.y - fr - fv, st.y - fr + fv, fy) * (1.0 - smoothstep(st.z + fr - fv, st.z + fr + fv, fy)) * here;
+        // Far away: the average share of frame and glass on the walls that have windows.
+        float rows = floor((top - 0.25 - st.z) / st.x) + 1.0;
+        float wall = step(0.5, cols) * step(0.5, rows) * step(0.0, v) * step(v, rows * st.x);
+        float far = smoothstep(uWinFade * 0.4, uWinFade, max(fu, fv));
+        g = mix(g, wall * (width / st.w) * ((st.z - st.y) / st.x), far);
+        f = mix(f, wall * ((width + 2.0 * fr) / st.w) * ((st.z - st.y + 2.0 * fr) / st.x), far);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uWinFrame, f);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uWinGlass, f > 1e-3 ? min(g / f, 1.0) : 0.0);
+      }`],
+  ]);
 }

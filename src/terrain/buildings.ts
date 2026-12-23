@@ -111,6 +111,8 @@ export function cellKey(cx: number, cz: number): number {
 export interface BuildingPalette {
   walls: Record<string, number[][]>;
   roofs: Record<string, number[][]>;
+  /** Window style per kind (1-based index into the renderer's styles; 0 or missing: none). */
+  windows: Record<string, number>;
 }
 
 export interface BuildingMesh {
@@ -119,6 +121,12 @@ export interface BuildingMesh {
   normals: Float32Array;
   /** Linear-ish colours as given by the palette (sRGB values; the renderer converts). */
   colours: Float32Array;
+  /**
+   * Per vertex, for the window pattern: (u, v, half, w). u is metres along the wall from its middle,
+   * v metres above the floor, half the wall's half length, and w = style * 1000 + wall height
+   * (0 on roofs and gable triangles: no windows).
+   */
+  facade: Float32Array;
   count: number;
   /** Coarsest terrain level used for the ground heights (0 = finest). */
   level: number;
@@ -144,7 +152,10 @@ export function buildingGeometry(
   const pos = new Float32Array(tris * 9);
   const nor = new Float32Array(tris * 9);
   const col = new Float32Array(tris * 9);
+  const fac = new Float32Array(tris * 12);
   let t = 0;
+  // The wall being emitted (the window pattern); style 0 = none.
+  let fAx = 0, fAz = 0, fDx = 1, fDz = 0, fHalf = 0, fFloor = 0, fW = 0;
   let level = 0;
   const ys: number[] = [];
   let wall: number[] = [0, 0, 0];
@@ -154,6 +165,11 @@ export function buildingGeometry(
     pos[o] = x - originX; pos[o + 1] = y; pos[o + 2] = z - originZ;
     nor[o] = nx; nor[o + 1] = ny; nor[o + 2] = nz;
     col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2];
+    const f = (o / 3) * 4;
+    fac[f] = (x - fAx) * fDx + (z - fAz) * fDz - fHalf;
+    fac[f + 1] = y - fFloor;
+    fac[f + 2] = fHalf;
+    fac[f + 3] = fW;
   };
   /** Triangle (a, b, c) facing along n (the winding is flipped if needed: front faces outward). */
   const tri = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number,
@@ -191,6 +207,8 @@ export function buildingGeometry(
     const base = lo - SINK;
     // Floor halfway between the low and high corners: on a slope the uphill side is partly buried.
     const eave = (lo + hi) / 2 + set.height[i] - roof;
+    const style = palette.windows[kindName] ?? 0;
+    fFloor = (lo + hi) / 2;
 
     // Walls: one quad per edge, normal outward (the ring is counter-clockwise seen from above).
     for (let k = 0; k < n; k++) {
@@ -199,10 +217,13 @@ export function buildingGeometry(
       const dx = bx - ax, dz = bz - az;
       const len = Math.hypot(dx, dz) || 1;
       const nx = -dz / len, nz = dx / len;
+      fAx = ax; fAz = az; fDx = dx / len; fDz = dz / len; fHalf = len / 2;
+      fW = style > 0 ? style * 1000 + (eave - fFloor) : 0;
       tri(ax, base, az, bx, base, bz, bx, eave, bz, nx, 0, nz, wall);
       tri(ax, base, az, bx, eave, bz, ax, eave, az, nx, 0, nz, wall);
     }
 
+    fW = 0; // roofs and gable triangles: no windows
     if (roof > 0) {
       // Gable: the ridge joins the middles of the two short sides.
       const p = (k: number) => s + (k % 4);
@@ -243,7 +264,10 @@ export function buildingGeometry(
       }
     }
   }
-  return { positions: pos.subarray(0, t * 9), normals: nor.subarray(0, t * 9), colours: col.subarray(0, t * 9), count: t * 3, level };
+  return {
+    positions: pos.subarray(0, t * 9), normals: nor.subarray(0, t * 9), colours: col.subarray(0, t * 9),
+    facade: fac.subarray(0, t * 12), count: t * 3, level,
+  };
 }
 
 function pick(list: number[][], i: number, salt: number): number[] {
