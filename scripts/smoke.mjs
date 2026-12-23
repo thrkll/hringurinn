@@ -21,6 +21,7 @@ const url = (() => {
   const u = new URL(opt('url', 'http://localhost:5173/'));
   if (!u.searchParams.has('menu')) u.searchParams.set('menu', '0');
   if (!u.searchParams.has('quality')) u.searchParams.set('quality', 'high');
+  if (!u.searchParams.has('time')) u.searchParams.set('time', '16'); // repeatable light (the default follows the real clock)
   return u.href;
 })();
 const seconds = Number(opt('seconds', 16));

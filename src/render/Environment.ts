@@ -26,6 +26,9 @@ export class Environment {
   private water: THREE.Mesh | null = null;
   readonly gpuTimer: GpuTimer;
 
+  readonly sun: THREE.DirectionalLight;
+  readonly hemi: THREE.HemisphereLight;
+
   constructor(canvas: HTMLCanvasElement) {
     const r = config.render;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: r.antialias, powerPreference: 'high-performance' });
@@ -39,10 +42,11 @@ export class Environment {
     const h = r.atmosphere.haze;
     this.scene.background = new THREE.Color().setRGB(h[0], h[1], h[2], THREE.SRGBColorSpace);
 
-    const sun = new THREE.DirectionalLight(r.sunColor, r.sunIntensity);
-    sun.position.set(...r.sunDirection);
-    this.scene.add(sun); // directional light target defaults to the origin: direction is fixed
-    this.scene.add(new THREE.HemisphereLight(r.skyLightColor, r.groundLightColor, r.skyLightIntensity));
+    this.sun = new THREE.DirectionalLight(r.sunColor, r.sunIntensity);
+    this.sun.position.set(...r.sunDirection);
+    this.scene.add(this.sun); // the target stays at the origin: position is the direction (SkyController)
+    this.hemi = new THREE.HemisphereLight(r.skyLightColor, r.groundLightColor, r.skyLightIntensity);
+    this.scene.add(this.hemi);
 
     this.terrainMaterial = createTerrainMaterial(this.atmosphere, this.renderer);
     this.scene.add(this.atmosphere.sky);

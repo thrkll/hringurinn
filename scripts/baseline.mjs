@@ -18,7 +18,7 @@ const label = opt('label', 'run');
 const car = opt('car', 'polo');
 const url = (() => {
   const u = new URL(opt('url', 'http://localhost:4173/'));
-  for (const [k, v] of [['menu', '0'], ['quality', opt('quality', 'high')], ['region', 'hengill'], ['mute', '1']]) if (!u.searchParams.has(k)) u.searchParams.set(k, v);
+  for (const [k, v] of [['menu', '0'], ['quality', opt('quality', 'high')], ['region', 'hengill'], ['mute', '1'], ['time', '16'], ['weather', 'clear']]) if (!u.searchParams.has(k)) u.searchParams.set(k, v);
   return u.href;
 })();
 const out = 'test-results';

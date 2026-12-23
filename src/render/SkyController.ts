@@ -1,0 +1,218 @@
+/**
+ * Time of day and weather (task 8b): the sun follows its real path for the region's latitude and
+ * longitude on a summer day (config.sky.dayOfYear), the light and haze blend between day, golden
+ * hour and twilight, and the weather dims the sun, thickens the haze and adds rain or snow (one
+ * point cloud that wraps around the camera, animated in the vertex shader: no per-frame CPU work).
+ *
+ * "Auto" time is the real solar time at the region (UTC + longitude / 15): in Iceland, a player at
+ * 23:00 gets the low midnight-sun light. Northern lights are left out on purpose: the summer
+ * palette has no dark nights for them.
+ */
+import * as THREE from 'three';
+import { config } from '../config.ts';
+import type { Environment } from './Environment.ts';
+
+export type Weather = 'clear' | 'cloudy' | 'fog' | 'rain' | 'snow';
+export const weathers: Weather[] = ['clear', 'cloudy', 'fog', 'rain', 'snow'];
+
+const DEG = Math.PI / 180;
+
+/** Direction towards the sun in scene axes (+x east, +y up, +z south) for a solar hour; returns the elevation (degrees). */
+export function sunDirection(solarHour: number, latDeg: number, dayOfYear: number, out: { x: number; y: number; z: number }): number {
+  const decl = -23.44 * DEG * Math.cos(((2 * Math.PI) / 365) * (dayOfYear + 10));
+  const lat = latDeg * DEG;
+  const h = (solarHour - 12) * 15 * DEG;
+  const sinE = Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(h);
+  const e = Math.asin(Math.max(-1, Math.min(1, sinE)));
+  // Azimuth clockwise from north.
+  const a = Math.atan2(Math.sin(h), Math.cos(h) * Math.sin(lat) - Math.tan(decl) * Math.cos(lat)) + Math.PI;
+  out.x = Math.sin(a) * Math.cos(e);
+  out.y = Math.sin(e);
+  out.z = -Math.cos(a) * Math.cos(e);
+  return e / DEG;
+}
+
+type Rgb = readonly number[];
+const mix3 = (a: Rgb, b: Rgb, t: number, out: number[]): number[] => {
+  for (let i = 0; i < 3; i++) out[i] = a[i] + (b[i] - a[i]) * t;
+  return out;
+};
+const smooth = (e0: number, e1: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+const precipitationVertex = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uCam;
+  uniform float uBox;
+  uniform float uFall;
+  uniform vec2 uWind;
+  uniform float uSize;
+  uniform float uScale;
+  varying float vFade;
+  void main() {
+    vec3 p = position * uBox + vec3(uWind.x * uTime, -uFall * uTime, uWind.y * uTime);
+    // Wrap into a box centred on the camera (works across floating-origin shifts too).
+    p = mod(p - uCam + 0.5 * uBox, uBox) + uCam - 0.5 * uBox;
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    vFade = 1.0 - smoothstep(0.3 * uBox, 0.5 * uBox, length(p - uCam));
+    gl_PointSize = uSize * uScale / max(-mv.z, 0.5);
+    gl_Position = projectionMatrix * mv;
+  }`;
+
+const precipitationFragment = /* glsl */ `
+  uniform float uStreak;
+  uniform vec3 uColour;
+  uniform float uOpacity;
+  varying float vFade;
+  void main() {
+    vec2 c = gl_PointCoord - 0.5;
+    // Rain: a thin vertical streak; snow: a soft dot.
+    float a = uStreak > 0.5
+      ? (1.0 - smoothstep(0.03, 0.07, abs(c.x))) * (1.0 - smoothstep(0.35, 0.5, abs(c.y)))
+      : 1.0 - smoothstep(0.2, 0.5, length(c));
+    a *= uOpacity * vFade;
+    if (a < 0.01) discard;
+    gl_FragColor = vec4(uColour, a);
+  }`;
+
+export class SkyController {
+  private readonly env: Environment;
+  private readonly sun: THREE.DirectionalLight;
+  private readonly hemi: THREE.HemisphereLight;
+  private readonly skyUniforms: Record<string, THREE.IUniform>;
+  private readonly lat: number;
+  private readonly lon: number;
+  private readonly dir = new THREE.Vector3();
+  private readonly tmp = [0, 0, 0];
+  private readonly tmp2 = [0, 0, 0];
+  private readonly precipitation: THREE.Points;
+  private readonly precipitationMaterial: THREE.ShaderMaterial;
+  private time = 0;
+  private updateTimer = 0;
+  /** 'auto' (real solar time) or a fixed solar hour. */
+  private hourSetting: 'auto' | number = 'auto';
+  weather: Weather = 'clear';
+  /** Grip multiplier for the weather (wet or snowy ground). */
+  grip = 1;
+  /** Sun elevation in degrees (for the HUD and tests). */
+  elevation = 0;
+
+  constructor(env: Environment, lonDeg: number, latDeg: number) {
+    this.env = env;
+    this.sun = env.sun;
+    this.hemi = env.hemi;
+    this.skyUniforms = (env.atmosphere.sky.material as THREE.ShaderMaterial).uniforms;
+    this.lat = latDeg;
+    this.lon = lonDeg;
+    const n = config.sky.precipitation.count;
+    const seeds = new Float32Array(n * 3);
+    let s = 7;
+    for (let i = 0; i < seeds.length; i++) {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      seeds[i] = s / 4294967296;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(seeds, 3));
+    this.precipitationMaterial = new THREE.ShaderMaterial({
+      vertexShader: precipitationVertex,
+      fragmentShader: precipitationFragment,
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uBox: { value: config.sky.precipitation.box },
+        uFall: { value: 8 }, uWind: { value: new THREE.Vector2() }, uSize: { value: 0.6 }, uScale: { value: 600 },
+        uStreak: { value: 1 }, uColour: { value: new THREE.Color(1, 1, 1) }, uOpacity: { value: 0.5 },
+      },
+    });
+    this.precipitation = new THREE.Points(g, this.precipitationMaterial);
+    this.precipitation.frustumCulled = false;
+    this.precipitation.visible = false;
+    this.precipitation.name = 'precipitation';
+    env.scene.add(this.precipitation);
+  }
+
+  /** Time of day ('auto' or a solar hour 0–24) and weather; applied at once. */
+  set(hour: 'auto' | number, weather: Weather): void {
+    this.hourSetting = hour;
+    this.weather = weather;
+    const p = config.sky.precipitation;
+    const m = this.precipitationMaterial.uniforms;
+    const rain = weather === 'rain';
+    const snow = weather === 'snow';
+    this.precipitation.visible = rain || snow;
+    m.uFall.value = rain ? p.rainFall : p.snowFall;
+    m.uSize.value = rain ? p.rainLength : p.snowSize;
+    m.uStreak.value = rain ? 1 : 0;
+    m.uOpacity.value = rain ? p.rainOpacity : p.snowOpacity;
+    (m.uWind.value as THREE.Vector2).set(rain ? 1.5 : 1.2, rain ? 0.6 : 0.4);
+    this.grip = config.sky.grip[weather];
+    this.apply();
+  }
+
+  /** The solar hour now: the setting, or the real solar time at the region. */
+  solarHour(): number {
+    if (this.hourSetting !== 'auto') return this.hourSetting;
+    const d = new Date();
+    const utc = d.getUTCHours() + d.getUTCMinutes() / 60;
+    return (((utc + this.lon / 15) % 24) + 24) % 24;
+  }
+
+  update(dt: number, camera: THREE.PerspectiveCamera, viewportHeight: number): void {
+    this.time += dt;
+    if (this.precipitation.visible) {
+      const m = this.precipitationMaterial.uniforms;
+      m.uTime.value = this.time;
+      (m.uCam.value as THREE.Vector3).copy(camera.position);
+      m.uScale.value = viewportHeight / (2 * Math.tan((camera.fov * DEG) / 2));
+    }
+    // Real time moves slowly: re-apply the light once a minute.
+    if (this.hourSetting === 'auto' && (this.updateTimer += dt) > 60) {
+      this.updateTimer = 0;
+      this.apply();
+    }
+  }
+
+  private apply(): void {
+    const c = config.sky;
+    const a = config.render.atmosphere;
+    const e = (this.elevation = sunDirection(this.solarHour(), this.lat, c.dayOfYear, this.dir));
+    // Day ← golden hour ← twilight, by sun elevation.
+    const day = smooth(c.goldenBelow, c.dayAbove, e);
+    const lit = smooth(c.nightBelow, c.goldenBelow, e);
+    const w = c.weather[this.weather];
+    const tw = c.twilight;
+    const gd = c.golden;
+    const blend = (dayC: Rgb, goldC: Rgb, nightC: Rgb, out: number[]): number[] => {
+      mix3(nightC, goldC, lit, this.tmp2);
+      return mix3(this.tmp2, dayC, day, out);
+    };
+    // A sun below the horizon still lights the sky; the light comes from slightly above it.
+    this.sun.position.set(this.dir.x, Math.max(this.dir.y, 0.05), this.dir.z);
+    (this.env.atmosphere.uniforms.uSunDir.value as THREE.Vector3).set(this.dir.x, this.dir.y, this.dir.z).normalize();
+    const sunRgb = blend(c.sunColour, gd.sunColour, tw.sunColour, this.tmp);
+    this.sun.color.setRGB(sunRgb[0], sunRgb[1], sunRgb[2], THREE.SRGBColorSpace);
+    // The palette was tuned for a sun about 25° high: a higher sun is dimmed so that flat ground
+    // keeps that brightness (slopes facing the sun still light up).
+    const high = Math.min(1, Math.max(c.highSunFloor, c.highSunSin / Math.max(0.01, Math.sin(e * DEG))));
+    this.sun.intensity = config.render.sunIntensity * (lit * (gd.sunIntensity + (1 - gd.sunIntensity) * day)) * w.sun * high;
+    this.hemi.intensity = config.render.skyLightIntensity * (tw.skyLight + (1 - tw.skyLight) * lit) * w.skyLight;
+    const haze = blend(a.haze, gd.haze, tw.haze, this.tmp);
+    mix3(haze, w.haze, w.hazeMix * (0.4 + 0.6 * lit), haze);
+    (this.env.atmosphere.uniforms.uHaze.value as THREE.Vector3).set(haze[0], haze[1], haze[2]);
+    this.env.scene.background = (this.env.scene.background as THREE.Color).setRGB(haze[0], haze[1], haze[2], THREE.SRGBColorSpace);
+    const sunHaze = blend(a.sunHaze, gd.sunHaze, tw.sunHaze, this.tmp);
+    mix3(sunHaze, w.haze, w.hazeMix, sunHaze);
+    (this.env.atmosphere.uniforms.uSunHaze.value as THREE.Vector3).set(sunHaze[0], sunHaze[1], sunHaze[2]);
+    const zenith = blend(a.zenith, gd.zenith, tw.zenith, this.tmp);
+    mix3(zenith, w.haze, w.hazeMix * 0.85, zenith);
+    (this.skyUniforms.uZenith.value as THREE.Vector3).set(zenith[0], zenith[1], zenith[2]);
+    const disc = blend(a.sunDisc, gd.sunDisc, tw.sunDisc, this.tmp);
+    (this.skyUniforms.uSunColour.value as THREE.Vector3).set(disc[0] * w.sunDisc, disc[1] * w.sunDisc, disc[2] * w.sunDisc);
+    this.env.atmosphere.uniforms.uHazeDensity.value = a.density * w.density;
+    const pc = this.precipitationMaterial.uniforms.uColour.value as THREE.Color;
+    const bright = 0.55 + 0.45 * lit;
+    pc.setRGB(bright, bright, bright * 1.03);
+  }
+}

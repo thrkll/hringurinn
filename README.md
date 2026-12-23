@@ -32,6 +32,9 @@ is to make the whole of Iceland explorable, including the seabed.
   fade in as you arrive (Hveragerði, Hengill 805 m, Reykjadalur …) and a discovered list kept in
   the browser. The game remembers where you were and starts there next time (`?resume=0` to
   start at the spawn point).
+- Time of day (T) and weather (Y): the real summer sun path for the region, low golden light in
+  the evening and bright midnight-sun twilight; cloud, fog, rain and snow. Wet and snowy ground
+  has less grip. "Real time" (the default) follows the solar clock at the region.
 - Radio (R): live Icelandic stations (RÚV Rás 1, Rás 2, Rondó; Bylgjan, Létt Bylgjan, FM957,
   X977), played straight from the broadcasters' own public streams, plus a generative ambient station.
 - Terrain is streamed from an LOD tile pyramid. A quadtree picks the tile levels (10–160 m
@@ -97,6 +100,8 @@ in step with it.
 | Mouse / wheel | Click Drive or the view once to look around freely. Scroll to zoom. Drag if pointer lock is unavailable. |
 | V | Next camera: chase, hood, drone |
 | M | Map on/off |
+| T | Time of day: next |
+| Y | Weather: next (clear, cloudy, fog, rain, snow) |
 | P | Photo mode (hides the HUD); K or Enter saves a PNG |
 | C | Toggle the free camera (drag to pan, right-drag to rotate, wheel to zoom) |
 | F3 or ` | Developer overlay |

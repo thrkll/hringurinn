@@ -30,6 +30,8 @@ import { AutoQuality, type SettingsStore } from '../ui/settings.ts';
 import { SurfaceModel } from '../vehicle/Surfaces.ts';
 import { WaterModel } from '../vehicle/Water.ts';
 import { Minimap } from '../ui/Minimap.ts';
+import { SkyController, type Weather, weathers } from '../render/SkyController.ts';
+import { TIME_CHOICES, WEATHER_CHOICES } from '../ui/Menu.ts';
 import { PlaceGuide } from '../ui/PlaceGuide.ts';
 import { VehiclePhysics, type DriveInput } from '../vehicle/VehiclePhysics.ts';
 import { VehicleView } from '../vehicle/VehicleView.ts';
@@ -99,6 +101,8 @@ export class App {
     if (this.vehicle && (h1 === this.chassis || h2 === this.chassis)) this.health.contact(force, config.physics.timestep, this.vehicle.massKg);
   };
   private underwater = 0;
+  /** Time of day and weather. */
+  private readonly sky: SkyController;
   // Finding your way: place names, discoveries and the minimap.
   private readonly places: PlaceGuide;
   private readonly minimap: Minimap;
@@ -149,6 +153,8 @@ export class App {
     this.env.scene.add(this.terrain.group);
     if (m.elevation.min <= m.seaLevel) this.env.addWater(m.seaLevel);
     this.hud = new Hud(m);
+    const [w, s, e, n] = m.grid.boundsLonLat;
+    this.sky = new SkyController(this.env, (w + e) / 2, (s + n) / 2);
     this.menu = menu;
     this.settings = settings;
     menu.setCredits(m);
@@ -353,6 +359,7 @@ export class App {
     this.updateAutoQuality(dt);
     this.updateHud(dt);
     this.updateMap(dt);
+    this.sky.update(dt, this.env.camera, this.env.renderer.domElement.height);
     this.input.endFrame();
     this.perf.endCpu();
   }
@@ -496,7 +503,7 @@ export class App {
     // The bow wave: drag grows with the square of the speed through the water.
     const v = vehicle.forwardSpeed / w.bowWaveSpeed;
     const extraResist = w.resistAtWading * share * (1 + v * v);
-    const gripFactor = 1 - (1 - w.gripAtWading) * Math.min(1, share);
+    const gripFactor = (1 - (1 - w.gripAtWading) * Math.min(1, share)) * this.sky.grip;
     for (let i = 0; i < vehicle.wheelCount; i++) {
       const surface = this.wheelSurface[i];
       this.wheelGrip[i] += (s.grip[surface] * gripFactor - this.wheelGrip[i]) * k;
@@ -698,6 +705,8 @@ export class App {
       this.chase.input.enabled = !this.free.enabled;
     }
     // Driving cameras (V), photo mode (P; K or Enter saves a PNG).
+    if (i.wasPressed('KeyT')) this.cycleWorld('timeOfDay', TIME_CHOICES);
+    if (i.wasPressed('KeyY')) this.cycleWorld('weather', WEATHER_CHOICES);
     if (i.wasPressed('KeyM')) {
       this.settings.set('showMap', !this.settings.values.showMap);
       this.minimap.setVisible(this.settings.values.showMap);
@@ -763,6 +772,9 @@ export class App {
     this.hud.units = v.units;
     document.body.classList.toggle('hud-off', !v.showHud);
     this.minimap?.setVisible(v.showMap); // undefined during the constructor's first call
+    const time = config.sky.timeParam ?? v.timeOfDay;
+    const weather = (config.sky.weatherParam ?? v.weather) as Weather;
+    this.sky.set(time === 'auto' ? 'auto' : Number(time), weathers.includes(weather) ? weather : 'clear');
     this.menu.refresh();
   }
 
@@ -778,6 +790,17 @@ export class App {
   }
 
   // ---- HUD ---------------------------------------------------------------------------------
+
+  /** T and Y: the next time of day or weather, saved like any setting. */
+  private cycleWorld(key: 'timeOfDay' | 'weather', choices: [string, string][]): void {
+    const now = choices.findIndex(([v]) => v === this.settings.values[key]);
+    const [value, label] = choices[(now + 1) % choices.length];
+    this.settings.set(key, value);
+    config.sky.timeParam = null; // a choice made in the game beats the URL parameter from now on
+    config.sky.weatherParam = null;
+    this.applySettings();
+    this.hud.notice(key === 'weather' ? `Weather: ${label}` : `Time of day: ${label}`, 2);
+  }
 
   /** The saved position for this region, if any (projected coordinates). */
   private static loadSave(): { x: number; y: number; heading: number } | null {

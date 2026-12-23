@@ -394,6 +394,50 @@ export const config = {
     interval: 5,
   },
 
+  /**
+   * Time of day and weather (src/render/SkyController.ts). The day colours are config.render's;
+   * golden hour and twilight colours below. Elevations in degrees. ?time=<solar hour> and
+   * ?weather=<name> override the settings (the browser scripts use them for repeatable light).
+   */
+  sky: {
+    /** Day of the year for the sun's path: 172 = midsummer, to match the summer palette. */
+    dayOfYear: 172,
+    dayAbove: 18,
+    /** Above the elevation whose sine is highSunSin the sun is dimmed, to no less than highSunFloor. */
+    highSunSin: 0.5,
+    highSunFloor: 0.66,
+    goldenBelow: 4,
+    nightBelow: -5,
+    sunColour: [1.0, 0.94, 0.85],
+    golden: {
+      sunColour: [1.0, 0.72, 0.45], sunIntensity: 0.75,
+      haze: [0.8, 0.76, 0.74], sunHaze: [1.0, 0.72, 0.48], zenith: [0.3, 0.45, 0.72], sunDisc: [1.0, 0.8, 0.55],
+    },
+    twilight: {
+      sunColour: [0.9, 0.55, 0.45], skyLight: 0.45,
+      haze: [0.5, 0.52, 0.62], sunHaze: [0.88, 0.58, 0.5], zenith: [0.16, 0.22, 0.4], sunDisc: [0.9, 0.5, 0.35],
+    },
+    /** Weather: sun and sky light multipliers, haze colour and how much of it, haze density, sun disc. */
+    weather: {
+      clear: { sun: 1, skyLight: 1, haze: [0.76, 0.82, 0.87], hazeMix: 0, density: 1, sunDisc: 1 },
+      cloudy: { sun: 0.28, skyLight: 1.12, haze: [0.7, 0.73, 0.77], hazeMix: 0.75, density: 1.8, sunDisc: 0.04 },
+      fog: { sun: 0.2, skyLight: 1.05, haze: [0.78, 0.8, 0.82], hazeMix: 0.95, density: 14, sunDisc: 0 },
+      rain: { sun: 0.18, skyLight: 0.95, haze: [0.58, 0.62, 0.66], hazeMix: 0.9, density: 4, sunDisc: 0 },
+      snow: { sun: 0.22, skyLight: 1.15, haze: [0.84, 0.86, 0.9], hazeMix: 0.95, density: 6, sunDisc: 0 },
+    } as Record<string, { sun: number; skyLight: number; haze: number[]; hazeMix: number; density: number; sunDisc: number }>,
+    /** Grip multiplier by weather (wet and snowy ground). */
+    grip: { clear: 1, cloudy: 1, fog: 0.97, rain: 0.85, snow: 0.6 } as Record<string, number>,
+    precipitation: {
+      count: 7000,
+      /** Edge of the box around the camera (metres). */
+      box: 44,
+      rainFall: 8.5, rainLength: 0.32, rainOpacity: 0.26,
+      snowFall: 1.1, snowSize: 0.11, snowOpacity: 0.9,
+    },
+    timeParam: params.get('time'),
+    weatherParam: params.get('weather'),
+  },
+
   /** Place names and the discovered list (src/ui/PlaceGuide.ts). */
   places: {
     storageKey: 'hringurinn.discovered.v1',

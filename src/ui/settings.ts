@@ -30,6 +30,9 @@ export interface Settings {
   units: 'kmh' | 'mph';
   showHud: boolean;
   showMap: boolean;
+  /** 'auto' (real solar time at the region) or a solar hour. */
+  timeOfDay: string;
+  weather: string;
   invertY: boolean;
   /** Mouse-look speed multiplier. */
   mouseSensitivity: number;
@@ -50,7 +53,7 @@ const radioMix = config.audio.volume.radio;
 
 function defaults(): Settings {
   const start = config.ui.auto.start;
-  return { car: 'polo', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, invertY: false,
+  return { car: 'polo', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, timeOfDay: 'auto', weather: 'clear', invertY: false,
     mouseSensitivity: 1, volume: config.audio.volume.master, effectsVolume: 1, radioVolume: 1 };
 }
 

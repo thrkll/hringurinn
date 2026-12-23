@@ -30,6 +30,15 @@ interface Option {
   format?: (v: number) => string;
 }
 
+/** Time of day and weather choices (T and Y cycle through them while driving). */
+export const TIME_CHOICES: [string, string][] = [
+  ['auto', 'Real time'], ['5', 'Early morning'], ['9', 'Morning'], ['13', 'Midday'], ['17', 'Afternoon'],
+  ['21', 'Evening'], ['23.5', 'Midnight sun'],
+];
+export const WEATHER_CHOICES: [string, string][] = [
+  ['clear', 'Clear'], ['cloudy', 'Cloudy'], ['fog', 'Fog'], ['rain', 'Rain'], ['snow', 'Snow'],
+];
+
 const OPTIONS: Option[] = [
   {
     key: 'quality',
@@ -64,6 +73,20 @@ const OPTIONS: Option[] = [
   { key: 'rocks', label: 'Rocks drawn to', section: 'Graphics', type: 'range', min: 60, max: 800, step: 20, format: (v) => `${v} m` },
   { key: 'trees', label: 'Trees drawn to', section: 'Graphics', type: 'range', min: 0, max: 1200, step: 50, format: (v) => (v ? `${v} m` : 'Off') },
   { key: 'buildings', label: 'Buildings drawn to', section: 'Graphics', type: 'range', min: 500, max: 6000, step: 250, format: (v) => `${(v / 1000).toFixed(v % 1000 ? 2 : 0)} km` },
+  {
+    key: 'timeOfDay',
+    label: 'Time of day (T)',
+    section: 'World',
+    type: 'select',
+    choices: TIME_CHOICES,
+  },
+  {
+    key: 'weather',
+    label: 'Weather (Y)',
+    section: 'World',
+    type: 'select',
+    choices: WEATHER_CHOICES,
+  },
   {
     key: 'units',
     label: 'Speed',

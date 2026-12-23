@@ -356,6 +356,23 @@ harsh; `config.damage.scale` is the knob.
   found; M hides the map; the menu's Places screen lists what was found per kind (the rest only
   counted). Console clean. Screenshots `docs/screenshots/task8b-{place,map,places-menu}.jpg`.
 
+### Time of day and weather (done)
+
+- `src/render/SkyController.ts`: real sun path (latitude/longitude from the manifest, midsummer),
+  day / golden hour / twilight colours, weather (clear, cloudy, fog, rain, snow) with GPU rain and
+  snow (one draw call), grip ×0.85 wet and ×0.6 snow. Settings "Time of day" and "Weather"
+  (section World), keys T and Y; `?time=` / `?weather=` for scripts.
+- Decision: the default is **real time** at the region, so an evening player gets evening light.
+  The baseline, perf and smoke scripts pin `time=16` (close to the old fixed sun) for comparable
+  screenshots. If the owner prefers a fixed bright default, change `timeOfDay` in settings.ts.
+- The palette was tuned for a 25° sun; at noon (48°) flat ground went pale, so a high sun is
+  dimmed (to ≥ 66 %).
+- Northern lights skipped: midsummer has no dark night; they belong with a winter season.
+- Browser: 13:00, 21:00, 23:30 clear, rain, fog, snow all at 60 FPS (vsync) with a clean console.
+  Unit test for the sun path (noon 49° south, midnight −2.6° north, 18:00 in the west).
+  Screenshot grid `docs/screenshots/task8b-sky.jpg`. Not done: wet-road look (darker, shinier
+  asphalt) and wind affecting the car.
+
 ## Decisions
 
 - Initialised git myself (the owner asked for a branch and commits; there was no repository).

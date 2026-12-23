@@ -243,6 +243,17 @@ preset down above 12 ms or up below 5 ms, never back up to a level it left. Game
 once per frame in `Input.ts` (standard mapping), only after one has connected. Overlays respect
 `body.menu-open`, `body.hud-off` and `body.photo-mode`.
 
+**Time of day and weather** (`src/render/SkyController.ts`, `config.sky`). The sun follows its real
+path for the manifest's centre latitude and longitude on a midsummer day (the palette is summer);
+"Real time" is the solar time there (UTC + longitude / 15). Sun colour and intensity, sky light,
+haze, sky zenith and sun disc blend between the day colours (`config.render`), golden hour (sun
+below 18°) and twilight (below 4°). A sun higher than 30° is dimmed so flat ground keeps the
+brightness the palette was tuned for. Weather scales the sun and sky light, mixes the haze to grey
+and multiplies its density (fog ×14); rain and snow are one 7,000-point cloud wrapping around the
+camera, moved entirely in the vertex shader (one draw call, no CPU work per frame). Grip ×0.85 in
+rain, ×0.6 in snow. Applied when the setting changes and once a minute in real-time mode; the
+browser scripts pin `?time=16`. No northern lights: midsummer nights are bright.
+
 **Finding your way.** `PlaceGuide.ts` checks a few times a second which place from `places.json`
 (`src/terrain/places.ts`, from `pipeline/build_places.py`) the car is at (within its kind's radius,
 nearest relative to the radius), fades in its name with the kind and elevation, and records
