@@ -24,14 +24,14 @@ node scripts/baseline.mjs --label <name>      # fixed test route → test-result
 | 5 Build the graphics plan | done (5a–5c; 5d deferred) |
 | 5.5 Real driving character per car | done |
 | 6 Buildings | done |
-| 7 Car health | next |
-| 8 Icelandic radio | not started |
+| 7 Car health | done |
+| 8 Icelandic radio | next |
 | 8b Exploration features | not started |
 | 9 Whole-game test | not started |
 | 10 Iceland scaling plan | not started |
 
-**Exact next step:** task 7: car health (impact-force damage, smoke/fire/explosion stages,
-respawn on the nearest road, thresholds in config).
+**Exact next step:** task 8: Icelandic radio (verify official public stream URLs, terms,
+station switching, volume, offline handling; no proxying).
 
 ## Task 1: what the earlier sessions left (no git history existed)
 
@@ -268,6 +268,26 @@ buildings (OSM rarely has them here); gable only on four-cornered footprints.
 Known issues: town streets in Hveragerði are missing (Vegagerðin's data has state roads only;
 OSM streets could fill this later); no windows or doors (flat colours); some OSM footprints of
 complex buildings are approximate.
+
+## Task 7: car health (done)
+
+- Damage only from impact force: Rapier contact-force events on the chassis collider (the wheels
+  are rays, so bumps, potholes and landings on the wheels never count). Force × dt / mass per step,
+  steps above 0.4 m/s summed into one impact, capped at the speed just before it (pitching after a
+  hit otherwise inflated tall cars' impacts). No damage below 14 km/h.
+- Weight: damage × 1500 kg / mass (the Pajero takes about half the Polo's damage). Clearance: low
+  cars hit rocks with the chassis more often (the chassis sits at the real clearance, task 5.5).
+- Stages (all thresholds in `config.damage`): light smoke ≤ 65, heavy smoke ≤ 40, fire ≤ 15, explosion
+  7 s after the fire starts (burst, boom, impulse, charred paint), new car on the nearest road
+  4 s later with full health. HUD condition bar; notices at each stage; crash thud by strength.
+- Node test (`tests/damage.test.ts`, real Rapier contacts): wall impacts at 10 / 20 / 35 / 50 / 70 km/h
+  cost the Polo 0 / 1 / 13 / 40 / 100 and the Pajero 0 / 1 / 7 / 23 / 55; rolling bumps at 70 km/h and a
+  0.6 m drop cost nothing; the stage timing. Browser: Tesla into a Hveragerði building (24 %
+  damage, glancing), forced fire → explosion → respawn on a road at 100 %, no console errors
+  (`test-results/crash-*.png`).
+
+Decision: a Polo hitting a wall at 70 km/h is wrecked outright (fire, explosion). Realistic, maybe
+harsh; `config.damage.scale` is the knob.
 
 ## Decisions
 

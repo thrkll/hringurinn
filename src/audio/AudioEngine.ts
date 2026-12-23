@@ -30,6 +30,7 @@ export class AudioEngine {
   private paused = false;
   private suspendTimer = 0;
   private readonly unlock = () => this.start();
+  private noise: AudioBuffer | null = null;
 
   constructor() {
     window.addEventListener('keydown', this.unlock, true);
@@ -69,6 +70,30 @@ export class AudioEngine {
     let grounded = 0;
     for (let i = 0; i < vehicle.wheelCount; i++) if (vehicle.controller.wheelIsInContact(i)) grounded |= 1 << i;
     vs.update(speed, load, this.gearbox.firingHz, (rpm - e.idleRpm) / (e.redlineRpm - e.idleRpm), wheelSurface, grounded, step);
+  }
+
+  /**
+   * A crash (strength 0..1: a thud and crunch) or an explosion (a long, low boom). Nodes are made
+   * per event (rare), not per frame.
+   */
+  bang(strength: number, explosion = false): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.effects || !this.noise || ctx.state !== 'running') return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.playbackRate.value = explosion ? 0.35 : 0.8;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(explosion ? 1800 : 900 + 2500 * strength, t);
+    lp.frequency.exponentialRampToValueAtTime(explosion ? 90 : 200, t + (explosion ? 2.5 : 0.35));
+    const g = ctx.createGain();
+    const peak = explosion ? 1.2 : 0.25 + 0.75 * Math.min(1, strength);
+    g.gain.setValueAtTime(peak, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + (explosion ? 3 : 0.5));
+    src.connect(lp).connect(g).connect(this.effects);
+    src.start(t, Math.random() * 3);
+    src.stop(t + (explosion ? 3.1 : 0.6));
   }
 
   /** Mute key (N). */
@@ -159,6 +184,7 @@ export class AudioEngine {
       return g;
     };
     const white = whiteNoise(ctx, 4, 1);
+    this.noise = white.buffer;
     this.vehicleSound = new VehicleSound(
       ctx,
       { engine: bus(v.engine), tyres: bus(v.tyres), wind: bus(v.wind) },

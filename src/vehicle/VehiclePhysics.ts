@@ -59,7 +59,10 @@ export class VehiclePhysics {
     // A rounded box: its edges glance off rocks and terrain steps instead of catching on them
     // (a sharp box edge hitting a rock gave a rolling kick that could flip a low car).
     const br = CHASSIS_ROUNDING;
-    world.createCollider(R.ColliderDesc.roundCuboid(0.5, 0.5, 0.5, br).setFriction(0.25).setRestitution(0), this.body);
+    // Contact-force events on the chassis feed the damage model (the wheels are rays: ordinary
+    // driving never touches the chassis, so only real impacts and scrapes are reported).
+    world.createCollider(R.ColliderDesc.roundCuboid(0.5, 0.5, 0.5, br).setFriction(0.25).setRestitution(0)
+      .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(config.damage.eventForceN), this.body);
 
     const c = world.createVehicleController(this.body);
     c.indexUpAxis = 1;
@@ -74,6 +77,16 @@ export class VehiclePhysics {
     }
     this.controller = c;
     this.fitCar(car);
+  }
+
+  /** Handle of the chassis collider (contact-force events). */
+  get chassisHandle(): number {
+    return this.body.collider(0).handle;
+  }
+
+  /** Mass with the driver (kg). */
+  get massKg(): number {
+    return this.mass;
   }
 
   /** The car being driven. */

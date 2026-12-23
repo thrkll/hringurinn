@@ -360,6 +360,30 @@ export const config = {
   },
 
   /**
+   * Car health (src/vehicle/Damage.ts, src/render/CarEffects.ts). Damage comes only from impacts
+   * on the chassis (the wheels are rays: bumps and potholes go through the suspension).
+   */
+  damage: {
+    /** Contact forces below this (N) are not reported by Rapier at all. */
+    eventForceN: 3000,
+    /** Velocity change per step (m/s) below which a contact is resting or scraping, not an impact. */
+    stepDv: 0.4,
+    /** Impacts below this speed change (km/h) do no damage. */
+    minImpactKmh: 14,
+    /** Damage = scale × (Δv − min)² in m/s, × (referenceKg / mass)^massExponent: heavier cars are sturdier. */
+    scale: 0.34,
+    referenceKg: 1500,
+    massExponent: 1,
+    /** Health (of 100) at or below which each stage starts. */
+    lightSmoke: 65,
+    heavySmoke: 40,
+    fire: 15,
+    /** Seconds a burning car takes to explode, and from the explosion to the respawn on a road. */
+    fireSeconds: 7,
+    respawnSeconds: 4,
+  },
+
+  /**
    * Buildings (src/terrain/buildings.ts, src/render/Buildings.ts) from the region's
    * buildings.json (OpenStreetMap footprints, pipeline/build_buildings.py).
    */

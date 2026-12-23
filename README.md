@@ -17,6 +17,8 @@ is to make the whole of Iceland explorable, including the seabed.
   heath, wetland, woodland, lakes, towns …) in a stylised summer palette, with procedural
   ground detail near the camera, height-dependent haze and a sky with the sun, all without
   post-processing passes.
+- Car damage from real impacts (bumps do nothing): light smoke, heavy smoke, fire, an explosion,
+  then a fresh car on the nearest road. A condition bar in the HUD.
 - Buildings from OpenStreetMap (2,100 in the Hengill region, Hveragerði included): extruded
   footprints with gable or flat roofs in Icelandic colours, solid to drive into.
 - Real roads from Vegagerðin, from the Ring Road to F-road tracks. Asphalt carries Icelandic

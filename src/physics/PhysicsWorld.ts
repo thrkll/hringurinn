@@ -39,6 +39,13 @@ export class PhysicsWorld {
   private readonly heights: (key: string) => Float32Array | undefined;
   private readonly colliders = new Map<string, { collider: RAPIER.Collider; info: TileInfo | null; west: number; north: number }>();
   private readonly nearby = new Set<string>();
+  /** Contact-force events of colliders that ask for them (the vehicle chassis: damage). */
+  private readonly events: RAPIER.EventQueue;
+  /** Called after each step with the summed contact force (N) on each collider handle reported. */
+  onContactForce: ((handle1: number, handle2: number, force: number) => void) | null = null;
+  private readonly forward = (e: RAPIER.TempContactForceEvent): void => {
+    this.onContactForce?.(e.collider1(), e.collider2(), e.totalForceMagnitude());
+  };
 
   constructor(R: Rapier, index: TileIndex, geo: GeoReference, heights: (key: string) => Float32Array | undefined) {
     this.R = R;
@@ -47,6 +54,7 @@ export class PhysicsWorld {
     this.heights = heights;
     this.world = new R.World({ x: 0, y: config.physics.gravity, z: 0 });
     this.world.timestep = config.physics.timestep;
+    this.events = new R.EventQueue(true);
     this.addBoundaryWalls();
     geo.onShift((dx, dz) => this.shift(dx, dz));
   }
@@ -142,7 +150,8 @@ export class PhysicsWorld {
   }
 
   step(): void {
-    this.world.step();
+    this.world.step(this.events);
+    this.events.drainContactForceEvents(this.forward);
   }
 
   /** Distance from projected (px, py) to the square tile with the given north-west corner. */

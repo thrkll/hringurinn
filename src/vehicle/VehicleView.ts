@@ -92,6 +92,16 @@ export class VehicleView {
     }
   }
 
+  /** Burnt-out look after an explosion: body and trim darkened (lights and glass too). */
+  setCharred(on: boolean): void {
+    this.root.traverse((o) => {
+      const m = (o as THREE.Mesh).material as (THREE.Material & { color?: THREE.Color }) | undefined;
+      if (!m || !m.color) return;
+      const original = (m.userData.colour ??= m.color.getHex()) as number;
+      m.color.setHex(on ? 0x1c1a18 : original);
+    });
+  }
+
   /** Cached Lambert copies of textured glTF materials (cheaper than the glTF PBR material). */
   private readonly texturedCache = new Map<THREE.Material, THREE.Material>();
 

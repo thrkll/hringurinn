@@ -153,6 +153,14 @@ camera, so what is drawn under the vehicle is exactly what it drives on.
   Shared values are in `config.vehicle`. `tests/cars.test.ts` drives every car on asphalt,
   gravel, sand, rough lava and moss-heath rock fields and checks 0–100, top speed and braking
   against the real figures.
+- **Car health** (`src/vehicle/Damage.ts`, `src/render/CarEffects.ts`, thresholds in
+  `config.damage`): the chassis collider reports Rapier contact-force events (above 3 kN). Each
+  step's force × dt / mass is a velocity change; consecutive steps above 0.4 m/s form one impact,
+  capped at the speed before it. Impacts above 14 km/h cost scale × (Δv − min)² × (1500 kg / mass)
+  health, so heavy cars are sturdier, and low cars, which touch rocks more, get hurt more often.
+  The wheels are rays, so bumps never reach the chassis. Stages: light smoke ≤ 65, heavy smoke
+  ≤ 40, fire ≤ 15, explosion 7 s later (impulse, charred paint, a boom), respawn on the nearest
+  road 4 s after that. Effects are two pooled point clouds with soft sprites drawn in the shader.
 - **Fixed timestep** of 60 Hz with an accumulator (`App.updateVehicle`). The vehicle is drawn by
   interpolating between the last two physics states, so movement is frame-rate independent and
   smooth.

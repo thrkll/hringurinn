@@ -101,6 +101,18 @@ export class Hud {
     if (road !== this.roadText) this.road.textContent = this.roadText = road;
   }
 
+  private readonly healthBar = $('hud-health');
+  private healthShown = -1;
+
+  /** Car condition bar (health 0–100). */
+  setHealth(health: number): void {
+    const h = Math.round(health);
+    if (h === this.healthShown) return;
+    this.healthShown = h;
+    this.healthBar.style.width = `${h}%`;
+    this.healthBar.style.backgroundColor = h > 65 ? '#82cfc2' : h > 40 ? '#e0c060' : h > 15 ? '#e08a40' : '#e04a30';
+  }
+
   updateDev(lines: string[]): void {
     this.dev.textContent = lines.join('\n');
   }

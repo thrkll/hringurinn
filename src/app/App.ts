@@ -19,6 +19,8 @@ import { createRoadMaterial } from '../render/RoadMaterial.ts';
 import { setDetailOrigin, setDetailStrength } from '../render/TerrainMaterial.ts';
 import { loadManifest, TileIndex } from '../terrain/manifest.ts';
 import { Buildings } from '../render/Buildings.ts';
+import { CarEffects } from '../render/CarEffects.ts';
+import { CarHealth } from '../vehicle/Damage.ts';
 import { GroundScatter } from '../render/GroundScatter.ts';
 import { RoadNetwork } from '../terrain/RoadNetwork.ts';
 import { TerrainManager } from '../terrain/TerrainManager.ts';
@@ -77,6 +79,15 @@ export class App {
   private drawLift = 0;
   // Last position on a road (scene x, z, heading): where a vehicle that sinks in the sea is put back.
   private readonly lastRoad = { x: 0, z: 0, heading: 0, valid: false };
+  /** Car health from impacts, and its smoke/fire/explosion effects. */
+  readonly health = new CarHealth();
+  private readonly effects = new CarEffects();
+  /** Engine bay in the car frame (where smoke comes from). */
+  private readonly bay = new THREE.Vector3();
+  private chassis = -1;
+  private readonly onContact = (h1: number, h2: number, force: number): void => {
+    if (this.vehicle && (h1 === this.chassis || h2 === this.chassis)) this.health.contact(force, config.physics.timestep, this.vehicle.massKg);
+  };
   private underwater = 0;
   private gpu = '';
   // Start and pause menu, settings (src/ui/). The pause menu freezes the simulation.
@@ -159,6 +170,7 @@ export class App {
       }
       this.view.root.position.copy(this.vehiclePos);
       this.free.shift(dx, dz);
+      this.effects.shift(dx, dz);
       for (const o of [this.spawn, this.lastRoad, this.pendingPlace]) {
         o.x -= dx;
         o.z -= dz;
@@ -177,6 +189,7 @@ export class App {
     this.env.camera.lookAt(this.vehiclePos);
     this.view.root.visible = false;
     this.env.scene.add(this.view.root);
+    this.env.scene.add(this.effects.group);
 
     document.title = `${m.title} · Iceland Terrain Explorer`;
     (window as unknown as { app: App }).app = this; // handy for debugging and smoke tests
@@ -205,6 +218,8 @@ export class App {
     next.root.quaternion.copy(this.view.root.quaternion);
     next.root.visible = this.view.root.visible;
     this.vehicle!.fitCar(cars[id]);
+    this.setBay(id);
+    this.repair();
     next.updateWheels(this.vehicle!);
     this.env.scene.remove(this.view.root);
     this.env.scene.add(next.root);
@@ -218,6 +233,54 @@ export class App {
     this.scatter.setPhysics(R, this.physics.world);
     this.buildings.setPhysics(R, this.physics.world);
     this.vehicle.fitCar(cars[this.settings.values.car]);
+    this.setBay(this.settings.values.car);
+    this.chassis = this.vehicle.chassisHandle;
+    this.physics.onContactForce = this.onContact;
+  }
+
+  /** Smoke comes from the engine bay; the electric car's battery is under the floor. */
+  private setBay(id: CarId): void {
+    const car = cars[id];
+    if (car.motor === 'electric') this.bay.set(0, -0.1, 0);
+    else this.bay.set(0, 0.25, car.wheelFrontZ * 0.85);
+  }
+
+  /** Full health, clean car, no smoke (respawn, car switch). */
+  private repair(): void {
+    this.health.reset();
+    this.view.setCharred(false);
+    this.effects.clear();
+    this.hud.setHealth(100);
+  }
+
+  /** After each physics step: damage, the explosion and the respawn. */
+  private updateDamage(step: number): void {
+    const v = this.vehicle!;
+    const before = this.health.stage;
+    const health = this.health.health;
+    const speed = Math.hypot(this.currPos.x - this.prevPos.x, this.currPos.y - this.prevPos.y, this.currPos.z - this.prevPos.z) / step;
+    const respawn = this.health.step(step, v.massKg, speed);
+    if (this.health.health < health) {
+      this.audio.bang(Math.min(1, this.health.lastDamage / 40));
+      if (this.health.stage !== before && this.health.stage !== 'exploded') {
+        const text = { ok: '', lightSmoke: 'The car is damaged', heavySmoke: 'The car is badly damaged', fire: 'The car is on fire! Get out of trouble', exploded: '' }[this.health.stage];
+        if (text) this.hud.notice(text, 2.5);
+      }
+    }
+    if (before !== 'exploded' && this.health.stage === 'exploded') {
+      this.effects.explode(this.currPos.x, this.currPos.y, this.currPos.z);
+      this.audio.bang(1, true);
+      this.view.setCharred(true);
+      const m = v.massKg;
+      v.body.applyImpulse({ x: 0, y: m * 6, z: 0 }, true);
+      v.body.applyTorqueImpulse({ x: m * 1.5, y: 0, z: m * 0.8 }, true);
+      this.hud.notice('The car exploded', 3);
+    }
+    if (respawn) {
+      this.repair();
+      this.resetToRoad();
+      this.hud.notice('A new car, on the nearest road', 2.5);
+    }
   }
 
   private fatal(err: unknown): void {
@@ -300,6 +363,11 @@ export class App {
         d.throttle = d.brake = d.steer = 0;
         d.handbrake = true;
       } else this.input.drive(this.drive);
+      if (this.health.stage === 'exploded') {
+        const d = this.drive; // a burnt-out car does not drive
+        d.throttle = d.brake = d.steer = 0;
+        d.handbrake = true;
+      }
       this.accumulator += dt;
       let steps = 0;
       while (this.accumulator >= step && steps < config.physics.maxSubSteps) {
@@ -309,6 +377,7 @@ export class App {
         vehicle.update(this.drive, step);
         physics.step();
         this.readPose();
+        this.updateDamage(step);
         this.accumulator -= step;
         steps++;
       }
@@ -325,6 +394,10 @@ export class App {
     this.view.root.position.y += this.drawLift;
     this.view.root.quaternion.slerpQuaternions(this.prevRot, this.currRot, alpha);
     this.view.updateWheels(vehicle);
+    this.view.root.updateMatrixWorld();
+    this.effects.update(dt, this.health.stage, this.view.root.matrixWorld, this.bay,
+      (this.currPos.x - this.prevPos.x) / step, (this.currPos.z - this.prevPos.z) / step);
+    this.hud.setHealth(this.health.health);
   }
 
   /**
