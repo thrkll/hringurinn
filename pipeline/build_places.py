@@ -18,6 +18,7 @@ import hashlib
 import json
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -45,8 +46,16 @@ def fetch(cfg: dict, query: str, cache: Path) -> dict:
     print("  fetching OSM places from Overpass ...")
     req = urllib.request.Request(cfg["overpass"], data=urllib.parse.urlencode({"data": query}).encode(),
                                  headers={"User-Agent": "terrain-explorer-pipeline/0.1"})
-    with urllib.request.urlopen(req, timeout=300) as res:
-        data = json.loads(res.read().decode("utf-8"))
+    for attempt in range(5):  # the public server answers 502/504 when busy: wait and retry
+        try:
+            with urllib.request.urlopen(req, timeout=300) as res:
+                data = json.loads(res.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 502, 503, 504) or attempt == 4:
+                raise
+            print(f"  Overpass answered {e.code}; retrying in {60 * (attempt + 1)} s")
+            time.sleep(60 * (attempt + 1))
     cache.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data), encoding="utf-8")
     return data

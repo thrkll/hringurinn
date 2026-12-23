@@ -14,7 +14,7 @@ const num = (key: string, fallback: number): number => {
 
 export const config = {
   /** Terrain region to load: a folder under public/terrain/ (override with ?region=name). */
-  region: params.get('region') ?? 'hengill',
+  region: params.get('region') ?? 'sw',
   terrainBaseUrl: `${import.meta.env?.BASE_URL ?? '/'}terrain/`,
 
   render: {

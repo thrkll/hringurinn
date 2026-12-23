@@ -11,15 +11,17 @@ is to make the whole of Iceland explorable, including the seabed.
 
 ## Features
 
-- 20 × 20 km regions of real terrain at 10 m resolution (included: **Hengill & Hellisheiði** and
-  **Reykjanes · Fagradalsfjall**).
+- Real terrain at 10 m resolution. The default world is **the Golden Circle** (102 × 61 km:
+  Hellisheiði, Hveragerði, Selfoss, Þingvellir, Laugarvatn, Geysir and Gullfoss), streamed in
+  20 km root tiles. The smaller **Hengill & Hellisheiði** and **Reykjanes · Fagradalsfjall**
+  regions (20 × 20 km) are kept for tests (`?region=hengill`).
 - The ground is coloured by real land cover from the national habitat map (moss-covered lava,
   heath, wetland, woodland, lakes, towns …) in a stylised summer palette, with procedural
   ground detail near the camera, height-dependent haze and a sky with the sun, all without
   post-processing passes.
 - Car damage from real impacts (bumps do nothing): light smoke, heavy smoke, fire, an explosion,
   then a fresh car on the nearest road. A condition bar in the HUD.
-- Buildings from OpenStreetMap (2,100 in the Hengill region, Hveragerði included): extruded
+- Buildings from OpenStreetMap (38,700 in the Golden Circle world, 2,100 in Hengill): extruded
   footprints with gable or flat roofs in Icelandic colours, solid to drive into.
 - Real roads from Vegagerðin, from the Ring Road to F-road tracks. Asphalt carries Icelandic
   markings; gravel roads and tracks have their own look. The road corridors are smoothed into
@@ -117,7 +119,7 @@ between items and changes values, A selects, B goes back.
 
 | Parameter | Effect | Default |
 | --- | --- | --- |
-| `region` | Terrain folder under `public/terrain/` | `hengill` |
+| `region` | Terrain folder under `public/terrain/` (`sw`, `hengill`, `reykjanes`) | `sw` |
 | `quality` | Quality preset: `low`, `medium`, `high`, `auto` | saved setting, else `auto` |
 | `menu` | `0` skips the start menu (the browser scripts use it) | `1` |
 | `view` | View distance in metres | from the preset (Medium: `12000`) |
@@ -164,7 +166,9 @@ from OpenStreetMap, by `pipeline/build_places.py`; Landmælingar's official plac
 ```bash
 python -m venv .venv
 .venv/Scripts/pip install -r pipeline/requirements.txt        # Windows (Linux/macOS: .venv/bin/pip)
-.venv/Scripts/python pipeline/build_terrain.py pipeline/regions/hengill.json
+.venv/Scripts/python pipeline/build_terrain.py pipeline/regions/sw.json      # about 12 min
+.venv/Scripts/python pipeline/build_buildings.py pipeline/regions/sw.json
+.venv/Scripts/python pipeline/build_places.py pipeline/regions/sw.json
 ```
 
 To add a region, copy a file in `pipeline/regions/`, change the centre, spawn point and output
