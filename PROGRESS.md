@@ -397,6 +397,10 @@ The draw calls come mostly from buildings (one mesh per 512 m cell; 116 → 87 w
 limited to 500 m) plus rocks and trees. The spawn's one-frame hitch (67–84 ms) was there in
 task 1 too. Images: `docs/screenshots/final-before-after.jpg`; figures `docs/perf/route-final.json`.
 Fix found here: the four effect point clouds drew even when empty; now they skip their draw call.
+Tried after the report: 1024 m building cells cut only 7 calls in Hveragerði (78 → 71) and 1 at
+the spawn (89 → 88). Each cell would hold four times as many buildings, so its collider rebuilds
+would be bigger, and culling would be coarser. Kept 512 m. The remaining calls are mostly terrain
+tiles, and about 100 calls is well within an integrated GPU's budget.
 
 **Regression checks** (all pass, console clean): `npm test` (59), typecheck, smoke,
 `radio-check` (7 live stations), `radio-check --offline`, `water-check`; earlier tonight
