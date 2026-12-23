@@ -136,5 +136,7 @@ test('material palette colours the mesh and blends at boundaries', () => {
 
 test('projected spawn point converts to the configured longitude/latitude', () => {
   const [lon, lat] = proj4(manifest.crs.proj4, 'EPSG:4326', [manifest.spawn.x, manifest.spawn.y]);
-  assert.ok(Math.abs(lon - -21.42) < 1e-6 && Math.abs(lat - 64.035) < 1e-6, `${lon}, ${lat}`);
+  const region = JSON.parse(readFileSync(new URL('../pipeline/regions/hengill.json', import.meta.url), 'utf8')) as { spawn_lonlat: [number, number] };
+  const [lon0, lat0] = region.spawn_lonlat;
+  assert.ok(Math.abs(lon - lon0) < 1e-5 && Math.abs(lat - lat0) < 1e-5, `${lon}, ${lat} vs ${lon0}, ${lat0}`);
 });

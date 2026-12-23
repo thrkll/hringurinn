@@ -127,6 +127,7 @@ body.photo-mode .menu {
 .menu {
   position: absolute;
   inset: 0;
+  z-index: 3; /* above the footer: the attribution must never take the menu's clicks */
   display: flex;
   align-items: center;
   /* A soft shade on the left keeps the text readable; the landscape stays visible on the right.
@@ -445,3 +446,9 @@ body.menu-open #minimap, #dev:not(.hidden) ~ #minimap, body.hud-off #minimap { d
 body.menu-open #place { display: none; }
 
 .menu-places { margin: 2px 0 10px; line-height: 1.5; opacity: 0.92; }
+
+/* Short screens: the menu needs the whole height; the attribution is in Credits and returns
+   while driving. */
+@media (max-height: 560px), (max-width: 600px) {
+  body.menu-open #footer { display: none; }
+}

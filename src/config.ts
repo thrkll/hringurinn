@@ -584,6 +584,10 @@ export const config = {
     /** Speed limit in low range = top speed / ratio × this. */
     lowRangeSpeedFactor: 0.6,
     /** Search radii (m) for the nearest road when resetting to a road (B). */
+    /** Roads at least this half-width get the car in the right-hand lane when it is put on them. */
+    laneMinHalfWidth: 2.5,
+    /** A first drive (no saved position) starts on the nearest road within this many metres. */
+    spawnRoadRadius: 400,
     roadResetRadii: [60, 300, 1500],
     /** Low range can be switched only below this speed (km/h). */
     lowRangeSwitchKmh: 10,

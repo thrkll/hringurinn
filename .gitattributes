@@ -1,0 +1,8 @@
+# Keep LF line endings in the repository whatever the editor or OS writes.
+* text=auto eol=lf
+*.bin binary
+*.glb binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.wasm binary

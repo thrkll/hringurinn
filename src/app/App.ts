@@ -61,6 +61,8 @@ export class App {
   /** Where this session starts: the saved position (src/config.ts save) or the region's spawn. */
   private readonly start: { x: number; z: number; heading: number };
   private saveTimer = 0;
+  /** The session started from a saved position. */
+  private readonly resumed: boolean;
   private readonly drive: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
   // Interpolation state (previous and current physics poses).
   private readonly prevPos = new THREE.Vector3();
@@ -199,6 +201,7 @@ export class App {
     };
     this.free = new FreeCamera(this.env.camera, canvas, heightAt);
     this.spawn = { x: this.geo.localX(m.spawn.x), z: this.geo.localZ(m.spawn.y), heading: (m.spawn.headingDeg * Math.PI) / 180 };
+    this.resumed = !!saved;
     this.start = saved ? { x: this.geo.localX(saved.x), z: this.geo.localZ(saved.y), heading: saved.heading } : { ...this.spawn };
     // Floating origin: everything the app keeps in scene coordinates moves with the origin (the
     // terrain and physics register their own listeners).
@@ -377,6 +380,18 @@ export class App {
       this.roads?.update(this.start.x, this.start.z); // the rocks keep off roads, so the spot needs them
       const roadsReady = !this.roads || this.roads.loadedAt(this.start.x, this.start.z);
       if (ground === null || !roadsReady || !physics.groundReady(this.start.x, this.start.z) || this.terrain.stats().displayed === 0) return;
+      // A first drive starts on the nearest road, along it (a saved position is kept as it was).
+      if (!this.resumed && this.roads?.nearest(this.start.x, this.start.z, config.vehicle.spawnRoadRadius)) {
+        const r = this.roads;
+        const turn = Math.abs(((this.start.heading - r.nearHeading + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+        this.start.heading = r.nearHeading + (turn > Math.PI / 2 ? Math.PI : 0);
+        this.start.x = r.nearX + this.laneOffset(r.roadClass) * Math.cos(this.start.heading);
+        this.start.z = r.nearZ + this.laneOffset(r.roadClass) * Math.sin(this.start.heading);
+        this.spawn.x = this.start.x;
+        this.spawn.z = this.start.z;
+        this.spawn.heading = this.start.heading;
+        if (!physics.groundReady(this.start.x, this.start.z)) return; // colliders follow next frame
+      }
       this.placeVehicle(this.start.x, this.start.z, this.start.heading);
       this.state = 'driving';
       this.view.root.visible = true;
@@ -652,13 +667,21 @@ export class App {
       let heading = roads!.nearHeading;
       const diff = Math.abs(((this.vehicle.heading - heading + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
       if (diff > Math.PI / 2) heading += Math.PI;
-      this.placeVehicle(roads!.nearX, roads!.nearZ, heading);
+      // In the right-hand lane (right of heading h is (cos h, sin h) in scene axes).
+      const lane = this.laneOffset(roads!.roadClass);
+      this.placeVehicle(roads!.nearX + lane * Math.cos(heading), roads!.nearZ + lane * Math.sin(heading), heading);
       this.hud.notice(roads!.roadName ? `Back on the road: ${roads!.roadName}` : 'Back on the road');
       return;
     }
     const r = this.lastRoad.valid ? this.lastRoad : this.spawn;
     this.placeVehicle(r.x, r.z, r.heading);
     this.hud.notice('Back on the road');
+  }
+
+  /** Distance from the centreline to the middle of the right-hand lane (metres). */
+  private laneOffset(roadClass: number): number {
+    const half = this.roads?.halfWidths[roadClass] ?? 0;
+    return half >= config.vehicle.laneMinHalfWidth ? half / 2 : 0;
   }
 
   private toggleLowRange(): void {
