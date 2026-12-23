@@ -36,6 +36,35 @@ function patchTexturePaint(material: THREE.Material, u: TexturePaint): void {
   };
 }
 
+/**
+ * Sunlight on the car, 0–1: the terrain sun shadow at its position (App sets it each frame), so
+ * the car darkens with the valley it drives into. Shared by every car.
+ */
+export const CAR_SUN = { value: 1 };
+
+const CAR_LIGHTS = (() => {
+  const call = 'getDirectionalLightInfo( directionalLight, directLight );';
+  const chunk = THREE.ShaderChunk.lights_fragment_begin;
+  if (!chunk.includes(call)) throw new Error('Shader patch failed: directional light call not found in lights_fragment_begin');
+  return chunk.replace(call, `${call}\n\t\tdirectLight.color *= uCarSun;`);
+})();
+
+/** Scales the sun's light on a car material by CAR_SUN (keeps any earlier patch). */
+function patchCarSun(material: THREE.Material): void {
+  if (material.userData.carSun) return;
+  material.userData.carSun = true;
+  const previous = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    previous.call(material, shader, renderer);
+    shader.uniforms.uCarSun = CAR_SUN;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uCarSun;')
+      .replace('#include <lights_fragment_begin>', CAR_LIGHTS);
+  };
+  material.customProgramCacheKey = () => `${key}|carSun`;
+}
+
 export class VehicleView {
   readonly root = new THREE.Group();
   /** The paint material, and the texture recolouring (for setPaint). */
@@ -127,6 +156,10 @@ export class VehicleView {
       (part.name.startsWith('wheel') ? this.spin : this.wheels)[i].add(mesh);
     }
     this.addUnderbody(body, v);
+    this.root.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m) for (const x of Array.isArray(m) ? m : [m]) patchCarSun(x);
+    });
   }
 
   /** Closes the body from below between the wheels (see config.vehicle.underbody). */

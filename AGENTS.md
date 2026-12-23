@@ -52,7 +52,9 @@ elevation data at true scale. Read [README.md](README.md) and
   Do not remove that guard.
 - **Terrain and water shaders are patched Lambert materials** (`Atmosphere.patchShader`,
   `TerrainMaterial.ts`, `RoadMaterial.ts`). They replace Three.js chunk includes through `patchChunks`, which throws
-  if a chunk is missing: after a Three.js upgrade, check the console for that error.
+  if a chunk is missing: after a Three.js upgrade, check the console for that error. The terrain
+  sun shadow (`SunShadow`) also patches the directional light call in `lights_fragment_begin`, in
+  `Atmosphere.ts` and `VehicleView.ts`; both throw if that call changes.
 - **Road ribbons take their heights from the tile they are drawn on** (`roads.ts`, built in the
   worker with the tile mesh), so they match every level of detail. Road corridors are flattened
   in the pipeline before the pyramid is built, so physics, mesh and ribbons share them.

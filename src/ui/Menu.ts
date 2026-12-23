@@ -52,6 +52,8 @@ export const WEATHER_CHOICES: Choice[] = [
   ['clear', 'Clear', 'Heiðskírt'], ['cloudy', 'Cloudy', 'Skýjað'], ['fog', 'Fog', 'Þoka'], ['rain', 'Rain', 'Rigning'], ['snow', 'Snow', 'Snjókoma'],
 ];
 
+export const SEASON_CHOICES: Choice[] = [['summer', 'Summer', 'Sumar'], ['winter', 'Winter', 'Vetur']];
+
 /** The name of a choice in the current language. */
 export const choiceName = (c: Choice): string => tr(c[1], c[2]);
 
@@ -97,6 +99,7 @@ const OPTIONS: Option[] = [
   { key: 'buildings', label: ['Buildings drawn to', 'Hús sýnd að'], section: GRAPHICS, type: 'range', min: 500, max: 6000, step: 250, format: (v) => `${(v / 1000).toFixed(v % 1000 ? 2 : 0)} km` },
   { key: 'timeOfDay', label: ['Time of day (T)', 'Tími dags (T)'], section: WORLD, type: 'select', choices: TIME_CHOICES },
   { key: 'weather', label: ['Weather (Y)', 'Veður (Y)'], section: WORLD, type: 'select', choices: WEATHER_CHOICES },
+  { key: 'season', label: ['Season (U)', 'Árstíð (U)'], section: WORLD, type: 'select', choices: SEASON_CHOICES },
   {
     key: 'language',
     label: ['Language', 'Tungumál'],

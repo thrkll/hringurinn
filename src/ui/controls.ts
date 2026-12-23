@@ -39,6 +39,7 @@ export const keyboardControls: ControlEntry[] = [
   { group: CAMERA, keys: same('Alt'), action: ['Cheats on (Settings): jump high; click the large map to go there', 'Svindl á (Stillingar): stökkva hátt; smelltu á stóra kortið til að fara þangað'] },
   { group: WORLD, keys: same('T'), action: ['Time of day: next (real time, morning … midnight sun)', 'Tími dags: næsti (rauntími, morgunn … miðnætursól)'] },
   { group: WORLD, keys: same('Y'), action: ['Weather: next (clear, cloudy, fog, rain, snow)', 'Veður: næsta (heiðskírt, skýjað, þoka, rigning, snjókoma)'] },
+  { group: WORLD, keys: same('U'), action: ['Season: summer or winter (snow, short days)', 'Árstíð: sumar eða vetur (snjór, stuttir dagar)'] },
   { group: CAMERA, keys: same('P'), action: ['Photo mode (K or Enter saves a picture)', 'Myndataka (K eða Enter vistar mynd)'], hint: ['P photo', 'P mynd'] },
   { group: CAMERA, keys: same('C'), action: ['Free camera (drag to pan, right-drag to rotate, wheel to zoom)', 'Frjáls myndavél (draga til að færa, hægri-draga til að snúa, hjól fyrir aðdrátt)'] },
   { group: SOUND, keys: same('R'), action: ['Radio on · next station · off after the last', 'Útvarp á · næsta stöð · af eftir þá síðustu'], hint: ['R radio', 'R útvarp'] },

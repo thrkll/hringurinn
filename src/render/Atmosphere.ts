@@ -45,6 +45,27 @@ float hazeAmount(float cameraY, vec3 dir, float dist) {
 }
 `;
 
+/** Terrain sun shadows (SunShadow): 0–1 sunlight at a world position, 1 outside the grid. */
+const GLSL_SHADOW = /* glsl */ `
+uniform sampler2D uSunShadow;
+uniform vec4 uShadowRect;
+float sunShadow(vec3 w) {
+  if (uShadowRect.w < 0.5) return 1.0;
+  vec2 uv = (w.xz - uShadowRect.xy) * uShadowRect.z;
+  float edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+  if (edge <= 0.0) return 1.0;
+  return mix(1.0, texture2D(uSunShadow, uv).r, smoothstep(0.0, 0.06, edge));
+}
+`;
+
+/** The directional light loop with the sun scaled by `sunLit` (set before it). */
+const LIGHTS_WITH_SHADOW = (() => {
+  const call = 'getDirectionalLightInfo( directionalLight, directLight );';
+  const chunk = THREE.ShaderChunk.lights_fragment_begin;
+  if (!chunk.includes(call)) throw new Error('Shader patch failed: directional light call not found in lights_fragment_begin');
+  return `float sunLit = sunShadow(vHazeWorld);\n${chunk.replace(call, `${call}\n\t\tdirectLight.color *= sunLit;`)}`;
+})();
+
 /**
  * Replaces Three.js shader chunk includes. Throws if one is missing, so that a Three.js upgrade
  * that renames a chunk fails loudly instead of silently dropping the haze or the detail.
@@ -55,6 +76,12 @@ export function patchChunks(source: string, patches: [include: string, replaceme
     source = source.replace(include, () => replacement);
   }
   return source;
+}
+
+function whitePixel(): THREE.DataTexture {
+  const t = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat);
+  t.needsUpdate = true;
+  return t;
 }
 
 const srgb = (c: readonly number[]) => new THREE.Vector3(c[0], c[1], c[2]);
@@ -93,6 +120,9 @@ export class Atmosphere {
     /** Settled snow, 0–1 (SkyController): whitens ground that faces up, roads less. */
     uSnow: { value: 0 },
     uSnowColour: { value: srgb(config.sky.snow.colour) },
+    /** Terrain sun shadows (SunShadow sets both; inactive until then). */
+    uSunShadow: { value: whitePixel() as THREE.Texture },
+    uShadowRect: { value: new THREE.Vector4(0, 0, 1, 0) },
   };
   readonly sky: THREE.Mesh;
 
@@ -134,7 +164,8 @@ export class Atmosphere {
     ]);
     shader.fragmentShader = patchChunks(shader.fragmentShader, [
       ['#include <color_pars_fragment>', centroid(THREE.ShaderChunk.color_pars_fragment)],
-      ['#include <fog_pars_fragment>', `centroid varying vec3 vHazeWorld;\n${GLSL_UNIFORMS}\n${GLSL_FUNCTIONS}`],
+      ['#include <fog_pars_fragment>', `centroid varying vec3 vHazeWorld;\n${GLSL_UNIFORMS}\n${GLSL_FUNCTIONS}\n${GLSL_SHADOW}`],
+      ['#include <lights_fragment_begin>', LIGHTS_WITH_SHADOW],
       [
         '#include <fog_fragment>',
         /* glsl */ `{

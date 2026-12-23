@@ -108,6 +108,7 @@ in step with it.
 | Alt | Jump high (with **Cheats** on in Settings; then a click on the large map also takes the car there) |
 | T | Time of day: next |
 | Y | Weather: next (clear, cloudy, fog, rain, snow) |
+| U | Season: summer or winter (snow on the ground, a low sun, short days, dark nights) |
 | P | Photo mode (hides the HUD); K or Enter saves a PNG |
 | C | Toggle the free camera (drag to pan, right-drag to rotate, wheel to zoom) |
 | F3 or ` | Developer overlay |

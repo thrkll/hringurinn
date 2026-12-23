@@ -37,6 +37,8 @@ export interface Settings {
   /** 'auto' (real solar time at the region) or a solar hour. */
   timeOfDay: string;
   weather: string;
+  /** 'summer' or 'winter' (SkyController). */
+  season: string;
   invertY: boolean;
   /** Cheats: Alt jumps, a click on the large map moves the car there. */
   cheats: boolean;
@@ -59,7 +61,7 @@ const radioMix = config.audio.volume.radio;
 
 function defaults(): Settings {
   const start = config.ui.auto.start;
-  return { car: 'polo', paints: {}, language: 'is', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, timeOfDay: 'auto', weather: 'clear', invertY: false, cheats: false,
+  return { car: 'polo', paints: {}, language: 'is', quality: 'auto', autoLevel: start, ...config.ui.presets[start], units: 'kmh', showHud: true, showMap: true, timeOfDay: 'auto', weather: 'clear', season: 'summer', invertY: false, cheats: false,
     mouseSensitivity: 1, volume: config.audio.volume.master, effectsVolume: 1, radioVolume: 1 };
 }
 
@@ -77,6 +79,7 @@ function sanitise(raw: unknown): Partial<Settings> {
   if (s.autoLevel && !LEVELS.includes(s.autoLevel)) delete s.autoLevel;
   if (s.units && s.units !== 'kmh' && s.units !== 'mph') delete s.units;
   if (s.language && s.language !== 'is' && s.language !== 'en') delete s.language;
+  if (s.season && s.season !== 'summer' && s.season !== 'winter') delete s.season;
   if (s.paints) {
     const paints: Partial<Record<CarId, string>> = {};
     for (const [car, id] of Object.entries(s.paints)) {

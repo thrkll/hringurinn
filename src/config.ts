@@ -434,23 +434,49 @@ export const config = {
    * ?weather=<name> override the settings (the browser scripts use them for repeatable light).
    */
   sky: {
-    /** Day of the year for the sun's path: 172 = midsummer, to match the summer palette. */
-    dayOfYear: 172,
+    /**
+     * Seasons (Settings): the day of the year for the sun's path (172 = midsummer; 45 = mid-February,
+     * a low sun all day, about 9½ hours of daylight), snow lying on the ground (0–1) and a grip factor
+     * (winter roads and frozen ground). ?season=summer|winter.
+     */
+    seasons: {
+      summer: { dayOfYear: 172, snow: 0, grip: 1 },
+      winter: { dayOfYear: 45, snow: 0.92, grip: 0.82 },
+    } as Record<string, { dayOfYear: number; snow: number; grip: number }>,
+    seasonParam: params.get('season'),
+    /**
+     * Terrain sun shadows (src/render/SunShadow.ts): grid cells across, cell size (m), rows sampled
+     * per frame, re-sampling after the camera moves `recentre` m or every `refreshSeconds`, a new
+     * sweep after the sun moves `resweepDegrees`, and the penumbra (m of height below the shadow line).
+     */
+    shadow: { enabled: params.get('shadows') !== '0', size: 512, cell: 40, rowsPerFrame: 4, recentre: 3000, refreshSeconds: 30, resweepDegrees: 0.3, softness: 14 },
     dayAbove: 18,
-    /** Above the elevation whose sine is highSunSin the sun is dimmed, to no less than highSunFloor. */
-    highSunSin: 0.5,
-    highSunFloor: 0.66,
     goldenBelow: 4,
     nightBelow: -5,
     sunColour: [1.0, 0.94, 0.85],
     golden: {
-      sunColour: [1.0, 0.72, 0.45], sunIntensity: 0.75,
+      sunColour: [1.0, 0.72, 0.45],
       haze: [0.8, 0.76, 0.74], sunHaze: [1.0, 0.72, 0.48], zenith: [0.3, 0.45, 0.72], sunDisc: [1.0, 0.8, 0.55],
     },
     twilight: {
       sunColour: [0.9, 0.55, 0.45], skyLight: 0.45,
       haze: [0.5, 0.52, 0.62], sunHaze: [0.88, 0.58, 0.5], zenith: [0.16, 0.22, 0.4], sunDisc: [0.9, 0.5, 0.35],
     },
+    /**
+     * Night (sun below darkBelow; summer nights in Iceland never get there): a dim blue moonlit
+     * world, dark enough to feel like night but readable without headlights.
+     */
+    darkBelow: -13,
+    /**
+     * Sun and sky light from clear-sky irradiance (SkyController.clearSky: Kasten–Young air mass,
+     * Meinel direct beam, Haurwitz global). At the reference elevation, flat ground gets the total
+     * light of config.render (sunIntensity · sin(elevation) + skyLightIntensity), split sun : sky
+     * = referenceRatio. Elsewhere the total follows the global irradiance to the power `adapt` (the
+     * eye adapts) and the split follows the physical one to the power `contrast`, at most
+     * `maxRatio`, so shaded slopes stay readable. The sun fades in over `fadeIn` degrees.
+     */
+    light: { referenceElevation: 25, referenceRatio: 1.1, adapt: 0.35, contrast: 0.5, maxRatio: 2.6, fadeIn: [-1, 3] },
+    night: { skyLight: 0.16, haze: [0.13, 0.16, 0.24], sunHaze: [0.15, 0.17, 0.25], zenith: [0.04, 0.06, 0.13] },
     /** Weather: sun and sky light multipliers, haze colour and how much of it, haze density, sun disc. */
     weather: {
       clear: { sun: 1, skyLight: 1, haze: [0.76, 0.82, 0.87], hazeMix: 0, density: 1, sunDisc: 1 },

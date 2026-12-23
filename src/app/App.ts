@@ -30,12 +30,13 @@ import { AutoQuality, type SettingsStore } from '../ui/settings.ts';
 import { SurfaceModel } from '../vehicle/Surfaces.ts';
 import { WaterModel } from '../vehicle/Water.ts';
 import { Minimap } from '../ui/Minimap.ts';
-import { SkyController, type Weather, weathers } from '../render/SkyController.ts';
-import { choiceName, TIME_CHOICES, WEATHER_CHOICES, type Choice } from '../ui/Menu.ts';
+import { type Season, seasons, SkyController, type Weather, weathers } from '../render/SkyController.ts';
+import { SunShadow } from '../render/SunShadow.ts';
+import { choiceName, SEASON_CHOICES, TIME_CHOICES, WEATHER_CHOICES, type Choice } from '../ui/Menu.ts';
 import { kmh, tr } from '../ui/i18n.ts';
 import { PlaceGuide } from '../ui/PlaceGuide.ts';
 import { VehiclePhysics, type DriveInput } from '../vehicle/VehiclePhysics.ts';
-import { VehicleView } from '../vehicle/VehicleView.ts';
+import { CAR_SUN, VehicleView } from '../vehicle/VehicleView.ts';
 import { Input, PAD } from './Input.ts';
 
 type State = 'loading' | 'driving';
@@ -119,6 +120,8 @@ export class App {
   private underwater = 0;
   /** Time of day and weather. */
   private readonly sky: SkyController;
+  /** Terrain sun shadows around the camera. */
+  private readonly sunShadow: SunShadow;
   // Finding your way: place names, discoveries and the minimap.
   private readonly places: PlaceGuide;
   private readonly minimap: Minimap;
@@ -175,6 +178,9 @@ export class App {
     this.hud = new Hud(m);
     const [w, s, e, n] = m.grid.boundsLonLat;
     this.sky = new SkyController(this.env, (w + e) / 2, (s + n) / 2);
+    this.sunShadow = new SunShadow((x, z) => this.terrain.sampler.heightAt(x, z));
+    this.env.atmosphere.uniforms.uSunShadow.value = this.sunShadow.texture;
+    this.env.atmosphere.uniforms.uShadowRect.value = this.sunShadow.rect;
     this.menu = menu;
     this.settings = settings;
     menu.setCredits(m);
@@ -234,6 +240,7 @@ export class App {
       this.free.shift(dx, dz);
       this.effects.shift(dx, dz);
       this.minimap.shift(dx, dz);
+      this.sunShadow.shift(dx, dz);
       for (const o of [this.spawn, this.start, this.lastRoad, this.pendingPlace]) {
         o.x -= dx;
         o.z -= dz;
@@ -392,6 +399,9 @@ export class App {
     this.updateHud(dt);
     this.updateMap(dt);
     this.sky.update(dt, this.env.camera, this.env.renderer.domElement.height);
+    this.sunShadow.setSun(this.sky.sunDir);
+    this.sunShadow.update(dt, this.env.camera.position.x, this.env.camera.position.z);
+    CAR_SUN.value = this.sunShadow.shadowAt(this.vehiclePos.x, this.vehiclePos.z);
     this.input.endFrame();
     this.perf.endCpu();
   }
@@ -899,6 +909,7 @@ export class App {
     // Driving cameras (V), photo mode (P; K or Enter saves a PNG).
     if (i.wasPressed('KeyT')) this.cycleWorld('timeOfDay', TIME_CHOICES);
     if (i.wasPressed('KeyY')) this.cycleWorld('weather', WEATHER_CHOICES);
+    if (i.wasPressed('KeyU')) this.cycleWorld('season', SEASON_CHOICES);
     if (i.wasPressed('KeyM')) {
       // Small map, large map, off.
       if (this.settings.values.showMap && !this.minimap.isLarge) this.minimap.setLarge(true);
@@ -977,7 +988,8 @@ export class App {
     if (this.minimap) this.updatePicking();
     const time = config.sky.timeParam ?? v.timeOfDay;
     const weather = (config.sky.weatherParam ?? v.weather) as Weather;
-    this.sky.set(time === 'auto' ? 'auto' : Number(time), weathers.includes(weather) ? weather : 'clear');
+    const season = (config.sky.seasonParam ?? v.season) as Season;
+    this.sky.set(time === 'auto' ? 'auto' : Number(time), weathers.includes(weather) ? weather : 'clear', seasons.includes(season) ? season : 'summer');
     this.menu.refresh();
   }
 
@@ -995,7 +1007,7 @@ export class App {
   // ---- HUD ---------------------------------------------------------------------------------
 
   /** T and Y: the next time of day or weather, saved like any setting. */
-  private cycleWorld(key: 'timeOfDay' | 'weather', choices: Choice[]): void {
+  private cycleWorld(key: 'timeOfDay' | 'weather' | 'season', choices: Choice[]): void {
     const now = choices.findIndex(([v]) => v === this.settings.values[key]);
     const next = choices[(now + 1) % choices.length];
     const value = next[0];
@@ -1003,8 +1015,9 @@ export class App {
     this.settings.set(key, value);
     config.sky.timeParam = null; // a choice made in the game beats the URL parameter from now on
     config.sky.weatherParam = null;
+    config.sky.seasonParam = null;
     this.applySettings();
-    this.hud.notice(key === 'weather' ? `${tr('Weather', 'Veður')}: ${label}` : `${tr('Time of day', 'Tími dags')}: ${label}`, 2);
+    this.hud.notice(`${key === 'weather' ? tr('Weather', 'Veður') : key === 'season' ? tr('Season', 'Árstíð') : tr('Time of day', 'Tími dags')}: ${label}`, 2);
   }
 
   /** The saved position for this region, if any (projected coordinates). */

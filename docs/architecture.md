@@ -255,6 +255,17 @@ markup and calls the `onLanguage` listeners (the menu re-renders, the HUD rebuil
 line). Texts read at the moment they are shown (notices, the place card) need no listener. Names
 from the data (places, roads, licensor credits in the manifest) are shown as they are.
 
+**Terrain sun shadows** (`src/render/SunShadow.ts`, `config.sky.shadow`). No shadow maps: a 512 ×
+512 height grid at 40 m around the camera is sampled from the loaded terrain, 4 rows per frame
+(again after the camera moves 3 km, and every 30 s while finer tiles arrive), and a line sweep away
+from the sun (horizon mapping; Reusser, "Line-sweep terrain lighting") finds where the terrain
+towards the sun rises above the sun's line. That is 2.6 ms once, again only after the sun has moved
+0.3°. The result is one R8 texture: `Atmosphere.patchShader` scales the directional light by it in
+the terrain, road, water, rock, tree and building shaders (the sky light still reaches the shade,
+which therefore turns cool blue), and the car's materials read the value at its position
+(`CAR_SUN`). Fine relief is shaded by the normal lighting as before; this adds the long shadows of
+hills and mountains at low sun. `?shadows=0` switches it off.
+
 **Loading cover and look-ahead.** `#fade` covers the view in the sky's colour until no terrain
 tile is loading or queued (at most 4 s after driving starts), then fades out; a jump covers it
 again. Terrain, scatter and buildings are chosen around the camera moved ahead along the car's
@@ -272,12 +283,18 @@ in its texture (`CarSpec.paintInTexture`, the Duster), a small patch of `map_fra
 close in hue to the original paint (and saturated enough) to the new colour, keeping their
 lightness, so lights, trim and badges stay as they are.
 
-**Time of day and weather** (`src/render/SkyController.ts`, `config.sky`). The sun follows its real
-path for the manifest's centre latitude and longitude on a midsummer day (the palette is summer);
+**Time of day, weather and season** (`src/render/SkyController.ts`, `config.sky`). The sun follows
+its real path for the manifest's centre latitude and longitude on the season's day (summer:
+midsummer; winter: mid-February, about 12° at noon and 9½ hours of daylight);
 "Real time" is the solar time there (UTC + longitude / 15). Sun colour and intensity, sky light,
 haze, sky zenith and sun disc blend between the day colours (`config.render`), golden hour (sun
-below 18°) and twilight (below 4°). A sun higher than 30° is dimmed so flat ground keeps the
-brightness the palette was tuned for. Weather scales the sun and sky light, mixes the haze to grey
+below 18°), twilight (below 4°) and night (below −13°: dim blue, readable without headlights).
+How strong the sun and the sky light are comes from clear-sky irradiance (`clearSky`: the
+Kasten–Young air mass, Meinel's direct beam and Haurwitz's global irradiance): at 25° flat ground
+gets the tuned total light, split sun : sky = 1.1; elsewhere the total follows the global
+irradiance to the power 0.35 (the eye adapts) and the split follows the physical one, softened, so
+a low sun gives warm light against cool sky-lit shade while shaded slopes stay readable
+(`config.sky.light`). Winter keeps snow on the ground (`uSnow` at 0.92) and scales the grip by 0.82. Weather scales the sun and sky light, mixes the haze to grey
 and multiplies its density (fog ×14); rain and snow are one 7,000-point cloud wrapping around the
 camera, moved entirely in the vertex shader (one draw call, no CPU work per frame). Grip ×0.85 in
 rain, ×0.6 in snow. Wet ground: a shared `uWet` uniform (0–1) rises in about 10 s of rain and
@@ -428,5 +445,7 @@ to turn are `?lod=0.8`, `?view=8000`, `?dpr=1` and `?detail=0` (removes the deta
 | Performance overlay | own (renderer.info + GPU timer queries) | Needs terrain-specific figures (tiles, LOD, cache, colliders) next to FPS | stats.js (unmaintained), stats-gl (good GPU graphs; a possible later addition) |
 | DEM processing | **rasterio / GDAL, NumPy, pyproj** | Industry standard; reads remote, tiled GeoTIFFs over HTTP range requests | — |
 | Tests | Node's built-in test runner with type stripping, **playwright-core** for browser checks | No test framework dependency; playwright-core drives an installed Edge or Chrome without downloading browsers | Vitest, full Playwright |
+
+| Sky, sun and terrain light | own: clear-sky irradiance formulas (Kasten–Young, Meinel, Haurwitz), line-sweep horizon shadows | Physically based sun : sky balance and long terrain shadows with no extra pass, texture download or shadow map; works with the existing haze and Lambert materials | **@takram/three-atmosphere** (MIT, Bruneton's precomputed scattering: physically correct sky, sun colour and sky irradiance; the aerial perspective that would replace our haze is a post-processing effect, needs the `postprocessing` composer with float buffers and ECEF world coordinates: a possible later step for the sky dome alone); `postprocessing` (bloom, AgX tone mapping; one more full-screen pass); three's cascaded shadow maps (expensive over 16 km of terrain, the contrary of the look's no-real-time-shadows rule) |
 
 No frontend framework is used, because the UI is a few DOM text nodes.
