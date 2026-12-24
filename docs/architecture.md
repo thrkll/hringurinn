@@ -469,7 +469,11 @@ stores the car's projected position and heading every 5 s when it is dry and int
   start at the same junction, each of which would draw its own markings and junctions; the more
   major, then longer line stays), and the worker's `dropInside` drops short roads (≤ 80 m) lying
   wholly on the carriageway of a road at least as major (OpenStreetMap fragments left inside a
-  public road's junction by the dedupe).
+  public road's junction by the dedupe). It also trims merges: a road ending deep inside a
+  divided road (driven half width ≥ 6 m) at a shallow angle (< 35°), as ramps drawn to the
+  register's centreline do, is cut back to 1 m inside that carriageway, so it neither crosses
+  the lanes nor runs into the median barrier. Side roads at crossings keep their line, and with
+  it the median opening.
 - **Roads** are ribbon meshes. Each tile up to `roads.maxLevel` (default 2, i.e. 40 m samples,
   about 3–5 km from the camera) gets one road mesh, built in the worker together with the tile
   mesh and attached to it as a child:

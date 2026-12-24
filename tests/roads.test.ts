@@ -292,6 +292,23 @@ test('copies: a road lying on another along all its length is dropped; stubs ins
   assert.deepEqual(file.roads.map((r) => r.id), [1, 3, 6, 7]);
 });
 
+test('merges: a ramp drawn to a divided road centreline is cut back to its carriageway; a crossing road is not', () => {
+  const file = parseRoadFile({
+    names: [],
+    roads: [
+      road(1, 0, [[0, 50], [400, 50]]), // divided road, driven half 8
+      road(2, 1, [[100, 80], [200, 58], [260, 50]]), // ramp ending on the centreline at a shallow angle
+      road(3, 1, [[300, 120], [300, 50]]), // side road meeting it square: keeps its line
+    ],
+  });
+  dropInside(file, [8, 2.5]);
+  const ramp = file.roads.find((r) => r.id === 2)!, side = file.roads.find((r) => r.id === 3)!;
+  const end = ramp.xs.length - 1;
+  assert.ok(Math.abs(ramp.zs[end] - 50 - 7) < 1, `ramp ends ${ramp.zs[end] - 50} m from the centreline`);
+  assert.ok(ramp.xs[0] === 100 && Math.abs(ramp.cum[end] - ramp.length) < 1e-9);
+  assert.equal(side.zs[side.zs.length - 1], 50);
+});
+
 test('overlap mask: where a road runs on another carriageway its edge opens and its centre stops', () => {
   // A ramp merging into a main road at a shallow angle, then running beside it.
   const file = parseRoadFile({

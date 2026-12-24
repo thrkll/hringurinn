@@ -232,8 +232,111 @@ export function dropInside(file: RoadFile, drivenHalf: number[]): void {
     }
     if (all) dropped[r] = 1;
   }
-  if (!dropped.some((d) => d)) return;
-  file.roads = roads.filter((_, r) => !dropped[r]);
+  if (dropped.some((d) => d)) file.roads = roads.filter((_, r) => !dropped[r]);
+  trimMerges(file.roads, drivenHalf);
+}
+
+/** Roads at least this wide (driven half width, metres) are divided: merging lines are trimmed. */
+const MERGE_HALF = 6;
+/** Cosine of the widest angle at which an ending road counts as merging. */
+const MERGE_COS = Math.cos((35 * Math.PI) / 180);
+
+/**
+ * Ramps and slip roads drawn to a divided road's centreline (register lines meet there) are cut back
+ * to 1 m inside its carriageway, so they neither cross its lanes nor run into its median barrier. Only
+ * ends meeting the wide road at a shallow angle count: side roads at a crossing keep their line, and
+ * with it the opening in the median. Roads with bridge spans, rings and roads running on from the wide
+ * road's end are left alone.
+ */
+function trimMerges(roads: RoadLine[], drivenHalf: number[]): void {
+  // Distance from (x, z) to a road's line; the unit direction of the nearest segment in nx, nz.
+  let nx = 0, nz = 0, px = 0, pz = 0;
+  const distTo = (road: RoadLine, x: number, z: number) => {
+    let best = Infinity;
+    for (let k = 0; k + 1 < road.xs.length; k++) {
+      const ax = road.xs[k], az = road.zs[k], dx = road.xs[k + 1] - ax, dz = road.zs[k + 1] - az;
+      const l2 = dx * dx + dz * dz;
+      if (l2 <= 0) continue;
+      const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2));
+      const d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+      if (d < best) {
+        best = d;
+        nx = dx / Math.sqrt(l2);
+        nz = dz / Math.sqrt(l2);
+        px = ax + dx * t;
+        pz = az + dz * t;
+      }
+    }
+    return best;
+  };
+  for (const own of roads) {
+    if (own.spans || own.length < 12 || (drivenHalf[own.cls] ?? 0) >= MERGE_HALF) continue;
+    const last = own.xs.length - 1;
+    if (Math.hypot(own.xs[last] - own.xs[0], own.zs[last] - own.zs[0]) < 1) continue; // a ring
+    let from = 0, to = own.length;
+    for (let end = 0; end < 2; end++) {
+      const s0 = end ? own.length : 0, dir = end ? -1 : 1;
+      const [ex, ez] = pointAt(own, s0);
+      const [ix, iz] = pointAt(own, s0 + dir * 8);
+      const tl = Math.hypot(ex - ix, ez - iz);
+      if (tl < 1) continue;
+      for (const other of roads) {
+        const half = drivenHalf[other.cls] ?? 0;
+        if (other === own || half < MERGE_HALF) continue;
+        if (ex < other.minX - half || ex > other.maxX + half || ez < other.minZ - half || ez > other.maxZ + half) continue;
+        if (distTo(other, ex, ez) >= half - 1) continue;
+        // Running on from the wide road's end (the road narrows): no merge.
+        const oe = other.xs.length - 1;
+        if (Math.min(Math.hypot(px - other.xs[0], pz - other.zs[0]), Math.hypot(px - other.xs[oe], pz - other.zs[oe])) < 2 * half) continue;
+        if (Math.abs(((ex - ix) * nx + (ez - iz) * nz) / tl) < MERGE_COS) continue;
+        // Walk in from the end until the line is no more than 1 m inside the carriageway.
+        const limit = Math.min(60, own.length - 6);
+        let s = 1;
+        while (s < limit) {
+          const [x, z] = pointAt(own, s0 + dir * s);
+          if (distTo(other, x, z) >= half - 1) break;
+          s += 1;
+        }
+        if (s >= limit) continue;
+        if (end) to = Math.min(to, own.length - s);
+        else from = Math.max(from, s);
+        break;
+      }
+    }
+    if (from > 0 || to < own.length) cutRoad(own, from, to);
+  }
+}
+
+/** Shortens a road (in place) to the stretch from `from` to `to` metres along it. */
+function cutRoad(road: RoadLine, from: number, to: number): void {
+  const xs: number[] = [], zs: number[] = [];
+  const [x0, z0] = pointAt(road, from);
+  xs.push(x0);
+  zs.push(z0);
+  for (let k = 0; k < road.xs.length; k++) {
+    if (road.cum[k] > from + 0.05 && road.cum[k] < to - 0.05) {
+      xs.push(road.xs[k]);
+      zs.push(road.zs[k]);
+    }
+  }
+  const [x1, z1] = pointAt(road, to);
+  xs.push(x1);
+  zs.push(z1);
+  const n = xs.length;
+  const cum = new Float64Array(n);
+  road.minX = road.maxX = xs[0];
+  road.minZ = road.maxZ = zs[0];
+  for (let k = 1; k < n; k++) {
+    cum[k] = cum[k - 1] + Math.hypot(xs[k] - xs[k - 1], zs[k] - zs[k - 1]);
+    road.minX = Math.min(road.minX, xs[k]);
+    road.maxX = Math.max(road.maxX, xs[k]);
+    road.minZ = Math.min(road.minZ, zs[k]);
+    road.maxZ = Math.max(road.maxZ, zs[k]);
+  }
+  road.xs = Float64Array.from(xs);
+  road.zs = Float64Array.from(zs);
+  road.cum = cum;
+  road.length = cum[n - 1];
 }
 
 /** A road this close (metres) along all of its length to another one is a copy of it. */
