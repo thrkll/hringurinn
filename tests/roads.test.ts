@@ -9,7 +9,8 @@ import { gunzipSync } from 'node:zlib';
 import { decodeTile, sampleGrid } from '../src/terrain/heightGrid.ts';
 import type { RootManifest, TerrainManifest } from '../src/terrain/manifest.ts';
 import { BridgeIndex } from '../src/terrain/bridges.ts';
-import { buildRoadMesh, findJunctions, parseRoadFile, type RoadMeshArrays, type RoadMeshParams } from '../src/terrain/roads.ts';
+import { buildRoadMesh, dropInside, findJunctions, parseRoadFile, type RoadMeshArrays, type RoadMeshParams } from '../src/terrain/roads.ts';
+import { RoadIndex } from '../src/terrain/furniture.ts';
 
 const T = 16;
 const A = 1;
@@ -271,4 +272,62 @@ test('junctions: crossings on both sides, a T on its side, a split way runs stra
   let maxEnd = 0;
   for (let v = 0; v < m4.road.length / 4; v++) if (m4.road[v * 4 + 1] > 55) maxEnd = Math.max(maxEnd, m4.road[v * 4 + 2]);
   assert.ok(maxEnd > 50, 'no line end at the split');
+});
+
+test('copies: a road lying on another along all its length is dropped; stubs inside a carriageway too', () => {
+  const file = parseRoadFile({
+    names: [],
+    roads: [
+      road(1, 0, [[0, 50], [200, 50]]),
+      road(2, 0, [[0, 50.2], [120, 50.1]]), // a shorter copy of road 1 (the register's nested sections)
+      road(3, 0, [[0, 80], [200, 80]]), // two copies of equal length: the lower id stays
+      road(4, 0, [[0, 80], [200, 80]]),
+      road(5, 1, [[50, 49], [60, 52]]), // a minor stub on road 1's carriageway
+      road(6, 1, [[100, 50], [100, 120]]), // a minor road joining road 1: stays
+      road(7, 0, [[0, 52], [100, 70]]), // leaves road 1: not a copy
+    ],
+  });
+  assert.deepEqual(file.roads.map((r) => r.id), [1, 3, 5, 6, 7]);
+  dropInside(file, [3, 1.5]);
+  assert.deepEqual(file.roads.map((r) => r.id), [1, 3, 6, 7]);
+});
+
+test('overlap mask: where a road runs on another carriageway its edge opens and its centre stops', () => {
+  // A ramp merging into a main road at a shallow angle, then running beside it.
+  const file = parseRoadFile({
+    names: [],
+    roads: [
+      road(1, 0, [[0, 50], [160, 50]]),
+      road(2, 1, [[0, 60], [60, 52], [160, 52]]), // its centre 2 m from road 1's: on it
+    ],
+  });
+  findJunctions(file.roads, [3, 1.5]);
+  const index = new RoadIndex(file.roads, [3, 1.5]);
+  const p = params(0, 0);
+  const overlap = (x: number, z: number, r: (typeof file.roads)[0], centre: boolean) => index.clearOf(x, z, r, p.halfWidths, centre ? r.cls : Infinity, centre);
+  const h = new Float32Array(n * n).fill(10);
+  const ramp = buildRoadMesh([file.roads[1]], h, p, overlap)!;
+  let merged = 0, apart = 0;
+  for (let v = 0; v < ramp.join.length / 4; v++) {
+    const s = ramp.road[v * 4 + 1];
+    const [l, r, c] = [ramp.join[v * 4], ramp.join[v * 4 + 1], ramp.join[v * 4 + 2]];
+    if (s > 100 && s < 150) {
+      merged++;
+      // Its left edge (north, z 50.5) and its centre (z 52) lie on road 1; its right edge (south,
+      // z 53.5) is beyond road 1's driven edge (z 53).
+      assert.ok(l < 0 && c < 0, `merged at s ${s}: ${l} ${r} ${c}`);
+      assert.ok(r > 0, `outer edge at s ${s} stays: ${r}`);
+    }
+    if (s < 5) {
+      apart++;
+      assert.ok(l > 0 && r > 0 && c > 0, `apart at s ${s}: ${l} ${r} ${c}`);
+    }
+  }
+  assert.ok(merged > 0 && apart > 0);
+  // The main road keeps its centre markings (the ramp is more minor) but opens its edge.
+  const main = buildRoadMesh([file.roads[0]], h, p, overlap)!;
+  for (let v = 0; v < main.join.length / 4; v++) {
+    const s = main.road[v * 4 + 1];
+    if (s > 100 && s < 150) assert.ok(main.join[v * 4 + 2] > 0 && main.join[v * 4 + 1] < 0, `main at s ${s}`);
+  }
 });

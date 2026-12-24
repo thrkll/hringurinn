@@ -361,7 +361,7 @@ export class TerrainManager {
       posts,
       railsUrl: posts ? this.index.railFileUrl(rx, ry) : null,
       params: { ...base, cellSize: info.cellSize, offsetX: info.west - grid.originX, offsetZ: grid.originY - info.north },
-      clearance: config.furniture.rails.clearance,
+      rails: { clearance: config.furniture.rails.clearance, maxPush: config.furniture.rails.maxPush, minPiece: config.furniture.rails.minPiece, medianHalf: config.furniture.rails.medianHalf },
       bridges,
     };
   }

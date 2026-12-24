@@ -15,7 +15,7 @@
 import { config } from '../config.ts';
 import { rootDistance, type TileIndex } from './manifest.ts';
 import { BridgeIndex } from './bridges.ts';
-import { parseRoadFile, type RoadClassInfo, type RoadFile } from './roads.ts';
+import { dropInside, parseRoadFile, type RoadClassInfo, type RoadFile } from './roads.ts';
 
 export type RoadFileFetcher = (url: string) => Promise<RoadFile>;
 
@@ -170,8 +170,10 @@ export class RoadNetwork {
     await Promise.all([...this.files.values()]);
   }
 
-  /** Adds the roads of a parsed road file (roads already present, by id, are skipped). */
+  /** Adds the roads of a parsed road file (roads already present, by id, are skipped), less the
+   *  fragments the tile worker does not draw either (`dropInside`). */
   addFile(file: RoadFile): void {
+    dropInside(file, this.halfWidths);
     const c = this.cell;
     const reach = c * Math.SQRT1_2; // cell centre to corner
     for (const road of file.roads) {
@@ -247,9 +249,10 @@ export class RoadNetwork {
    * ranked by the distance beyond their driven half width, so a point on a wide road next to a
    * narrow one belongs to the road it is on. Returns `found`; details are in the result fields,
    * with the closest point of that road's centreline in nearX, nearZ. With a height `y`, a road
-   * on a bridge deck more than 4 m above or below it (an overpass) does not count.
+   * on a bridge deck more than 4 m above or below it (an overpass) does not count; nor does road
+   * `excludeId`.
    */
-  query(x: number, z: number, radius: number, y = NaN): boolean {
+  query(x: number, z: number, radius: number, y = NaN, excludeId = -1): boolean {
     const gx = x + this.offsetX;
     const gz = z + this.offsetZ;
     const c = this.cell;
@@ -270,6 +273,7 @@ export class RoadNetwork {
           const d = segmentDistance(gx, gz, this.ax[s], this.az[s], this.bx[s], this.bz[s]);
           if (d > radius) continue;
           const r = this.segRoad[s];
+          if (excludeId >= 0 && this.roadIds[r] === excludeId) continue;
           const score = d - this.halfWidths[this.roadCls[r]];
           if (score < bestScore && this.roadSpans[r] && y === y) {
             const deck = this.bridges.heightAt(gx, gz, 1, y, this.roadIds[r]);

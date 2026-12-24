@@ -38,6 +38,7 @@ from demtiles.roads import (  # noqa: E402
     fetched_on,
     finish_roadside,
     load_roads,
+    cut_at_rings,
     load_streets,
     osm_streets,
     road_profile,
@@ -170,8 +171,10 @@ def main() -> None:
         if cfg.streets:
             streets_cfg = load_streets(Path(__file__).resolve().parent / cfg.streets)
             offset = len(roads_cfg.classes)
-            roads += osm_streets(streets_cfg, frame.crs, bounds, cache, roads, [c.width for c in roads_cfg.classes], offset)
+            streets = osm_streets(streets_cfg, frame.crs, bounds, cache, roads, [c.width for c in roads_cfg.classes], offset)
+            rings = {offset + i for i, c in enumerate(streets_cfg.classes) if c.name in streets_cfg.roundabout_classes}
             roads_cfg.classes = roads_cfg.classes + streets_cfg.classes
+            roads = cut_at_rings(roads, streets, rings, [c.width for c in roads_cfg.classes]) + streets
         lengths = np.zeros(len(roads_cfg.classes))
         for r in roads:
             lengths[r.cls] += float(np.hypot(*np.diff(r.xy, axis=0).T).sum())

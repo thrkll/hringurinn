@@ -29,11 +29,13 @@ is to make the whole of Iceland explorable, including the seabed.
   corrugated iron, plaster, concrete panels or timber, windows and doors, shop fronts with sign
   bands where OSM maps shops and cafés, and greenhouses that glow under their grow lights at
   night. Lawns, gardens, car parks and yards from OSM on the ground around them.
-- Real roads from Vegagerðin, from the Ring Road to F-road tracks. Asphalt carries Icelandic
-  markings, patches, cracks and worn paint; gravel roads and tracks have their own look. At
-  junctions sidewalks open with rounded kerbs and markings break. Yellow edge posts line rural
+- Real roads from Vegagerðin, from the Ring Road to F-road tracks, with town streets and motorway
+  ramps from OpenStreetMap. Asphalt carries Icelandic markings, patches, cracks and worn paint;
+  gravel roads and tracks have their own look. At junctions and merges sidewalks open with
+  rounded kerbs and markings break; no kerb or line crosses another carriageway. Yellow edge posts line rural
   roads, their reflectors catching the headlights at night, and Vegagerðin's surveyed guard rails
-  (W-beam, wire rope, pipe) stand where they are in reality and stop the car. Rivers and lower
+  (W-beam, wire rope, pipe) stand beside the roads, never across them, with median barriers on
+  divided roads, and stop the car. Rivers and lower
   roads pass under real bridges: decks with railings on piers, arches, trusses and the suspension
   bridge at Selfoss, by the structure type in Vegagerðin's bridge register. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
@@ -300,6 +302,7 @@ npm run test:buildings # building colliders match the drawn roofs, walls are sol
 node scripts/radio-check.mjs [--offline]  # every live station plays (or, offline, fails politely)
 node scripts/water-check.mjs  # deep water drowns, the Pajero fords a stream, the map edge stops the car
 node scripts/bridge-check.mjs  # drives across Ölfusá, Þjórsá, Stóra-Laxá and a Reykjavík overpass: on the deck, dry, and off the far end
+node scripts/road-check.mjs [--count 12 --seed 1 --kinds junction,ramp,roundabout,rail --at "x,z"]  # random junctions, ramps, roundabouts, rail sites: top/drive shots, rails vs roads, drives through (test-results/road-check.json)
 node scripts/views.mjs --label x  # fixed close-up viewpoints per land-cover type, for before/after looks
 ```
 

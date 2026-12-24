@@ -4,9 +4,9 @@
  * thread. Results are returned as transferable typed arrays (no copying).
  */
 import { buildTileMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays } from './heightGrid.ts';
-import { buildRoadMesh, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshParams } from './roads.ts';
+import { buildRoadMesh, dropInside, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshParams } from './roads.ts';
 import { BridgeIndex, emitBridges, type BridgeParams } from './bridges.ts';
-import { finishArrays, furnitureInto, parseRailFile, placeRails, RoadIndex, type FurnitureArrays, type FurnitureParams, type RailFile } from './furniture.ts';
+import { finishArrays, furnitureInto, parseRailFile, placeRails, RoadIndex, type FurnitureArrays, type PlaceRailOptions, type FurnitureParams, type RailFile } from './furniture.ts';
 import { Builder } from './meshBuilder.ts';
 
 export interface TileWorkerRequest {
@@ -64,6 +64,7 @@ function roadFile(url: string, drivenHalf: number[]): Promise<RoadFile> {
     if (roadFiles.size >= ROAD_FILES_KEPT) roadFiles.delete(roadFiles.keys().next().value!);
     file = readTile(url).then((r) => {
       const f = parseRoadFile(JSON.parse(new TextDecoder().decode(r.data)));
+      dropInside(f, drivenHalf);
       findJunctions(f.roads, drivenHalf);
       return f;
     });
@@ -79,7 +80,8 @@ export interface FurnitureRequest {
   posts: boolean;
   railsUrl: string | null;
   params: FurnitureParams;
-  clearance: number;
+  /** Guard rail placement (furniture.ts placeRails). */
+  rails: Omit<PlaceRailOptions, 'skip'>;
   /** Bridge drawing, or null (the region has none). Tile fields come from `params`. */
   bridges: Omit<BridgeParams, 'tileCells' | 'apron' | 'cellSize' | 'offsetX' | 'offsetZ'> | null;
 }
@@ -105,13 +107,19 @@ function roadIndex(file: RoadFile, drivenHalf: number[]): RoadIndex {
 /** Guard rails per root, placed beside that root's roads; kept as long as the road file. */
 const railFiles = new Map<string, Promise<RailFile>>();
 
-function railFile(url: string, roads: RoadFile, drivenHalf: number[], clearance: number): Promise<RailFile> {
+function railFile(url: string, roads: RoadFile, drivenHalf: number[], options: Omit<PlaceRailOptions, 'skip'>): Promise<RailFile> {
   let file = railFiles.get(url);
   if (!file) {
     if (railFiles.size >= ROAD_FILES_KEPT) railFiles.delete(railFiles.keys().next().value!);
     file = readTile(url).then((r) => {
       const f = parseRailFile(JSON.parse(new TextDecoder().decode(r.data)));
-      placeRails(f.rails, roadIndex(roads, drivenHalf).closestRoad(), clearance);
+      const decks = deckIndex(roads);
+      const index = roadIndex(roads, drivenHalf);
+      f.rails = placeRails(f.rails, index.closestRoad(), {
+        ...options,
+        onOther: index.onOtherRoad(),
+        skip: (x, z) => Number.isFinite(decks.heightAt(x, z, 2)),
+      });
       return f;
     });
     file.catch(() => railFiles.delete(url));
@@ -136,7 +144,9 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     let furniture: FurnitureArrays | null = null;
     if (mesh && req.roads) {
       const file = await roadFile(req.roads.url, req.roads.params.drivenHalf);
-      roads = buildRoadMesh(file.roads, heights, req.roads.params);
+      const rp = req.roads.params;
+      const ri = roadIndex(file, rp.drivenHalf);
+      roads = buildRoadMesh(file.roads, heights, rp, (x, z, road, centre) => ri.clearOf(x, z, road, rp.halfWidths, centre ? road.cls : Infinity, centre));
       const f = req.furniture;
       if (f) {
         const out = new Builder();
@@ -150,7 +160,7 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         }
         const bridgeIndices = out.idx.length;
         if (f.posts) {
-          const rails = f.railsUrl ? (await railFile(f.railsUrl, file, f.params.drivenHalf, f.clearance)).rails : null;
+          const rails = f.railsUrl ? (await railFile(f.railsUrl, file, f.params.drivenHalf, f.rails)).rails : null;
           furnitureInto(out, file.roads, index, rails, heights, materials, f.params, deckIndex(file));
         }
         furniture = finishArrays(out);

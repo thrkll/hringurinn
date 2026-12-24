@@ -217,8 +217,9 @@ export const config = {
       marking: [0.9, 0.9, 0.86],
     },
     /** Markings per class: full = dashed centre + solid edges, centre = dashed centre + dashed
-     *  edges, edges = dashed edges only, wide = double centre + lane lines + solid edges. */
-    markings: { motorway: 'wide', trunk_wide: 'wide', trunk: 'full', paved: 'centre', paved_narrow: 'edges', street_main: 'centre' } as Record<string, string>,
+     *  edges, edges = dashed edges only, wide = double centre + lane lines + solid edges, solid =
+     *  solid edges only (one-lane ramps). */
+    markings: { motorway: 'wide', trunk_wide: 'wide', trunk: 'full', paved: 'centre', paved_narrow: 'edges', street_main: 'centre', ramp: 'solid', roundabout: 'solid', roundabout_2: 'full' } as Record<string, string>,
     /** Junctions (roads.ts findJunctions): sidewalks, shoulders and edge lines open where another
      *  road joins, with kerbs rounded to this radius (m); the corner is filled with the surface. */
     junctionCorner: 2.5,
@@ -234,7 +235,7 @@ export const config = {
       cracks: 0.35,
       markings: 0.7,
       crumble: { paved: 0.18, gravel: 0.35, track: 0 } as Record<string, number>,
-      crumbleClass: { street_main: 0, street: 0, street_service: 0.04 } as Record<string, number>,
+      crumbleClass: { roundabout: 0, roundabout_2: 0, ramp: 0, street_main: 0, street: 0, street_service: 0.04 } as Record<string, number>,
     },
   },
 
@@ -251,7 +252,7 @@ export const config = {
     /** Tiles farther than this (m) from the focus draw no furniture: it is sub-pixel there. */
     drawDistance: 1500,
     posts: {
-      classes: ['motorway', 'trunk_wide', 'trunk', 'paved', 'paved_narrow', 'gravel', 'gravel_narrow'],
+      classes: ['motorway', 'trunk_wide', 'trunk', 'ramp', 'paved', 'paved_narrow', 'gravel', 'gravel_narrow'],
       spacing: 50,
       /** Metres beyond the shoulder (config.roads.shoulder). */
       beyondShoulder: 0.5,
@@ -265,7 +266,11 @@ export const config = {
       town: ['urban'],
       townDistance: 30,
     },
-    rails: { step: 2, clearance: 0.6, collideRadius: 60, rebuildDistance: 10 },
+    /** Guard rails (furniture.ts placeRails): sample step, gap to the driven edge, the deepest a
+     *  surveyed point inside a carriageway is pushed out (deeper ones are dropped), shortest piece
+     *  kept, half width from which a road is a divided one drawn as one line (median rails go on
+     *  its centreline) (metres); physics radius and rebuild distance. */
+    rails: { step: 2, clearance: 0.6, maxPush: 2.5, minPiece: 4, medianHalf: 6, collideRadius: 60, rebuildDistance: 10 },
     /** Brightness of a reflector in the headlights, relative to the lit post. */
     reflectorGain: 40,
     colours: {

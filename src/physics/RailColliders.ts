@@ -87,15 +87,23 @@ export class RailColliders {
       const cx = this.geo.localX(grid.originX + (rx + 0.5) * size), cz = this.geo.localZ(grid.originY - (ry + 0.5) * size);
       if (!this.roads.loadedAt(cx, cz)) continue;
       const roads = this.roads;
-      placeRails(rails, (px, pz, out) => {
+      const placed = placeRails(rails, (px, pz, out) => {
         if (!roads.query(px - roads.offsetX, pz - roads.offsetZ, 20)) return false;
         out[0] = roads.nearX + roads.offsetX;
         out[1] = roads.nearZ + roads.offsetZ;
         out[2] = roads.halfWidths[roads.roadClass] ?? 3;
         return true;
-      }, config.furniture.rails.clearance);
-      for (const r of rails) if (!this.rails.has(r.id)) this.rails.set(r.id, r);
-      this.files.set(key, rails);
+      }, {
+        ...config.furniture.rails,
+        skip: (px, pz) => Number.isFinite(roads.deckAt(px - roads.offsetX, pz - roads.offsetZ, 2)),
+        onOther: (px, pz) => {
+          const sx = px - roads.offsetX, sz = pz - roads.offsetZ;
+          if (!roads.query(sx, sz, 20)) return false;
+          return roads.query(sx, sz, 20, NaN, roads.roadId) && roads.distance < (roads.halfWidths[roads.roadClass] ?? 3) - 0.3;
+        },
+      });
+      for (const r of placed) if (!this.rails.has(r.id)) this.rails.set(r.id, r);
+      this.files.set(key, placed);
       this.pending.delete(key);
       this.dirty = true;
     }

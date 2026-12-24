@@ -82,13 +82,48 @@ function measure(r: RailLine): void {
  */
 export type ClosestRoad = (x: number, z: number, out: number[]) => boolean;
 
+/** Options for placeRails. */
+export interface PlaceRailOptions {
+  /** Gap kept between a rail and the driven edge of its road (metres). */
+  clearance: number;
+  /** Sample spacing (metres). */
+  step?: number;
+  /** A point this far or farther inside a driven edge is not pushed out but dropped (metres). */
+  maxPush?: number;
+  /** Pieces shorter than this are dropped (metres). */
+  minPiece?: number;
+  /** Roads at least this wide (driven half width, metres) are divided carriageways drawn as one
+   *  line: a rail mostly deep inside one is its median barrier and goes on the centreline. */
+  medianHalf?: number;
+  /** True where (x, z) lies on the carriageway of a road other than the one whose centreline is
+   *  nearest: median rails are cut there (a road joining or crossing a divided one). */
+  onOther?: (x: number, z: number) => boolean;
+  /** True under or on a bridge deck: such points are left alone (the deck has its own parapets,
+   *  and the road over or under it is another level). */
+  skip?: (x: number, z: number) => boolean;
+}
+
+/** A point this far inside a driven edge is on the carriageway (metres). */
+const ON_CARRIAGEWAY = 0.3;
+
 /**
- * Densifies rails to `step` metres, pushes points that lie closer to a road's centreline than its
- * driven half width + `clearance` out to that distance (median rails stay put), and sets each
- * rail's face from the side most of its points see the road on. Coordinates as the roads'.
+ * Places surveyed guard rails beside the drawn roads. Densifies them to `step` metres, pushes
+ * points that lie a little inside a road's driven half width + `clearance` out to that distance,
+ * and drops points that lie deep inside a carriageway (more than `maxPush` to push out: the survey
+ * and our road disagree there, typically a rail end at a junction, a ramp splitting off or a road
+ * crossing), as well as points and segments that still end up on any carriageway (a push off one
+ * road onto another, between a ramp and its main road). Rails are split where points are dropped;
+ * the first piece keeps the rail object and its id, further pieces get ids `id * 64 + piece`.
+ * Median rails stay put. Sets each rail's face from the side most of its points see the road on.
+ * Returns the placed pieces. Coordinates as the roads'.
  */
-export function placeRails(rails: RailLine[], closest: ClosestRoad, clearance: number, step = 3): void {
+export function placeRails(rails: RailLine[], closest: ClosestRoad, options: PlaceRailOptions | number, legacyStep?: number): RailLine[] {
+  const o: PlaceRailOptions = typeof options === 'number' ? { clearance: options, step: legacyStep } : options;
+  const step = o.step ?? 3, maxPush = o.maxPush ?? 2.5, minPiece = o.minPiece ?? 4, clearance = o.clearance;
   const out = [0, 0, 0];
+  const placed: RailLine[] = [];
+  const onCarriageway = (x: number, z: number) =>
+    !o.skip?.(x, z) && closest(x, z, out) && Math.hypot(x - out[0], z - out[1]) < out[2] - ON_CARRIAGEWAY;
   for (const r of rails) {
     const xs: number[] = [];
     const zs: number[] = [];
@@ -101,27 +136,89 @@ export function placeRails(rails: RailLine[], closest: ClosestRoad, clearance: n
     }
     xs.push(r.xs[r.xs.length - 1]);
     zs.push(r.zs[r.zs.length - 1]);
+    const n = xs.length;
+    let median = r.median;
+    if (!median && o.medianHalf !== undefined) {
+      // A median barrier of a divided road drawn as one line: most points deep inside it.
+      let deep = 0;
+      for (let i = 0; i < n; i++) {
+        if (o.skip?.(xs[i], zs[i]) || !closest(xs[i], zs[i], out)) continue;
+        if (out[2] >= o.medianHalf && Math.hypot(xs[i] - out[0], zs[i] - out[1]) < out[2] - maxPush) deep++;
+      }
+      if (deep > n / 2) {
+        median = true;
+        for (let i = 0; i < n; i++) {
+          if (o.skip?.(xs[i], zs[i]) || !closest(xs[i], zs[i], out) || out[2] < o.medianHalf) continue;
+          xs[i] = out[0];
+          zs[i] = out[1];
+        }
+      }
+    }
+    const keep = new Uint8Array(n).fill(1);
     let votes = 0;
-    for (let i = 0; i < xs.length; i++) {
-      if (!closest(xs[i], zs[i], out)) continue;
-      const a = Math.max(0, i - 1), b = Math.min(xs.length - 1, i + 1);
+    for (let i = 0; i < n; i++) {
+      if (o.skip?.(xs[i], zs[i]) || !closest(xs[i], zs[i], out)) continue;
+      const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
       const tx = xs[b] - xs[a], tz = zs[b] - zs[a];
       const dx = xs[i] - out[0], dz = zs[i] - out[1];
       // Left normal of the rail = (tz, -tx); the road lies at -d from the point.
       votes += -dx * tz + dz * tx > 0 ? 1 : -1;
       const d = Math.hypot(dx, dz);
       const need = out[2] + clearance;
-      if (!r.median && d > 0.05 && d < need) {
+      if (median || d >= need) continue;
+      if (need - d > maxPush) keep[i] = 0;
+      else if (d > 0.05) {
         xs[i] = out[0] + (dx * need) / d;
         zs[i] = out[1] + (dz * need) / d;
       }
     }
-    r.xs = xs;
-    r.zs = zs;
-    r.face = r.median ? 0 : votes >= 0 ? 1 : -1;
-    measure(r);
+    // Pushed off one road onto another, or crossing a carriageway between two samples: break there.
+    const breakAfter = new Uint8Array(n);
+    if (median && o.onOther) {
+      for (let i = 0; i < n; i++) if (keep[i] && !o.skip?.(xs[i], zs[i]) && o.onOther(xs[i], zs[i])) keep[i] = 0;
+    }
+    if (!median) {
+      for (let i = 0; i < n; i++) if (keep[i] && onCarriageway(xs[i], zs[i])) keep[i] = 0;
+      for (let i = 0; i + 1 < n; i++) {
+        if (keep[i] && keep[i + 1] && onCarriageway((xs[i] + xs[i + 1]) / 2, (zs[i] + zs[i + 1]) / 2)) breakAfter[i] = 1;
+      }
+    }
+    const face = median ? 0 : votes >= 0 ? 1 : -1;
+    let piece = 0;
+    for (let i = 0; i < n; ) {
+      if (!keep[i]) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j + 1 < n && keep[j + 1] && !breakAfter[j]) j++;
+      const px = xs.slice(i, j + 1), pz = zs.slice(i, j + 1);
+      let len = 0;
+      for (let k = 1; k < px.length; k++) len += Math.hypot(px[k] - px[k - 1], pz[k] - pz[k - 1]);
+      if (px.length >= 2 && len >= minPiece) {
+        const line: RailLine = piece === 0 ? r : { ...r, id: r.id * 64 + piece };
+        line.xs = px;
+        line.zs = pz;
+        line.face = face;
+        line.median = median;
+        measure(line);
+        placed.push(line);
+        piece++;
+      }
+      i = j + 1;
+    }
+    if (piece === 0) {
+      // Nothing left: keep the object consistent for callers that still hold it.
+      r.xs = [];
+      r.zs = [];
+      measure(r);
+    }
   }
+  return placed;
 }
+
+/** Cell size of RoadIndex's fine hash (clearOf, metres). */
+const FINE_CELL = 12;
 
 /** Spatial index of road centreline segments, for the furniture's "which road is here" questions. */
 export class RoadIndex {
@@ -133,11 +230,14 @@ export class RoadIndex {
   private readonly hash = new Map<number, number[]>();
   private readonly roads: RoadLine[];
   private readonly half: number[];
+  private readonly maxHalf: number;
+  private fine: Map<number, number[]> | null = null;
   private readonly cell: number;
 
   constructor(roads: RoadLine[], drivenHalf: number[], cell = 32) {
     this.roads = roads;
     this.half = drivenHalf;
+    this.maxHalf = Math.max(0, ...drivenHalf);
     this.cell = cell;
     for (let r = 0; r < roads.length; r++) {
       const road = roads[r];
@@ -187,6 +287,83 @@ export class RoadIndex {
       }
     }
     return this.road >= 0;
+  }
+
+  /**
+   * How far (x, z) lies beyond the driven edge of the nearest other drawn road (negative: inside
+   * its carriageway), for the ribbons' overlap mask (roads.ts RoadOverlap). Leaves out `self`,
+   * roads not drawn (`drawn[class]` ≤ 0), roads more minor than `maxClass` (a larger class index),
+   * the stretch of a road on a bridge deck (another level), and a road whose nearest point is an
+   * end that meets one of self's ends (the same street split into ways, or a corner: findJunctions
+   * handles those). With `interior`, also roads whose nearest point is one of their ends (a road
+   * ending on self's centreline is a T, not an overlap of self's centre). 99 when none is near.
+   */
+  clearOf(x: number, z: number, self: RoadLine, drawn: number[], maxClass = Infinity, interior = false): number {
+    // Only a carriageway that can reach (x, z) matters (the result is used where it is below ~1 m).
+    const radius = this.maxHalf + 1;
+    const c = FINE_CELL;
+    const hash = this.fineHash();
+    let best = 99;
+    const sx0 = self.xs[0], sz0 = self.zs[0], sx1 = self.xs[self.xs.length - 1], sz1 = self.zs[self.zs.length - 1];
+    for (let cz = Math.floor((z - radius) / c); cz <= Math.floor((z + radius) / c); cz++) {
+      for (let cx = Math.floor((x - radius) / c); cx <= Math.floor((x + radius) / c); cx++) {
+        const list = hash.get((cx + 0x8000) * 0x10000 + (cz + 0x8000));
+        if (!list) continue;
+        for (let i = 0; i < list.length; i += 2) {
+          const road = this.roads[list[i]];
+          if (road === self || !(drawn[road.cls] > 0) || road.cls > maxClass) continue;
+          const k = list[i + 1];
+          const ax = road.xs[k], az = road.zs[k], dx = road.xs[k + 1] - ax, dz = road.zs[k + 1] - az;
+          const l2 = dx * dx + dz * dz;
+          const t = l2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+          const qx = ax + dx * t, qz = az + dz * t;
+          const clear = Math.hypot(x - qx, z - qz) - (this.half[road.cls] ?? 3);
+          if (clear >= best) continue;
+          const atEnd = (k === 0 && t === 0) || (k === road.xs.length - 2 && t === 1);
+          if (atEnd && (interior || Math.hypot(qx - sx0, qz - sz0) < 1 || Math.hypot(qx - sx1, qz - sz1) < 1)) continue;
+          if (road.spans) {
+            const s = road.cum[k] + Math.sqrt(l2) * t;
+            let onDeck = false;
+            for (const sp of road.spans) if (s >= sp.s0 - 1 && s <= sp.s1 + 1) onDeck = true;
+            if (onDeck) continue;
+          }
+          best = clear;
+        }
+      }
+    }
+    return best;
+  }
+
+  /** The segment hash in FINE_CELL cells, for clearOf (built on first use). */
+  private fineHash(): Map<number, number[]> {
+    if (this.fine) return this.fine;
+    const hash = (this.fine = new Map<number, number[]>());
+    const c = FINE_CELL;
+    for (let r = 0; r < this.roads.length; r++) {
+      const road = this.roads[r];
+      for (let k = 0; k + 1 < road.xs.length; k++) {
+        const cx0 = Math.floor(Math.min(road.xs[k], road.xs[k + 1]) / c), cx1 = Math.floor(Math.max(road.xs[k], road.xs[k + 1]) / c);
+        const cz0 = Math.floor(Math.min(road.zs[k], road.zs[k + 1]) / c), cz1 = Math.floor(Math.max(road.zs[k], road.zs[k + 1]) / c);
+        for (let cz = cz0; cz <= cz1; cz++) {
+          for (let cx = cx0; cx <= cx1; cx++) {
+            const key = (cx + 0x8000) * 0x10000 + (cz + 0x8000);
+            let list = hash.get(key);
+            if (!list) hash.set(key, (list = []));
+            list.push(r, k);
+          }
+        }
+      }
+    }
+    return hash;
+  }
+
+  /** As placeRails' onOther: (x, z) on the carriageway of a road other than its own (the one
+   *  it lies deepest in). */
+  onOtherRoad(radius = 20): (x: number, z: number) => boolean {
+    return (x, z) => {
+      if (!this.closest(x, z, radius)) return false;
+      return this.closest(x, z, radius, this.road) && this.clear < -ON_CARRIAGEWAY;
+    };
   }
 
   /** As a ClosestRoad for placeRails. */

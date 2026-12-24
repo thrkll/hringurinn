@@ -199,7 +199,9 @@ regions have several root tiles, which the game handles as a quadtree forest.
    source and target lattices match exactly, otherwise bilinear (or average when coarsening).
    Remote sources go through GDAL `/vsicurl/`.
 3. **Missing data.** Small gaps (≤ `max_search_px`) are interpolated with
-   `rasterio.fill.fillnodata`. Anything larger (open sea in ÍslandsDEM) is set to
+   `rasterio.fill.fillnodata` (where its compiled module cannot be loaded, for example when an
+   application control policy blocks it, a NumPy fallback does the same search: the inverse-distance-squared
+   mean of the nearest valid sample in each quadrant; the build prints a note). Anything larger (open sea in ÍslandsDEM) is set to
    `fallback_elevation_m`, which is −20 m by default: below the sea plane at 0 m, and deep enough
    to avoid depth-buffer fighting with the water at long distances. Each tile records its
    filled fraction in the manifest.

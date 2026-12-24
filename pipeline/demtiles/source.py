@@ -10,8 +10,13 @@ import rasterio
 from affine import Affine
 from pyproj import CRS
 from rasterio.env import Env
-from rasterio.fill import fillnodata
 from rasterio.warp import Resampling, reproject
+
+try:
+    from rasterio.fill import fillnodata
+except ImportError as err:  # e.g. the compiled module blocked by an application control policy
+    fillnodata = None
+    _FILL_ERROR = str(err)
 
 from .grid import RegionGrid
 
@@ -102,7 +107,9 @@ def fill_missing(elev: np.ndarray, max_search_px: int, fallback: float) -> tuple
     """
     missing = ~np.isfinite(elev)
     out = elev.copy()
-    if missing.any() and max_search_px > 0 and (~missing).any():
+    if missing.any() and max_search_px > 0 and (~missing).any() and fillnodata is None:
+        out = _fill_rays(out, missing, max_search_px)
+    elif missing.any() and max_search_px > 0 and (~missing).any():
         tmp = np.where(missing, 0, out).astype(np.float32)
         valid = (~missing).astype(np.uint8)
         out = fillnodata(tmp, mask=valid, max_search_distance=max_search_px, smoothing_iterations=0)
@@ -115,3 +122,47 @@ def fill_missing(elev: np.ndarray, max_search_px: int, fallback: float) -> tuple
     remaining = ~np.isfinite(out)
     out[remaining] = fallback
     return out, missing
+
+
+_WARNED = False
+
+
+def _fill_rays(elev: np.ndarray, missing: np.ndarray, max_px: int) -> np.ndarray:
+    """Fallback for rasterio's fillnodata when its compiled module cannot be loaded, after GDAL's
+    algorithm without smoothing: each missing sample takes the inverse-distance-squared mean of
+    the nearest valid sample in each of its four quadrants within `max_px` samples (Euclidean).
+    Samples with none in reach stay NaN."""
+    global _WARNED
+    if not _WARNED:
+        print(f"  note: rasterio.fill unavailable ({_FILL_ERROR}); filling gaps with the NumPy fallback")
+        _WARNED = True
+    h, w = elev.shape
+    p = max_px
+    val = np.pad(np.where(missing, 0.0, elev).astype(np.float64), p)
+    ok = np.pad(~missing, p)
+    num = np.zeros((h, w))
+    den = np.zeros((h, w))
+    # Quadrants as half-open sectors (each offset in exactly one), offsets nearest first.
+    quads = ([], [], [], [])
+    for dy in range(-p, p + 1):
+        for dx in range(-p, p + 1):
+            d2 = dx * dx + dy * dy
+            if d2 == 0 or d2 > p * p:
+                continue
+            q = 0 if dx > 0 and dy >= 0 else 1 if dx <= 0 and dy > 0 else 2 if dx < 0 and dy <= 0 else 3
+            quads[q].append((d2, dy, dx))
+    for offs in quads:
+        found = np.zeros((h, w), dtype=bool)
+        for d2, dy, dx in sorted(offs):
+            v_ok = ok[p + dy : p + dy + h, p + dx : p + dx + w] & ~found
+            if not v_ok.any():
+                continue
+            wgt = v_ok / float(d2)
+            num += wgt * val[p + dy : p + dy + h, p + dx : p + dx + w]
+            den += wgt
+            found |= v_ok
+    out = elev.astype(np.float32).copy()
+    fill = missing & (den > 0)
+    out[fill] = (num[fill] / den[fill]).astype(np.float32)
+    out[missing & ~(den > 0)] = np.nan
+    return out

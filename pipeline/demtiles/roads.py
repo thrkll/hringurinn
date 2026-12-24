@@ -464,13 +464,21 @@ class StreetsConfig:
     """Date of the data (set when the streets are read)."""
     keep_bridges: bool = False
     """Keep streets on bridges (the region draws bridges: demtiles/bridges.py); tunnels are always left out."""
+    roundabout_highway: set[str] = field(default_factory=set)
+    """Highway values whose `junction=roundabout` ways are taken whole as roundabout rings."""
+    roundabout_classes: list[str] = field(default_factory=list)
+    """Ring class by lane count: [one lane, two or more]."""
+    keep_whole: set[str] = field(default_factory=set)
+    """Classes never cut against the public roads (ramps: the register has none, and a ramp runs
+    beside its main road before it joins it)."""
 
 
 def load_streets(path: str | Path) -> StreetsConfig:
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     classes = [RoadClass(**c) for c in raw["classes"]]
     names = {c.name for c in classes}
-    for cls in [*raw["highway"].values(), raw["unpaved_class"]]:
+    rb = raw.get("roundabouts", {})
+    for cls in [*raw["highway"].values(), raw["unpaved_class"], *rb.get("classes", [])]:
         if cls not in names:
             raise ValueError(f"Unknown street class {cls!r} in {path}")
     d = raw["dedupe"]
@@ -481,6 +489,8 @@ def load_streets(path: str | Path) -> StreetsConfig:
         margin_m=float(d["margin_m"]), min_run_m=float(d["min_run_m"]), step_m=float(d["step_m"]), classes=classes,
         simplify_m=float(raw.get("simplify_m", 0.3)), join_tolerance_m=float(raw.get("join_tolerance_m", 0.5)),
         extract=raw.get("extract"), keep_bridges=bool(raw.get("keep_bridges", False)),
+        roundabout_highway=set(rb.get("highway", [])), roundabout_classes=list(rb.get("classes", [])),
+        keep_whole=set(d.get("keep_whole", [])),
     )
 
 
@@ -531,7 +541,8 @@ def _fetch_osm_streets(cfg: StreetsConfig, bbox: tuple[float, float, float, floa
         path = osmpbf.extract(cfg.extract, cache_dir)
         cfg.downloaded = osmpbf.timestamp(path)
         kinds_set = set(cfg.highway)
-        return osmpbf.query(path, lambda t: t.get("highway") in kinds_set, bbox)
+        rings = cfg.roundabout_highway
+        return osmpbf.query(path, lambda t: t.get("highway") in kinds_set or (t.get("highway") in rings and _is_ring(t)), bbox)
     import datetime
 
     cfg.downloaded = datetime.date.today().isoformat()
@@ -561,8 +572,20 @@ def overpass(urls: list[str], query: str, timeout: int, tries: int = 3) -> str:
     raise RuntimeError(f"Overpass failed: {last}")
 
 
+def _is_ring(tags: dict) -> bool:
+    return tags.get("junction") in ("roundabout", "circular")
+
+
 def _street_class(cfg: StreetsConfig, tags: dict) -> str | None:
     hw = tags.get("highway", "")
+    if cfg.roundabout_classes and hw in cfg.roundabout_highway and _is_ring(tags):
+        if tags.get("tunnel", "no") != "no":
+            return None
+        try:
+            lanes = int(str(tags.get("lanes", "1")).split(";")[0])
+        except ValueError:
+            lanes = 1
+        return cfg.roundabout_classes[min(len(cfg.roundabout_classes) - 1, 1 if lanes >= 2 else 0)]
     if hw not in cfg.highway:
         return None
     for k, values in cfg.skip.items():
@@ -585,6 +608,10 @@ def _drop_duplicates(xy: np.ndarray, tree, half: np.ndarray, cfg: StreetsConfig)
     near[ok] = d[ok] < half[k[ok]] + cfg.margin_m
     if not near.any():
         return [xy]
+    # A short way lying along the road for most of its length is a piece of a copy (OSM splits
+    # ways at bridges, so a bridge way is short), not a crossing.
+    if s[-1] < 2 * cfg.min_run_m and near.mean() >= 0.8:
+        return []
     # Runs of near points longer than min_run_m are duplicates; shorter ones are crossings.
     drop = np.zeros(len(pts), dtype=bool)
     i = 0
@@ -662,7 +689,10 @@ def osm_streets(cfg: StreetsConfig, crs, rect: tuple[float, float, float, float]
         xy = xy[np.concatenate([[True], d > 1e-3])]
         if len(xy) < 2:
             continue
-        parts = _drop_duplicates(xy, tree, half_arr, cfg) if tree is not None else [xy]
+        # Roundabout rings are taken whole: the register runs its road along part of a ring
+        # (cut_at_rings removes that part), and the rest of the ring is only in OSM.
+        whole = cls in cfg.roundabout_classes or cls in cfg.keep_whole
+        parts = _drop_duplicates(xy, tree, half_arr, cfg) if tree is not None and not whole else [xy]
         if len(parts) != 1 or len(parts[0]) != len(xy):
             cut += 1
         for part in parts:
@@ -677,6 +707,92 @@ def osm_streets(cfg: StreetsConfig, crs, rect: tuple[float, float, float, float]
             if len(xy) >= 2:
                 out.append(Road(r.cls, r.name, xy, r.ids))
     return out
+
+
+def _inside(pts: np.ndarray, poly: np.ndarray) -> np.ndarray:
+    """Points inside a closed polygon (even-odd rule)."""
+    x, y = pts[:, 0][:, None], pts[:, 1][:, None]
+    ax, ay, bx, by = poly[:-1, 0][None], poly[:-1, 1][None], poly[1:, 0][None], poly[1:, 1][None]
+    cross = ((ay > y) != (by > y)) & (x < (bx - ax) * (y - ay) / np.where(by == ay, 1e-12, by - ay) + ax)
+    return (cross.sum(axis=1) % 2) == 1
+
+
+def cut_at_rings(roads: list[Road], streets: list[Road], ring_classes: set[int], widths: list[float],
+                 margin_m: float = 2.0, min_run_m: float = 6.0, step_m: float = 1.0) -> list[Road]:
+    """Cuts the stretches of `roads` that run along a roundabout ring of `streets` (classes
+    `ring_classes`, half widths from `widths`) or cross its island, so each road approaching a
+    roundabout ends on the ring and the ring is drawn once, as a ring."""
+    from scipy.spatial import cKDTree
+
+    rings = [r for r in streets if r.cls in ring_classes]
+    if not rings:
+        return roads
+    pts, half = [], []
+    for r in rings:
+        p, _ = _densify(r.xy, step_m)
+        pts.append(p)
+        half.append(np.full(len(p), widths[r.cls] / 2))
+    tree = cKDTree(np.concatenate(pts))
+    half_arr = np.concatenate(half)
+    closed = [r.xy for r in rings if len(r.xy) > 3 and np.hypot(*(r.xy[0] - r.xy[-1])) < 0.5]
+    boxes = [(c.min(axis=0), c.max(axis=0)) for c in closed]
+    reach = float(half_arr.max()) + margin_m
+    # Roads end inside the ring's carriageway, most of the way to its centreline.
+    grow = int(math.ceil((margin_m + 0.8 * float(half_arr.min())) / step_m)) + 1
+    out: list[Road] = []
+    cut = 0
+    for r in roads:
+        p, s = _densify(r.xy, step_m)
+        d, k = tree.query(p, distance_upper_bound=reach)
+        near = np.zeros(len(p), dtype=bool)
+        ok = np.isfinite(d)
+        near[ok] = d[ok] < half_arr[k[ok]] + margin_m
+        island = np.zeros(len(p), dtype=bool)
+        for poly, (lo, hi) in zip(closed, boxes):
+            box = (p[:, 0] >= lo[0]) & (p[:, 0] <= hi[0]) & (p[:, 1] >= lo[1]) & (p[:, 1] <= hi[1])
+            if box.any():
+                island[box] |= _inside(p[box], poly)
+        if not near.any() and not island.any():
+            out.append(r)
+            continue
+        drop = island.copy()
+        i = 0
+        while i < len(p):  # runs along a ring longer than min_run_m
+            if not near[i]:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(p) and near[j + 1]:
+                j += 1
+            if s[j] - s[i] > min_run_m or island[i : j + 1].any():
+                drop[i : j + 1] = True
+            i = j + 1
+        if not drop.any():
+            out.append(r)
+            continue
+        cut += 1
+        kept = ~drop
+        for _ in range(grow):  # reach into the ring's carriageway (not the island)
+            kept[:-1] |= kept[1:] & near[:-1] & ~island[:-1]
+            kept[1:] |= kept[:-1] & near[1:] & ~island[1:]
+        i = 0
+        while i < len(p):
+            if not kept[i]:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(p) and kept[j + 1]:
+                j += 1
+            if s[j] - s[i] > 2 * step_m:
+                inner = r.xy[(_arc(r.xy) > s[i]) & (_arc(r.xy) < s[j])]
+                out.append(Road(r.cls, r.name, np.vstack([p[i], inner, p[j]]), r.ids))
+            i = j + 1
+    print(f"  roundabouts: {len(rings)} ring lines ({len(closed)} closed); {cut} roads cut where they run along a ring or cross its island")
+    return out
+
+
+def _arc(xy: np.ndarray) -> np.ndarray:
+    return np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
 
 
 # --- Corridor rebuild ----------------------------------------------------------------------------

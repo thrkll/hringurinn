@@ -191,7 +191,8 @@ camera, so what is drawn under the vehicle is exactly what it drives on.
   data. As a final safety net, the vehicle is placed back on the surface if it is ever found
   below it.
 - **Guard rails are solid** (`src/physics/RailColliders.ts`): the main thread fetches the rail
-  files of roots near the car, places them like the worker (with `RoadNetwork.query`), and keeps
+  files of roots near the car, places them like the worker (`placeRails` with
+  `RoadNetwork.query`), and keeps
   thin cuboid colliders (4 m pieces, 0.4 m deep behind the face) within 60 m of the car,
   rebuilt every 10 m of movement. The chassis has continuous collision detection, so it cannot
   tunnel through them at speed. Pieces on a bridge deck are left out: the parapet is the rail.
@@ -459,8 +460,16 @@ stores the car's projected position and heading every 5 s when it is dry and int
   Iceland extract by `pipeline/demtiles/osmpbf.py`, or from Overpass in cached tiles). Streets are classified by their `highway` and `surface` tags, skip bridges and
   tunnels, and lose the stretches that run along a public road (`dedupe`: points within the road's
   half width + 5 m for more than 30 m), so every road is drawn once while crossings and junctions
-  stay. Their classes come after Vegagerðin's, so public roads keep their surface where they
-  meet. The manifest's `roads.sources` credits both; the HUD adds streets to the OpenStreetMap line.
+  stay. Motorway and trunk ramps (`motorway_link`, `trunk_link`), which Vegagerðin's register does
+  not have, come from OpenStreetMap as the one-lane `ramp` class (solid edge lines). Their classes
+  come after Vegagerðin's, so public roads keep their surface where they meet. The manifest's
+  `roads.sources` credits both; the HUD adds streets to the OpenStreetMap line.
+- **Cleaning the road lines** on loading a root file: `parseRoadFile` drops copies (a road lying
+  within 1 m of another along all of its length: Vegagerðin's register has nested sections that
+  start at the same junction, each of which would draw its own markings and junctions; the more
+  major, then longer line stays), and the worker's `dropInside` drops short roads (≤ 80 m) lying
+  wholly on the carriageway of a road at least as major (OpenStreetMap fragments left inside a
+  public road's junction by the dedupe).
 - **Roads** are ribbon meshes. Each tile up to `roads.maxLevel` (default 2, i.e. 40 m samples,
   about 3–5 km from the camera) gets one road mesh, built in the worker together with the tile
   mesh and attached to it as a child:
@@ -505,6 +514,12 @@ stores the car's projected position and heading every 5 s when it is dry and int
     - at junctions the sidewalk or shoulder opens on the joining side with a rounded kerb
       (`roads.junctionCorner`), the corner filled with the road's surface; edge lines break
       there and centre and lane lines stop inside crossings;
+    - the same happens wherever a ribbon overlaps another road (the *overlap mask*: per vertex,
+      how far each driven edge, and the centre, lie inside another drawn road's carriageway,
+      from `RoadIndex.clearOf`, min-combined with the junction distances): a ramp merging into
+      a main road, a ramp splitting off, carriageways that touch. So kerbs, sidewalks and edge
+      lines never cross another carriageway, and centre lines stop where they run on a more
+      major road. Roads meeting end to end, and the stretch of a road on a deck, do not count;
     - wear by the road's age, a hash of its id (`roads.wear`): a tone per road, repaired
       patches, sealed cracks along and across, patchy paint, and frayed edges on rural paved
       and gravel roads.
@@ -525,8 +540,19 @@ stores the car's projected position and heading every 5 s when it is dry and int
     down the road at night.
   - *Guard rails* are Vegagerðin's surveyed lines (`manifest.rails`, `rails/{x}_{y}.json`, fetched
     once per root by the worker). The survey runs along the rail but is often a metre or two off,
-    so `placeRails` densifies each line to 3 m and pushes points that fall on a carriageway out to
-    its driven edge + 0.6 m (median rails stay), and sets the rail's road side by majority vote.
+    and our roads have one width per class, so `placeRails` (`config.furniture.rails`) densifies
+    each line to 2 m and:
+    - pushes points that fall a little inside a carriageway out to its driven edge + 0.6 m;
+    - drops points deeper inside than `maxPush` (2.5 m): there the survey and our road disagree
+      (a rail end at a junction, a ramp splitting off, a rail crossing the road), and pushing
+      would bend the rail across the road;
+    - drops points, and splits at segments, that still end up on any carriageway (pushed off a
+      ramp onto its main road);
+    - treats a rail lying mostly deep inside a divided road drawn as one line (driven half width
+      ≥ `medianHalf`, 6 m: motorways, 2+1 roads) as its median barrier, on the centreline, cut
+      where another road's carriageway crosses it (a junction);
+    - splits rails where points were dropped (pieces under 4 m go) and sets each rail's road
+      side by majority vote. Points under or on a bridge deck are left alone.
     W-beams have four tilted rows (lit like the real profile) and posts every 2 m on the far side;
     wire rope, pipe and New Jersey concrete profiles are drawn too. Heights come from the tile's
     height grid like the ribbons. Posts and rails leave out bridge decks.

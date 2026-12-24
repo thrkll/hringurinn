@@ -22,7 +22,7 @@ import { patchChunks, type Atmosphere } from './Atmosphere.ts';
 import type { RoadClassInfo } from '../terrain/roads.ts';
 
 const SURFACES: Record<string, number> = { paved: 0, gravel: 1, track: 2 };
-const MARKINGS: Record<string, number> = { none: 0, full: 1, centre: 2, edges: 3, wide: 4 };
+const MARKINGS: Record<string, number> = { none: 0, full: 1, centre: 2, edges: 3, wide: 4, solid: 5 };
 
 export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInfo[], detail: { value: THREE.Texture }): THREE.MeshLambertMaterial {
   const r = config.roads;
@@ -182,7 +182,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             float centre = 0.0;
             if (marks == 1 || marks == 2) centre = roadLine(a, 0.0, lw, fa) * roadDash(s, 12.0, 3.0, fs);
             float m = 0.0;
-            if (marks == 1 || marks == 4) m = max(m, edge);
+            if (marks == 1 || marks == 4 || marks == 5) m = max(m, edge);
             if (marks == 2 || marks == 3) m = max(m, edge * roadDash(s, 6.0, 3.0, fs));
             if (marks == 4) {
               centre = max(centre, roadLine(aa, 0.18, lw, fa));

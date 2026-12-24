@@ -169,7 +169,140 @@ export function parseRoadFile(raw: RawRoadFile): RoadFile {
     }
     roads.push({ id: r.id, cls: r.c, name: r.n, xs, zs, cum, length: cum[n - 1], minX, minZ, maxX, maxZ });
   }
-  return { names: raw.names, roads, bridges: parseBridges(raw.bridges ?? [], roads) };
+  const kept = dropCovered(roads);
+  return { names: raw.names, roads: kept, bridges: parseBridges(raw.bridges ?? [], kept) };
+}
+
+/** Roads up to this long (metres) that lie wholly on another road's carriageway are dropped. */
+const STUB_LENGTH = 80;
+
+/**
+ * Leaves out short roads lying wholly on the carriageway of a road at least as major (every point
+ * 0.3 m or more inside its driven half width `drivenHalf`): fragments of one source's street left
+ * inside the other source's junction, which would draw kerbs and markings across it. Roads on a
+ * bridge deck stay. For drawing (the tile worker); deterministic for a given file.
+ */
+export function dropInside(file: RoadFile, drivenHalf: number[]): void {
+  const cell = 32;
+  const hash = new Map<number, number[]>();
+  const key = (cx: number, cz: number) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
+  const roads = file.roads;
+  for (let r = 0; r < roads.length; r++) {
+    const road = roads[r];
+    for (let k = 0; k + 1 < road.xs.length; k++) {
+      const cx0 = Math.floor(Math.min(road.xs[k], road.xs[k + 1]) / cell), cx1 = Math.floor(Math.max(road.xs[k], road.xs[k + 1]) / cell);
+      const cz0 = Math.floor(Math.min(road.zs[k], road.zs[k + 1]) / cell), cz1 = Math.floor(Math.max(road.zs[k], road.zs[k + 1]) / cell);
+      for (let cz = cz0; cz <= cz1; cz++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const kk = key(cx, cz);
+          let list = hash.get(kk);
+          if (!list) hash.set(kk, (list = []));
+          list.push(r, k);
+        }
+      }
+    }
+  }
+  const dropped = new Uint8Array(roads.length);
+  const inside = (x: number, z: number, self: number) => {
+    const list = hash.get(key(Math.floor(x / cell), Math.floor(z / cell)));
+    if (!list) return false;
+    const own = roads[self];
+    for (let i = 0; i < list.length; i += 2) {
+      const q = list[i];
+      if (q === self || dropped[q]) continue;
+      const road = roads[q];
+      if (road.cls > own.cls || (road.cls === own.cls && road.length <= own.length)) continue;
+      const k = list[i + 1];
+      const ax = road.xs[k], az = road.zs[k], dx = road.xs[k + 1] - ax, dz = road.zs[k + 1] - az;
+      const l2 = dx * dx + dz * dz;
+      const t = l2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+      if (spanAt(road, road.cum[k] + Math.sqrt(l2) * t, 1)) continue;
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < (drivenHalf[road.cls] ?? 0) - 0.3) return true;
+    }
+    return false;
+  };
+  for (let r = 0; r < roads.length; r++) {
+    const road = roads[r];
+    if (road.length > STUB_LENGTH || road.spans) continue;
+    let all = true;
+    const n = Math.max(1, Math.ceil(road.length / 2));
+    for (let j = 0; j <= n && all; j++) {
+      const [x, z] = pointAt(road, (road.length * j) / n);
+      all = inside(x, z, r);
+    }
+    if (all) dropped[r] = 1;
+  }
+  if (!dropped.some((d) => d)) return;
+  file.roads = roads.filter((_, r) => !dropped[r]);
+}
+
+/** A road this close (metres) along all of its length to another one is a copy of it. */
+const COPY_DISTANCE = 1;
+
+/**
+ * Leaves out roads that are copies of others: every point (every 2 m) within COPY_DISTANCE of one
+ * other road's centreline. The source data has such overlapping copies (Vegagerðin's register
+ * splits some sections into nested features with the same start), and each would be drawn,
+ * marked and given junctions of its own. Of a copy and its original the more major class stays,
+ * then the longer line, then the lower id. Deterministic for a given file.
+ */
+function dropCovered(roads: RoadLine[]): RoadLine[] {
+  const cell = 16;
+  const hash = new Map<number, number[]>();
+  const key = (cx: number, cz: number) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
+  for (let r = 0; r < roads.length; r++) {
+    const road = roads[r];
+    for (let k = 0; k + 1 < road.xs.length; k++) {
+      const cx0 = Math.floor((Math.min(road.xs[k], road.xs[k + 1]) - COPY_DISTANCE) / cell), cx1 = Math.floor((Math.max(road.xs[k], road.xs[k + 1]) + COPY_DISTANCE) / cell);
+      const cz0 = Math.floor((Math.min(road.zs[k], road.zs[k + 1]) - COPY_DISTANCE) / cell), cz1 = Math.floor((Math.max(road.zs[k], road.zs[k + 1]) + COPY_DISTANCE) / cell);
+      for (let cz = cz0; cz <= cz1; cz++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const kk = key(cx, cz);
+          let list = hash.get(kk);
+          if (!list) hash.set(kk, (list = []));
+          list.push(r, k);
+        }
+      }
+    }
+  }
+  // Does road q come before road r (r is the copy to drop)?
+  const before = (q: RoadLine, r: RoadLine) =>
+    q.cls !== r.cls ? q.cls < r.cls : Math.abs(q.length - r.length) > 0.5 ? q.length > r.length : q.id < r.id;
+  const dropped = new Uint8Array(roads.length);
+  const near = (x: number, z: number, q: number) => {
+    const list = hash.get(key(Math.floor(x / cell), Math.floor(z / cell)));
+    if (!list) return false;
+    const road = roads[q];
+    for (let i = 0; i < list.length; i += 2) {
+      if (list[i] !== q) continue;
+      const k = list[i + 1];
+      const ax = road.xs[k], az = road.zs[k], dx = road.xs[k + 1] - ax, dz = road.zs[k + 1] - az;
+      const l2 = dx * dx + dz * dz;
+      const t = l2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) <= COPY_DISTANCE) return true;
+    }
+    return false;
+  };
+  for (let r = 0; r < roads.length; r++) {
+    const road = roads[r];
+    // Candidates: roads near the start that would win against this one.
+    const list = hash.get(key(Math.floor(road.xs[0] / cell), Math.floor(road.zs[0] / cell)));
+    if (!list) continue;
+    const tried = new Set<number>();
+    for (let i = 0; i < list.length && !dropped[r]; i += 2) {
+      const q = list[i];
+      if (q === r || dropped[q] || tried.has(q) || !before(roads[q], road)) continue;
+      tried.add(q);
+      let all = true;
+      const n = Math.max(1, Math.ceil(road.length / 2));
+      for (let j = 0; j <= n && all; j++) {
+        const [x, z] = pointAt(road, (road.length * j) / n);
+        all = near(x, z, q);
+      }
+      if (all) dropped[r] = 1;
+    }
+  }
+  return roads.filter((_, r) => !dropped[r]);
 }
 
 /** Arc length of the point on road r nearest to (x, z), searching segments whose arc length lies
@@ -434,6 +567,17 @@ export interface RoadMeshParams {
   drivenHalf: number[];
 }
 
+/**
+ * Overlap with other roads, for ribbons (buildRoadMesh): how far grid point (x, z) lies beyond the
+ * driven edge of another drawn road (negative inside its carriageway; 99: none near). `centre`
+ * asks about a point on road's centreline: only roads at least as major count, and not roads
+ * ending there (see furniture.ts RoadIndex.clearOf).
+ */
+export type RoadOverlap = (x: number, z: number, road: RoadLine, centre: boolean) => number;
+
+/** An edge this far inside another carriageway opens (metres): touching roads do not. */
+const OVERLAP_MARGIN = 0.4;
+
 export interface RoadMeshArrays {
   positions: Float32Array;
   normals: Float32Array;
@@ -452,7 +596,7 @@ export interface RoadMeshArrays {
  * mesh). Minor classes come first so major roads are drawn over them at junctions (the material
  * is blended, so draw order decides). Returns null when no road crosses the tile.
  */
-export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshParams): RoadMeshArrays | null {
+export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshParams, overlap?: RoadOverlap): RoadMeshArrays | null {
   const size = p.tileCells * p.cellSize;
   let maxHalf = 0;
   for (const w of p.halfWidths) maxHalf = Math.max(maxHalf, w);
@@ -478,7 +622,7 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
   const ts: number[] = [];
 
   const flush = (road: RoadLine) => {
-    if (rx.length >= 2) emitRun(road, rx, rz, rs, vertices, h, p, pos, nrm, att, jn, idx);
+    if (rx.length >= 2) emitRun(road, rx, rz, rs, vertices, h, p, pos, nrm, att, jn, idx, overlap);
     rx.length = rz.length = rs.length = vertices.length = 0;
   };
 
@@ -600,6 +744,7 @@ function emitRun(
   att: number[],
   jn: number[],
   idx: number[],
+  overlap?: RoadOverlap,
 ): void {
   const jd = [0, 0, 0];
   let rh = Math.imul(road.id | 0, 0x9e3779b1);
@@ -644,6 +789,16 @@ function emitRun(
     junctionDistances(road, ss[i], p.halfWidths, jd);
     const span = spanAt(road, ss[i]);
     const Wi = road.spans ? ribbonHalf(road, ss[i], W) : W;
+    if (overlap && !span) {
+      // Where this road's edge (or centre) lies on another road's carriageway (a merge, a ramp
+      // splitting off, a dual carriageway, an overlapping copy): open the edge and stop the centre
+      // markings there, as in a junction zone.
+      const gx = xs[i] + p.offsetX, gz = zs[i] + p.offsetZ;
+      const dh = p.drivenHalf[road.cls] ?? Wi;
+      jd[0] = Math.min(jd[0], overlap(gx + nx * dh, gz + nz * dh, road, false) + OVERLAP_MARGIN);
+      jd[1] = Math.min(jd[1], overlap(gx - nx * dh, gz - nz * dh, road, false) + OVERLAP_MARGIN);
+      jd[2] = Math.min(jd[2], overlap(gx, gz, road, true) + OVERLAP_MARGIN);
+    }
     for (let c = 0; c < 3; c++) {
       const a = (c - 1) * Wi;
       let x = xs[i] + nx * a * miter;

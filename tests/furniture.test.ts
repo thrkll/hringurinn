@@ -127,7 +127,7 @@ function RAIL_KIND(r: RailLine): string {
 test('placeRails pushes rails off the carriageway and faces them to the road', () => {
   const rs = roads([[0, [[-100, 80], [300, 80]]]]);
   const index = new RoadIndex(rs, DRIVEN);
-  const east = rail(1, 'beam', false, [[20, 81], [60, 81]]); // on the carriageway, road to its north
+  const east = rail(1, 'beam', false, [[20, 82], [60, 82]]); // on the carriageway, road to its north
   const west = rail(2, 'beam', false, [[60, 87], [20, 87]]); // clear of it, road to its north
   const median = rail(3, 'concrete', true, [[20, 80.5], [60, 80.5]]);
   placeRails([east, west, median], index.closestRoad(), 0.6, 3);
@@ -138,6 +138,38 @@ test('placeRails pushes rails off the carriageway and faces them to the road', (
   for (const z of median.zs) assert.equal(z, 80.5);
   // Left of an eastward rail is north (−z), where the road is; of a westward one, south.
   assert.deepEqual([east.face, west.face, median.face], [1, -1, 0]);
+});
+
+test('placeRails drops rail points deep in a carriageway and splits the rail there', () => {
+  // A rail crossing a road (the survey and the road disagree, or the rail runs past a junction):
+  // nothing of it stays on the carriageway; the pieces either side keep the rail's id and a new one.
+  const rs = roads([[0, [[-100, 80], [300, 80]]]]);
+  const index = new RoadIndex(rs, DRIVEN);
+  const cross = rail(5, 'beam', false, [[40, 40], [40, 120]]);
+  const placed = placeRails([cross], index.closestRoad(), { clearance: 0.6, step: 2 });
+  assert.equal(placed.length, 2);
+  assert.deepEqual(placed.map((r) => r.id).sort((a, b) => a - b), [5, 5 * 64 + 1]);
+  for (const r of placed) {
+    for (let k = 0; k < r.xs.length; k++) assert.ok(Math.abs(r.zs[k] - 80) >= 3 - 1e-6, `rail point at z ${r.zs[k]}`);
+    for (let k = 0; k + 1 < r.xs.length; k++) assert.ok(Math.abs((r.zs[k] + r.zs[k + 1]) / 2 - 80) >= 3 - 1e-6, 'segment over the road');
+  }
+  // Between a ramp and its main road: pushed off one, the rail must not land on the other.
+  const two = roads([
+    [0, [[-100, 80], [300, 80]]],
+    [0, [[-100, 87.5], [300, 87.5]]],
+  ]);
+  const gore = rail(6, 'beam', false, [[0, 83.8], [100, 83.8]]);
+  const left = placeRails([gore], new RoadIndex(two, DRIVEN).closestRoad(), { clearance: 0.6, step: 2 });
+  const idx2 = new RoadIndex(two, DRIVEN);
+  for (const r of left) for (let k = 0; k < r.xs.length; k++) assert.ok(!(idx2.closest(r.xs[k], r.zs[k], 20) && idx2.clear < -0.3), 'rail on a carriageway');
+  // A rail deep inside a wide road drawn as one line is its median barrier: on the centreline.
+  const wide = roads([[0, [[-100, 80], [300, 80]]]]);
+  const wideIndex = new RoadIndex(wide, [8, 1.5]);
+  const barrier = rail(7, 'wire', false, [[0, 82], [100, 82]]);
+  const [m] = placeRails([barrier], wideIndex.closestRoad(), { clearance: 0.6, step: 2, medianHalf: 6 });
+  assert.ok(m.median && m.face === 0);
+  for (const z of m.zs) assert.ok(Math.abs(z - 80) < 1e-6, `median at z ${z}`);
+  assert.ok(Math.abs(m.length - 100) < 1e-6);
 });
 
 test('edge posts stand every 50 m on both sides, beyond the shoulder, on the tile only', () => {
