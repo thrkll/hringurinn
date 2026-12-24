@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { decodeTile, sampleGrid } from '../src/terrain/heightGrid.ts';
 import type { RootManifest, TerrainManifest } from '../src/terrain/manifest.ts';
+import { BridgeIndex } from '../src/terrain/bridges.ts';
 import { buildRoadMesh, findJunctions, parseRoadFile, type RoadMeshArrays, type RoadMeshParams } from '../src/terrain/roads.ts';
 
 const T = 16;
@@ -147,6 +148,7 @@ test('Hengill road ribbons follow the drawn surface of each tile', () => {
   const file = parseRoadFile(JSON.parse(gunzipSync(readFileSync(new URL('roads/0_0.bin', dir))).toString()));
   assert.ok(file.roads.length > 20);
   assert.ok(file.names.includes('Hringvegur'));
+  const decks = new BridgeIndex(file.bridges); // ribbons follow the deck there (tests/bridges.test.ts)
   const tc = manifest.tiling.tileCells;
   const nn = tc + 1 + 2 * manifest.tiling.apron;
   const e = manifest.encoding;
@@ -189,6 +191,7 @@ test('Hengill road ribbons follow the drawn surface of each tile', () => {
       triangles += ys.length;
       if (level === 0) {
         for (let v = 1; v < m.positions.length / 3; v += 3) { // centre column
+          if (Number.isFinite(decks.heightAt(m.positions[3 * v] + p.offsetX, m.positions[3 * v + 2] + p.offsetZ, 2))) continue;
           const want = sampleGrid(heights, tc, manifest.tiling.apron, m.positions[3 * v] / cs, m.positions[3 * v + 2] / cs) + 0.2;
           centre++;
           if (m.positions[3 * v + 1] - want > 0.05) centreRaised++;
@@ -198,6 +201,7 @@ test('Hengill road ribbons follow the drawn surface of each tile', () => {
       for (let v = 0; v < m.positions.length / 3; v += 7) {
         const px: number = m.positions[3 * v];
         const pz: number = m.positions[3 * v + 2];
+        if (Number.isFinite(decks.heightAt(px + p.offsetX, pz + p.offsetZ, 2))) continue;
         const want: number = sampleGrid(heights, tc, manifest.tiling.apron, px / cs, pz / cs) + 0.2;
         const up: number = m.positions[3 * v + 1] - want;
         assert.ok(up > -1e-3, 'never below terrain + lift');

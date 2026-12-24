@@ -24,6 +24,7 @@ import type { RootManifest, TileIndex, TileInfo } from './manifest.ts';
 import type { RoadMeshArrays, RoadMeshParams } from './roads.ts';
 import type { FurnitureArrays, FurnitureParams } from './furniture.ts';
 import { TileLoader } from './TileLoader.ts';
+import type { FurnitureRequest } from './tileWorker.ts';
 
 interface CachedTile {
   heights: Float32Array;
@@ -64,6 +65,8 @@ export class TerrainManager {
   private readonly furnitureMaterial: THREE.Material | null;
   /** Furniture parameters shared by every tile (the per-tile fields are filled in per request). */
   private readonly furnitureBase: FurnitureParams | null;
+  /** Bridge drawing parameters (null: the region has no bridges). */
+  private readonly bridgeBase: FurnitureRequest['bridges'];
   /** Ribbon half width per road class (driven half width + soft edge). */
   private readonly roadHalfWidths: number[];
   private readonly roadClassMaxLevel: number[];
@@ -101,6 +104,7 @@ export class TerrainManager {
     this.roadClassMaxLevel = (m.roads?.classes ?? []).map((c) => r.classMaxLevel[c.name] ?? Infinity);
     this.furnitureMaterial = m.roads ? furnitureMaterial : null;
     this.furnitureBase = this.furnitureMaterial ? furnitureParams(index) : null;
+    this.bridgeBase = this.furnitureMaterial && m.roads?.bridges ? bridgeParams() : null;
     this.loader = new TileLoader(config.terrain.workers, config.terrain.maxConcurrentLoads, m.tiling.tileCells + 1 + 2 * m.tiling.apron, {
       scale: m.encoding.scale,
       offset: m.encoding.offset,
@@ -206,7 +210,14 @@ export class TerrainManager {
       next.set(info.key, info);
       const tm = this.meshes.get(info.key);
       if (tm && !tm.mesh.parent) this.group.add(tm.mesh);
-      if (tm?.furniture) tm.furniture.visible = this.distanceTo(info) < config.furniture.drawDistance;
+      if (tm?.furniture) {
+        // Far away only the bridges (the first indices) are drawn: posts and rails are sub-pixel.
+        const near = this.distanceTo(info) < config.furniture.drawDistance;
+        const g = tm.furniture.geometry;
+        const bridgeIndices = (g.userData.bridgeIndices as number | undefined) ?? 0;
+        g.setDrawRange(0, near ? Infinity : bridgeIndices);
+        tm.furniture.visible = near || bridgeIndices > 0;
+      }
     }
     for (const [key, tm] of this.meshes) {
       if (next.has(key)) continue;
@@ -338,15 +349,20 @@ export class TerrainManager {
     };
   }
 
-  private furnitureRequest(info: TileInfo): { railsUrl: string | null; params: FurnitureParams; clearance: number } | null {
+  private furnitureRequest(info: TileInfo): FurnitureRequest | null {
     const base = this.furnitureBase;
-    if (!base || info.level > config.furniture.maxLevel || !this.index.roadFileUrl(info)) return null;
+    if (!base || !this.index.roadFileUrl(info)) return null;
+    const posts = info.level <= config.furniture.maxLevel;
+    const bridges = this.bridgeBase && info.level <= config.roads.maxLevel ? { ...this.bridgeBase, detail: info.level === 0 } : null;
+    if (!posts && !bridges) return null;
     const { grid } = this.index.manifest;
     const [rx, ry] = this.index.rootOf(info);
     return {
-      railsUrl: this.index.railFileUrl(rx, ry),
+      posts,
+      railsUrl: posts ? this.index.railFileUrl(rx, ry) : null,
       params: { ...base, cellSize: info.cellSize, offsetX: info.west - grid.originX, offsetZ: grid.originY - info.north },
       clearance: config.furniture.rails.clearance,
+      bridges,
     };
   }
 
@@ -483,8 +499,9 @@ export class TerrainManager {
       g.setAttribute('normal', new THREE.BufferAttribute(f.normals, 3).onUpload(release));
       g.setAttribute('color', new THREE.BufferAttribute(f.colours, 3, true).onUpload(release));
       g.setAttribute('glow', new THREE.BufferAttribute(f.glow, 1, true).onUpload(release));
+      g.userData.bridgeIndices = f.bridgeIndices ?? 0;
       const box = geometry.boundingBox.clone();
-      box.max.y += 2;
+      box.max.y += f.bridgeIndices ? 40 : 2; // suspension towers and arches rise above the deck
       g.boundingBox = box;
       g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
       furniture = new THREE.Mesh(g, this.furnitureMaterial);
@@ -540,6 +557,15 @@ function furnitureParams(index: TileIndex): FurnitureParams {
     railStep: f.rails.step,
     colours: { post: linear(k.post), band: linear(k.band), reflector: linear(k.reflector), steel: linear(k.steel), cable: linear(k.cable), concrete: linear(k.concrete), railPost: linear(k.railPost) },
   };
+}
+
+function bridgeParams(): NonNullable<FurnitureRequest['bridges']> {
+  const linear = (c: readonly number[]) => {
+    const col = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
+    return [col.r, col.g, col.b];
+  };
+  const k = config.bridges.colours;
+  return { detail: false, colours: { concrete: linear(k.concrete), steel: linear(k.steel), railing: linear(k.railing), timber: linear(k.timber), cable: linear(k.cable) } };
 }
 
 /** Flattens the configured material colours and detail weights into the manifest's material order. */

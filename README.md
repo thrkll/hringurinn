@@ -33,7 +33,9 @@ is to make the whole of Iceland explorable, including the seabed.
   markings, patches, cracks and worn paint; gravel roads and tracks have their own look. At
   junctions sidewalks open with rounded kerbs and markings break. Yellow edge posts line rural
   roads, their reflectors catching the headlights at night, and Vegagerðin's surveyed guard rails
-  (W-beam, wire rope, pipe) stand where they are in reality and stop the car. The road corridors are smoothed into
+  (W-beam, wire rope, pipe) stand where they are in reality and stop the car. Rivers and lower
+  roads pass under real bridges: decks with railings on piers, arches, trusses and the suspension
+  bridge at Selfoss, by the structure type in Vegagerðin's bridge register. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
   glacier …), and the HUD shows the road you are on.
 - Water you can ford or drown in: streams are shallow, lakes deep (estimated from the distance to
@@ -194,7 +196,9 @@ Street lamps are OpenStreetMap `highway=street_lamp` nodes, written by
 `pipeline/build_features.py` (kinds in `pipeline/features/osm.json`) into one small file per root
 tile. Town ground (parks, lawns, car parks, paved squares, industrial lots) comes from OSM areas,
 by `pipeline/build_ground.py` (`pipeline/ground/osm.json`). Guard rails come from Vegagerðin's
-register of road restraint systems (CC BY 4.0), by `pipeline/build_rails.py`. Run
+register of road restraint systems (CC BY 4.0), by `pipeline/build_rails.py`. Bridges are built
+with the roads by `build_terrain.py`: spans from OpenStreetMap bridge ways, structure, width and
+name from Vegagerðin's bridge register (CC BY 4.0). Run
 `build_buildings.py`, `build_places.py`, `build_features.py`, `build_ground.py` and
 `build_rails.py` after `build_terrain.py`, which replaces the region's folder.
 
@@ -224,24 +228,26 @@ download the data manually.
 > [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://www.natt.is/is/grodur/vistgerdir>.
 >
 > Roads: **Road data © Vegagerðin** (Icelandic Road and Coastal Administration), datasets
-> `vegakerfi_ist120_2024_1` and `vegirinatturuislands_2022_1`, and guard rails from
-> `vegrid_2024_1`, downloaded December 2026, licensed
+> `vegakerfi_ist120_2024_1` and `vegirinatturuislands_2022_1`, guard rails from
+> `vegrid_2024_1` and bridges from `bru_bryr_2024_1`, downloaded December 2026, licensed
 > under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://gagnaveita.vegagerdin.is/>.
 >
-> Streets, buildings and place names: **© OpenStreetMap contributors**, available under the
+> Streets, bridge spans, buildings and place names: **© OpenStreetMap contributors**, available under the
 > [Open Database Licence (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 > Source: <https://www.openstreetmap.org/copyright>. `public/terrain/*/buildings/`, `places.json`
-> and the street lines in `public/terrain/*/roads/` are derived databases (simplified, classified
-> footprints with estimated heights; named points by kind; classified, simplified centrelines)
+> and the street lines and bridge spans in `public/terrain/*/roads/` are derived databases (simplified, classified
+> footprints with estimated heights; named points by kind; classified, simplified centrelines and spans)
 > and are themselves available under the ODbL.
 
 The processed tiles in `public/terrain/` are derived from ÍslandsDEM, Vistgerðakort Íslands and
 Vegagerðin's road data:
 - the elevations are cropped, tiled, resampled into an LOD pyramid and quantised to 16 bits;
 - road corridors are rebuilt as smooth road beds in the elevations (by 0.7 m on average), with gravel verges in the land cover;
+- the ground under bridge decks is lowered to the ground beside them;
 - the habitat classes are grouped into materials;
 - the road lines are classified and simplified;
-- the guard rails are classified by kind and simplified.
+- the guard rails are classified by kind and simplified;
+- the bridges get deck heights from the elevations and a structure kind from the register.
 
 The game shows all the attributions on screen (and in Credits). Anyone who
 redistributes the tiles must keep them.
@@ -293,6 +299,7 @@ npm run test:rocks   # rock colliders match the drawn rocks, roads stay clear, b
 npm run test:buildings # building colliders match the drawn roofs, walls are solid, no rocks inside
 node scripts/radio-check.mjs [--offline]  # every live station plays (or, offline, fails politely)
 node scripts/water-check.mjs  # deep water drowns, the Pajero fords a stream, the map edge stops the car
+node scripts/bridge-check.mjs  # drives across Ölfusá, Þjórsá, Stóra-Laxá and a Reykjavík overpass: on the deck, dry, and off the far end
 node scripts/views.mjs --label x  # fixed close-up viewpoints per land-cover type, for before/after looks
 ```
 

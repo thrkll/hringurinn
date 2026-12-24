@@ -194,7 +194,16 @@ camera, so what is drawn under the vehicle is exactly what it drives on.
   files of roots near the car, places them like the worker (with `RoadNetwork.query`), and keeps
   thin cuboid colliders (4 m pieces, 0.4 m deep behind the face) within 60 m of the car,
   rebuilt every 10 m of movement. The chassis has continuous collision detection, so it cannot
-  tunnel through them at speed.
+  tunnel through them at speed. Pieces on a bridge deck are left out: the parapet is the rail.
+- **Bridge decks are solid** (`src/physics/BridgeColliders.ts`): the pipeline lowers the ground
+  under each deck (so rivers and lower roads pass beneath), so the heightfield alone would drop
+  the car into the river. For every loaded bridge within `config.bridges.collideRadius` (300 m)
+  there is a triangle-mesh strip across the deck at its heights (`FIX_INTERNAL_EDGES`, so wheels
+  do not catch on seams) and 4 m parapet cuboids over the kerbs, rebuilt every 40 m of movement
+  or when bridges load. On a deck the water depth is zero, and the HUD, placement and road
+  queries use the deck: `RoadNetwork.query(x, z, r, y)` skips a road whose deck is more than 4 m
+  from `y`, so a car under an overpass is on the lower road, and a placement on a road waits
+  until its road file (with its decks) is loaded.
 - **Surface grip** (`src/vehicle/Surfaces.ts`, `src/terrain/RoadNetwork.ts`):
   - `RoadNetwork` loads the road files of root tiles near the car and keeps a spatial hash of
     their segments (48 m cells). Its allocation-free queries return the nearest road: class,
@@ -520,7 +529,28 @@ stores the car's projected position and heading every 5 s when it is dry and int
     its driven edge + 0.6 m (median rails stay), and sets the rail's road side by majority vote.
     W-beams have four tilted rows (lit like the real profile) and posts every 2 m on the far side;
     wire rope, pipe and New Jersey concrete profiles are drawn too. Heights come from the tile's
-    height grid like the ribbons.
+    height grid like the ribbons. Posts and rails leave out bridge decks.
+- **Bridges** (`src/terrain/bridges.ts`, pure; `config.bridges`): spans come with the road files
+  (`bridges`; see [terrain-pipeline.md](terrain-pipeline.md)). `parseRoadFile` projects each span
+  onto its rounded road line (`RoadLine.spans`: arc lengths and deck heights) and resamples the
+  deck centreline every 2 m.
+  - On a span the ribbon takes the deck heights (flat normals) instead of the tile's grid, and
+    narrows to the deck between its kerbs, tapering in at 0.3 m per metre; vertices are added at
+    the span and taper ends. `findJunctions` ignores crossings and T-junctions on spans, so an
+    overpass does not open the road below.
+  - The worker builds the bridges into the furniture mesh, first, and records their index count
+    (`bridgeIndices`): tiles beyond the furniture draw distance draw that range only, so bridges
+    stay visible from afar. They are built on every level with roads (≤ `roads.maxLevel`), with
+    railing posts, mid rails and hangers on level 0 only.
+  - Geometry by the register's structure type and material: deck, kerbs, fascia and underside;
+    railings; girder, slab and truss decks on piers (32, 14 and 45 m apart, 8 m for timber; none
+    on another road's carriageway or under 1 m high) between abutment walls; steel through
+    arches with hangers or concrete deck arches; suspension bridges with towers, cables and
+    hangers; trusses with chords, verticals and diagonals. Tiles with bridges grow their bounding
+    box by 40 m upwards for culling.
+  - `BridgeIndex` (in `RoadNetwork.bridges` and the worker) answers "which deck is here, at what
+    height": the nearest segment of each bridge in a 32 m hash cell, then the deck nearest a
+    reference height (the highest by default).
 - **Atmosphere** (`Atmosphere.ts`): Three.js fog is replaced by height-dependent haze, the
   optical depth through air that thins exponentially with height (hazier valleys and sea, clearer
   summits), tinted warm towards the sun and forced to 1 just before the view distance so tiles

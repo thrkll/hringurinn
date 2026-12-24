@@ -67,6 +67,19 @@ export interface TerrainManifest {
     classes: { name: string; surface: string; width: number }[];
     /** Every source, the main one (also above) first; then e.g. OpenStreetMap streets. */
     sources?: { dataset: string; attribution: string; license: string; licenseUrl: string; url: string; downloaded: string }[];
+    /** Bridge spans in the road files (pipeline/demtiles/bridges.py): Vegagerðin's register first, then OSM. */
+    bridges?: {
+      dataset: string;
+      attribution: string;
+      license: string;
+      licenseUrl: string;
+      url: string;
+      downloaded: string;
+      sources: { dataset: string; attribution: string; license: string; licenseUrl: string; url: string; downloaded: string }[];
+      kinds: string[];
+      materials: string[];
+      count: number;
+    };
   } | null;
   /** Building footprints (pipeline/build_buildings.py): one JSON file per root tile in `roots`. */
   buildings?: {

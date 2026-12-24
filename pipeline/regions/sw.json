@@ -30,6 +30,7 @@
   "spawn_heading_deg": 100,
   "landcover": "landcover/vistgerdir.json",
   "roads": "roads/vegagerdin.json",
+  "bridges": "bridges/vegagerdin.json",
   "streets": "roads/osm-streets.json",
   "nodata": {
     "max_search_px": 4,

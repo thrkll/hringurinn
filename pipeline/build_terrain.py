@@ -24,6 +24,7 @@ from pyproj import CRS, Transformer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from demtiles.bridges import bridges_manifest, carve, deck_profiles, end_points, find_spans, load_bridges, match_ends, span_samples, spans_by_road  # noqa: E402
 from demtiles.config import load_region  # noqa: E402
 from demtiles.grid import build_grid  # noqa: E402
 from demtiles.landcover import fine_materials, load_landcover, material_pyramid  # noqa: E402
@@ -132,10 +133,37 @@ def main() -> None:
         ry = np.clip(np.floor((frame.origin_y - y) / size).astype(int), ry0, ry1)
         return rx, ry
 
+    def carve_roots(clear_only: bool) -> int:
+        """demtiles.bridges.carve over every root window near a span."""
+        lowered = 0
+        res = frame.resolution
+        for rx, ry in roots:
+            rg = frame.root_grid(rx, ry)
+            wx0, wy0 = rg.origin_x - pad * res - 100, rg.origin_y - (rg.cells_y + pad) * res - 100
+            wx1, wy1 = rg.origin_x + (rg.cells_x + pad) * res + 100, rg.origin_y + pad * res + 100
+            near = [sp for sp in spans if sp.pts[:, 0].max() >= wx0 and sp.pts[:, 0].min() <= wx1 and sp.pts[:, 1].max() >= wy0 and sp.pts[:, 1].min() <= wy1]
+            if not near:
+                continue
+            cur = work.load(rx, ry, "cur")
+            lowered += carve(cur, rg, pad, near, bridges_cfg, clear_only)
+            work.save(rx, ry, "cur", cur)
+        return lowered
+
+    def sample_cur(pts: np.ndarray) -> np.ndarray:
+        """Current surface heights at projected points (bilinear, from each point's root window)."""
+        h = np.empty(len(pts))
+        rxs, rys = root_of(pts[:, 0], pts[:, 1])
+        for key in set(zip(rxs.tolist(), rys.tolist())):
+            sel = (rxs == key[0]) & (rys == key[1])
+            h[sel] = bilinear(work.load(*key, "cur", True), frame.root_grid(*key), pad, pts[sel, 0], pts[sel, 1])
+        return h
+
     # ---- 2. Roads: world-level lines and profiles, corridors applied per root tile --------------
     roads_cfg = None
     streets_cfg = None
+    bridges_cfg = None
     roads: list = []
+    spans: list = []
     if cfg.roads:
         roads_cfg = load_roads(Path(__file__).resolve().parent / cfg.roads)
         roads = world_roads(roads_cfg, frame.crs, bounds, cache)
@@ -148,30 +176,35 @@ def main() -> None:
         for r in roads:
             lengths[r.cls] += float(np.hypot(*np.diff(r.xy, axis=0).T).sum())
         print("  roads: " + ", ".join(f"{c.name} {lengths[i] / 1000:.1f} km" for i, c in enumerate(roads_cfg.classes) if lengths[i] > 0))
+        if cfg.bridges:
+            # Bridge spans: deck profiles from the DEM, then the ground under the decks is lowered
+            # before any corridor is applied (see demtiles/bridges.py).
+            tb = time.time()
+            bridges_cfg = load_bridges(Path(__file__).resolve().parent / cfg.bridges)
+            spans = find_spans(roads, [c.width for c in roads_cfg.classes], bridges_cfg, frame.crs, bounds, cache)
+            deck_profiles(spans, [sample_cur(p) for p in span_samples(spans, roads, bridges_cfg)], bridges_cfg)
+            lowered = carve_roots(False)
+            print(f"  bridges: ground lowered under the decks at {lowered} samples (with overlaps), {time.time() - tb:.1f} s")
+        by_road = spans_by_road(spans)
         for rx, ry in roots:
             work.save(rx, ry, "locked", np.zeros(work.load(rx, ry, "base", True).shape, dtype=np.float32))
             work.save(rx, ry, "roadside", np.full(work.load(rx, ry, "base", True).shape, 1e6, dtype=np.float32))
         if cfg.flatten_roads:
             res = frame.resolution
             for ci, rc in enumerate(roads_cfg.classes):
-                members = [r for r in roads if r.cls == ci]
+                members = [(i, r) for i, r in enumerate(roads) if r.cls == ci]
                 if not members:
                     continue
                 tc = time.time()
                 # Sample the current surface (DEM + more major corridors) along whole lines.
-                dense = [_densify(r.xy, res / 4)[0] for r in members]
+                dense = [_densify(r.xy, res / 4)[0] for _, r in members]
                 samples: list[np.ndarray] = []
                 if rc.flatten:
-                    pts = np.concatenate(dense)
-                    h = np.empty(len(pts))
-                    rxs, rys = root_of(pts[:, 0], pts[:, 1])
-                    for key in set(zip(rxs.tolist(), rys.tolist())):
-                        sel = (rxs == key[0]) & (rys == key[1])
-                        h[sel] = bilinear(work.load(*key, "cur", True), frame.root_grid(*key), pad, pts[sel, 0], pts[sel, 1])
+                    h = sample_cur(np.concatenate(dense))
                     samples = np.split(h, np.cumsum([len(d) for d in dense])[:-1])
                 profiles = []
-                for k, r in enumerate(members):
-                    profiles.append(road_profile(rc, r, res, (lambda p, k=k: samples[k])))
+                for k, (i, r) in enumerate(members):
+                    profiles.append(road_profile(rc, r, res, (lambda p, k=k: samples[k]), by_road.get(i)))
                 touched = 0
                 for rx, ry in roots:
                     rg = frame.root_grid(rx, ry)
@@ -185,6 +218,10 @@ def main() -> None:
                     work.save(rx, ry, "roadside", roadside)
                     touched += 1
                 print(f"  corridors '{rc.name}': {len(members)} lines, {touched} root tiles, {time.time() - tc:.1f} s")
+        if spans:
+            worst = match_ends(spans, sample_cur(end_points(spans, roads)))
+            print(f"  bridges: deck ends matched to the roads (at most {worst:.2f} m); "
+                  f"ground kept under the decks after the corridors at {carve_roots(True)} samples")
         changed = total = 0
         for rx, ry in roots:
             base, cur, roadside = work.load(rx, ry, "base"), work.load(rx, ry, "cur"), work.load(rx, ry, "roadside")
@@ -239,7 +276,8 @@ def main() -> None:
         if not tiles:
             print(f"  root {rx},{ry}: open sea, no tiles")
             continue
-        has_roads = write_root_roads(roads, frame, rx, ry, out_dir) if roads else 0
+        has_roads = write_root_roads(roads, frame, rx, ry, out_dir, spans=by_road if spans else None,
+                                     out_step_m=bridges_cfg.out_step_m if bridges_cfg else 4.0) if roads else 0
         write_root_manifest(out_dir, rx, ry, tiles)
         top = tiles[str(frame.levels - 1)][0]
         filled_frac = top[4]
@@ -267,6 +305,8 @@ def main() -> None:
     sh = float(bilinear(work.load(*key, "cur", True), frame.root_grid(*key), pad, np.array([sx]), np.array([sy]))[0])
     spawn = {"x": round(sx, 2), "y": round(sy, 2), "elevation": round(sh, 2), "headingDeg": cfg.spawn_heading_deg}
     roads_info = roads_manifest(roads_cfg, fetched_on(roads_cfg, cache), streets_cfg, streets_cfg.downloaded if streets_cfg else "") if roads_cfg else None
+    if roads_info and bridges_cfg and spans:
+        roads_info["bridges"] = bridges_manifest(bridges_cfg, len(spans))
     manifest = write_manifest(cfg, frame, bounds, (scale, offset), (elev_lo, elev_hi), root_entries, spawn, out_dir, landcover, roads_info)
     verify_tiles(out_dir, manifest)
     if not args.keep_work:

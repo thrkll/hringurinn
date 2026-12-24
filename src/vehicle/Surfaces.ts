@@ -68,11 +68,12 @@ export class SurfaceModel {
     this.resist = Float32Array.from(this.keys, (k) => (cfg.table[k] ?? cfg.default).resist);
   }
 
-  /** Surface index at scene (x, z); also fills the result fields. */
-  sample(x: number, z: number): number {
+  /** Surface index at scene (x, z) (at height y: a road on a bridge far above or below does not
+   *  count); also fills the result fields. */
+  sample(x: number, z: number, y = NaN): number {
     const roads = this.roads;
     this.material = this.materialAt(x, z);
-    if (roads && roads.onRoad(x, z, this.margin)) {
+    if (roads && roads.onRoad(x, z, this.margin, y)) {
       this.onRoad = true;
       this.roadName = roads.roadName;
       this.roadClass = roads.roadClass;

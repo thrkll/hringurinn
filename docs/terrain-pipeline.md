@@ -121,6 +121,25 @@ and cached like the roads.
 
 > Guard rails: **Guard rails © Vegagerðin (Icelandic Road and Coastal Administration)**, CC BY 4.0
 
+**Bridges** (`bridges` in the region config, `pipeline/bridges/vegagerdin.json`, built by
+`build_terrain.py` with the roads; `pipeline/demtiles/bridges.py`):
+- *Spans* (abutment to abutment) are OpenStreetMap ways tagged `bridge` on a motor highway, from
+  the regional extract (cached in `data/cache/osm-bridges-*.json`), where at least 80 % of a
+  way's points lie within the road's half width + 3 m of one of our road lines.
+- Vegagerðin's **bridge register**, WFS layer `gis:bru_bryr_2024_1` (points; same service, CRS
+  and licence), gives each span its name, structure type (`GERD_VIRKIS`: girder, slab, frame,
+  arch, suspension, truss), material (`EFNI_VIRKIS`) and deck width (`HEILDARBREIDD`, at most
+  4 m more than the road's own). A register bridge of 10 m or more with no OSM way gets a span
+  of its length centred on its point. Footbridges, culverts and underpasses, and old bridges
+  beside the road (`SERLYSING` G, R, X) are skipped.
+- ÍslandsDEM mostly holds the deck itself (a river meets an earth dam under the road), but sags
+  on some long spans and overpasses. The deck profile is a straight line between the ground
+  1–8 m beyond each end, raised towards the DEM where it holds the deck higher (at most 4 % of
+  the distance to the nearer end).
+
+> Bridges: **Bridges © Vegagerðin (Icelandic Road and Coastal Administration)**, CC BY 4.0;
+> **Bridge spans © OpenStreetMap contributors**, ODbL
+
 ## 2. Running the pipeline
 
 ```bash
@@ -186,9 +205,21 @@ regions have several root tiles, which the game handles as a quadtree forest.
    filled fraction in the manifest.
 4. **Roads** (if configured). The lines are fetched for the region, classified by the rules,
    reprojected, joined where two sections of one class and name meet end to end, and simplified
-   (0.3 m). The DEM is often off around roads: embankments, ditches and cuttings are blurred
-   into the 10 m samples. So the **road corridors are rebuilt** in the base grid, one class at a
-   time, major roads first:
+   (0.3 m). With bridges configured, the spans are found and their deck profiles taken from
+   the DEM (see 1c), and the **ground under each deck is lowered** first: every sample within
+   the deck's half width + `side_margin_m` (4 m), inside the span, goes down to the line between
+   the ground beside the deck on either side (the lowest of three samples 0, 4 and 8 m out),
+   and at least `clearance_m` (1.5 m) below the deck mid-span, fading in from the abutments.
+   Samples within one grid cell of a span end only come down to the deck height (an abutment):
+   lowered further they would drag the surface just beyond the end below the deck.
+   Rivers then run on under the bridge and a lower road passes beneath at its own level. Samples
+   are only lowered. After the corridors each deck is tilted linearly so its ends meet the road
+   surface just beyond them (where a corridor fades back to the DEM in a gully, the ends would
+   otherwise be steps), and the ground under it is kept `clearance_m` below once more (a road
+   beside the bridge may have raised it). The DEM is often off around roads: embankments, ditches and cuttings are
+   blurred into the 10 m samples. So the **road corridors are rebuilt** in the base grid, one
+   class at a time, major roads first (on a span the profile follows the deck heights, and no
+   corridor or verge is applied; the game draws the deck and makes it solid):
    - **Profile.** Heights are sampled every 2.5 m along the centreline from the current grid,
      which already holds the more major roads, so minor roads meet them at junctions. They are
      fitted with a robust **Whittaker smoother**: least squares with a penalty on the second
@@ -289,13 +320,17 @@ were 34 kB each without land cover).
 regions): gzip of compact JSON:
 
 ```json
-{"names": ["Hringvegur", …], "roads": [{"id": 3, "c": 1, "n": 0, "p": [x0, z0, dx1, dz1, …]}]}
+{"names": ["Hringvegur", …], "roads": [{"id": 3, "c": 1, "n": 0, "p": [x0, z0, dx1, dz1, …]}],
+ "bridges": [{"r": 3, "k": 0, "m": 0, "w": 95, "n": 4, "p": [x0, z0, y0, dx1, dz1, dy1, …]}]}
 ```
 
 `c` is the class index in `manifest.roads.classes` and `n` an index into `names` (−1 for none).
 `p` holds integer decimetres relative to the grid origin (x east, z south), delta coded. A road
 is stored whole in every root tile its bounding box overlaps; the game clips it per tile.
-Parsing: `parseRoadFile()` in `src/terrain/roads.ts`.
+`bridges` (if configured) are the spans of those roads: `r` the road id, `k` and `m` indices into
+`manifest.roads.bridges.kinds` and `materials`, `w` the deck width in decimetres, `n` the name,
+and `p` deck centreline points every 4 m (decimetres, and the deck height in centimetres), delta
+coded. Parsing: `parseRoadFile()` in `src/terrain/roads.ts`.
 
 **Rail files** (`rails/<x>_<y>.json`, plain JSON, a few kB per root tile):
 `{"version": 1, "units": "dm", "kinds": ["beam", …], "rails": [[id, kind, median, x0, z0, x1, z1, …]]}`
@@ -320,6 +355,7 @@ whole in every root tile its bounding box (± 5 m) touches. Parsing: `parseRailF
 | `encoding.compression`, `predictor` | `"gzip"`, `"2d"` |
 | `landcover` | `null`, or the land-cover dataset, attribution, licence and `materials` (names indexed by material id) |
 | `roads` | `null`/absent, or the road dataset, attribution, licence, `downloaded` date, `path`, `classes` (`name`, `surface`: paved/gravel/track, `width` in m) |
+| `roads.bridges` | absent, or the bridge register's dataset, attribution, licence and `downloaded`, `sources` (the register and OSM), `kinds`, `materials` and `count` |
 | `rails` | absent, or the guard-rail dataset, attribution, licence, `downloaded`, `path`, `kinds`, `roots` (`[x, y, count]`) and `count` |
 | `elevation.min/max` | Range over all levels |
 | `seaLevel`, `fallbackElevation` | Sea plane height and the value used for missing data |

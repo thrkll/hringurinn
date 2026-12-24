@@ -20,10 +20,11 @@
   [architecture.md](architecture.md#coordinate-systems)).
 - **Lakes** are drawn as water-coloured flat ground at their DEM surface height. Only the sea gets a
   water surface.
-- **Roads have no bridges or tunnels.** Ribbons follow the terrain, so at a bridge the road dips
-  into the gorge or river below. Vegagerðin publishes bridge data that could fix this later.
+- **No tunnels.** Bridges are drawn and solid, but tunnels (Hvalfjarðargöng is outside the
+  current regions) are not handled yet. Bridge structures are generic by type: no individual
+  models, and no footbridges.
 - **Road gaps:**
-  - OpenStreetMap streets skip bridges and tunnels, and a street that leaves a public road along
+  - OpenStreetMap streets skip tunnels, and a street that leaves a public road along
     a stretch it shared with it is cut there (so each road is drawn once).
   - Ribbons are drawn only up to about 3–5 km away (`?roadlod=`).
   - Junctions are overlapping ribbons: sidewalks open and markings stop there, but there is no
@@ -56,7 +57,8 @@ within a measured GPU budget) is planned in [research/look-and-atmosphere.md](re
 Step 1, the night city (lit windows, sodium street lamps from OSM, headlights), step 2,
 facades and town ground (cladding, shop fronts, greenhouses; OSM lawns, car parks and yards), and
 step 3, road junctions, wear and furniture (edge posts with reflectors, Vegagerðin's guard rails
-as solid barriers), are done. Snow poles on highland roads and road signs can follow later.
+as solid barriers), and step 4, bridges (OSM spans and Vegagerðin's register; carved ground,
+solid decks, structures by type), are done. Snow poles on highland roads and road signs can follow later.
 
 After the slice (a detailed, researched plan with milestones and open questions is in
 [research/next-steps-plan.md](research/next-steps-plan.md)):

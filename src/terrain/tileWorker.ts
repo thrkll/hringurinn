@@ -5,7 +5,9 @@
  */
 import { buildTileMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays } from './heightGrid.ts';
 import { buildRoadMesh, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshParams } from './roads.ts';
-import { buildFurniture, parseRailFile, placeRails, RoadIndex, type FurnitureArrays, type FurnitureParams, type RailFile } from './furniture.ts';
+import { BridgeIndex, emitBridges, type BridgeParams } from './bridges.ts';
+import { finishArrays, furnitureInto, parseRailFile, placeRails, RoadIndex, type FurnitureArrays, type FurnitureParams, type RailFile } from './furniture.ts';
+import { Builder } from './meshBuilder.ts';
 
 export interface TileWorkerRequest {
   id: number;
@@ -22,7 +24,7 @@ export interface TileWorkerRequest {
   /** Also build the road ribbons on this tile from this road file (with a mesh only). */
   roads?: { url: string; params: RoadMeshParams } | null;
   /** Also build edge posts and guard rails (with roads only); rails from this file, if any. */
-  furniture?: { railsUrl: string | null; params: FurnitureParams; clearance: number } | null;
+  furniture?: FurnitureRequest | null;
 }
 
 export interface TileWorkerResponse {
@@ -71,6 +73,26 @@ function roadFile(url: string, drivenHalf: number[]): Promise<RoadFile> {
   return file;
 }
 
+/** Road furniture and bridges for a tile (TerrainManager.furnitureRequest). */
+export interface FurnitureRequest {
+  /** Edge posts and guard rails (the base level only). */
+  posts: boolean;
+  railsUrl: string | null;
+  params: FurnitureParams;
+  clearance: number;
+  /** Bridge drawing, or null (the region has none). Tile fields come from `params`. */
+  bridges: Omit<BridgeParams, 'tileCells' | 'apron' | 'cellSize' | 'offsetX' | 'offsetZ'> | null;
+}
+
+/** Deck index per road file. */
+const deckIndexes = new WeakMap<RoadFile, BridgeIndex>();
+
+function deckIndex(file: RoadFile): BridgeIndex {
+  let index = deckIndexes.get(file);
+  if (!index) deckIndexes.set(file, (index = new BridgeIndex(file.bridges)));
+  return index;
+}
+
 /** Segment index per road file, for the furniture. */
 const roadIndexes = new WeakMap<RoadFile, RoadIndex>();
 
@@ -117,8 +139,22 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
       roads = buildRoadMesh(file.roads, heights, req.roads.params);
       const f = req.furniture;
       if (f) {
-        const rails = f.railsUrl ? (await railFile(f.railsUrl, file, f.params.drivenHalf, f.clearance)).rails : null;
-        furniture = buildFurniture(file.roads, roadIndex(file, f.params.drivenHalf), rails, heights, materials, f.params);
+        const out = new Builder();
+        const index = roadIndex(file, f.params.drivenHalf);
+        // Bridges first: far away only they are drawn (TerrainManager sets the draw range).
+        if (f.bridges && file.bridges.length > 0) {
+          const p = f.params;
+          emitBridges(out, file.bridges, heights, { ...f.bridges, tileCells: p.tileCells, apron: p.apron, cellSize: p.cellSize, offsetX: p.offsetX, offsetZ: p.offsetZ }, {
+            onRoad: (x, z, road) => index.closest(x, z, 30, file.roads.indexOf(road)) && index.clear < 1.5,
+          });
+        }
+        const bridgeIndices = out.idx.length;
+        if (f.posts) {
+          const rails = f.railsUrl ? (await railFile(f.railsUrl, file, f.params.drivenHalf, f.clearance)).rails : null;
+          furnitureInto(out, file.roads, index, rails, heights, materials, f.params, deckIndex(file));
+        }
+        furniture = finishArrays(out);
+        if (furniture) furniture.bridgeIndices = bridgeIndices;
       }
     }
     const transfer: Transferable[] = [heights.buffer];

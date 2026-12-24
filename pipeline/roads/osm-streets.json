@@ -1,10 +1,11 @@
 {
-  "$comment": "Town streets from OpenStreetMap (Overpass API, fetched once and cached; the game reads the preprocessed road files and never calls OSM), as a supplement to Vegagerðin's public roads, which do not include municipal streets. Ways that run along a Vegagerðin road for more than `dedupe.min_run_m` (within its half width + `dedupe.margin_m`) are cut there, so each road is drawn once; short stretches near one (crossings, junctions) are kept. Bridges and tunnels are skipped (the ribbons follow the terrain). Rules map the highway tag to a class; an unpaved `surface` tag switches to `unpaved_class`; `default_unpaved` lists highway values assumed unpaved when there is no surface tag (rural unclassified roads in Iceland are mostly gravel). Class settings as in vegagerdin.json; these classes come after Vegagerðin's, so the public roads keep their surface where they meet.",
+  "$comment": "Town streets from OpenStreetMap (Overpass API, fetched once and cached; the game reads the preprocessed road files and never calls OSM), as a supplement to Vegagerðin's public roads, which do not include municipal streets. Ways that run along a Vegagerðin road for more than `dedupe.min_run_m` (within its half width + `dedupe.margin_m`) are cut there, so each road is drawn once; short stretches near one (crossings, junctions) are kept. Tunnels are skipped; bridges are kept when `keep_bridges` is set (the region then needs a `bridges` config, which turns them into spans). Rules map the highway tag to a class; an unpaved `surface` tag switches to `unpaved_class`; `default_unpaved` lists highway values assumed unpaved when there is no surface tag (rural unclassified roads in Iceland are mostly gravel). Class settings as in vegagerdin.json; these classes come after Vegagerðin's, so the public roads keep their surface where they meet.",
   "dataset": "OpenStreetMap streets (highway ways: primary to residential, living streets and service roads)",
   "attribution": "Streets © OpenStreetMap contributors",
   "license": "ODbL 1.0",
   "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
   "url": "https://www.openstreetmap.org/copyright",
+  "keep_bridges": true,
   "extract": "https://download.geofabrik.de/europe/iceland-latest.osm.pbf",
   "overpass": "https://z.overpass-api.de/api/interpreter",
   "overpass_mirrors": ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"],

@@ -14,6 +14,7 @@
  */
 import { config } from '../config.ts';
 import { rootDistance, type TileIndex } from './manifest.ts';
+import { BridgeIndex } from './bridges.ts';
 import { parseRoadFile, type RoadClassInfo, type RoadFile } from './roads.ts';
 
 export type RoadFileFetcher = (url: string) => Promise<RoadFile>;
@@ -54,6 +55,8 @@ export class RoadNetwork {
   nearZ = 0;
   /** Radians clockwise from north, along the segment's drawn direction. */
   nearHeading = 0;
+  /** Bridge decks of the loaded roads (grid coordinates; see deckAt for scene coordinates). */
+  readonly bridges = new BridgeIndex();
 
   private readonly index: TileIndex;
   private readonly fetchFile: RoadFileFetcher;
@@ -65,6 +68,8 @@ export class RoadNetwork {
   private readonly roadCls: number[] = [];
   private readonly roadNames: string[] = [];
   private readonly roadIds: number[] = [];
+  /** Whether each road has bridge spans (queries then check the height). */
+  private readonly roadSpans: boolean[] = [];
   // Segments: endpoints in grid coordinates and the road they belong to.
   private readonly ax: number[] = [];
   private readonly az: number[] = [];
@@ -137,7 +142,8 @@ export class RoadNetwork {
     }
     if (dropped) {
       this.ids.clear();
-      this.roadCls.length = this.roadNames.length = this.roadIds.length = 0;
+      this.roadCls.length = this.roadNames.length = this.roadIds.length = this.roadSpans.length = 0;
+      this.bridges.clear();
       this.ax.length = this.az.length = this.bx.length = this.bz.length = this.segRoad.length = 0;
       this.hash.clear();
       for (const file of this.parsed.values()) this.addFile(file);
@@ -175,6 +181,7 @@ export class RoadNetwork {
       this.roadIds.push(road.id);
       this.roadCls.push(road.cls);
       this.roadNames.push(road.name >= 0 ? (file.names[road.name] ?? '') : '');
+      this.roadSpans.push(!!road.spans);
       for (let k = 0; k + 1 < road.xs.length; k++) {
         const ax = road.xs[k];
         const az = road.zs[k];
@@ -203,6 +210,15 @@ export class RoadNetwork {
         }
       }
     }
+    for (const b of file.bridges) this.bridges.add(b);
+  }
+
+  /**
+   * Deck height at scene (x, z) if it lies on a bridge deck (half width + margin; the deck nearest
+   * refY where decks overlap; only road `roadId`'s with roadId ≥ 0), else NaN. See BridgeIndex.
+   */
+  deckAt(x: number, z: number, margin = 0, refY = Infinity, roadId = -1): number {
+    return this.bridges.heightAt(x + this.offsetX, z + this.offsetZ, margin, refY, roadId);
   }
 
   /**
@@ -230,9 +246,10 @@ export class RoadNetwork {
    * Finds the road nearest to scene (x, z) within `radius` metres of its centreline. Roads are
    * ranked by the distance beyond their driven half width, so a point on a wide road next to a
    * narrow one belongs to the road it is on. Returns `found`; details are in the result fields,
-   * with the closest point of that road's centreline in nearX, nearZ.
+   * with the closest point of that road's centreline in nearX, nearZ. With a height `y`, a road
+   * on a bridge deck more than 4 m above or below it (an overpass) does not count.
    */
-  query(x: number, z: number, radius: number): boolean {
+  query(x: number, z: number, radius: number, y = NaN): boolean {
     const gx = x + this.offsetX;
     const gz = z + this.offsetZ;
     const c = this.cell;
@@ -254,6 +271,10 @@ export class RoadNetwork {
           if (d > radius) continue;
           const r = this.segRoad[s];
           const score = d - this.halfWidths[this.roadCls[r]];
+          if (score < bestScore && this.roadSpans[r] && y === y) {
+            const deck = this.bridges.heightAt(gx, gz, 1, y, this.roadIds[r]);
+            if (deck === deck && Math.abs(deck - y) > 4) continue;
+          }
           if (score < bestScore) {
             bestScore = score;
             bestDist = d;
@@ -320,8 +341,8 @@ export class RoadNetwork {
   }
 
   /** Whether scene (x, z) lies on a road's driven surface (half width + margin); fills the result fields. */
-  onRoad(x: number, z: number, margin: number): boolean {
-    if (this.query(x, z, this.maxHalfWidth + margin) && this.distance <= this.halfWidths[this.roadClass] + margin) return true;
+  onRoad(x: number, z: number, margin: number, y = NaN): boolean {
+    if (this.query(x, z, this.maxHalfWidth + margin, y) && this.distance <= this.halfWidths[this.roadClass] + margin) return true;
     this.found = false;
     this.roadId = -1;
     this.roadClass = -1;

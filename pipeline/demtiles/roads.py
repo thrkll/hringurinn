@@ -462,6 +462,8 @@ class StreetsConfig:
     """URL of an .osm.pbf extract to read instead of querying Overpass (see osmpbf.py)."""
     downloaded: str = ""
     """Date of the data (set when the streets are read)."""
+    keep_bridges: bool = False
+    """Keep streets on bridges (the region draws bridges: demtiles/bridges.py); tunnels are always left out."""
 
 
 def load_streets(path: str | Path) -> StreetsConfig:
@@ -478,7 +480,7 @@ def load_streets(path: str | Path) -> StreetsConfig:
         unpaved=set(raw["unpaved"]), default_unpaved=set(raw.get("default_unpaved", [])), skip=raw.get("skip", {}),
         margin_m=float(d["margin_m"]), min_run_m=float(d["min_run_m"]), step_m=float(d["step_m"]), classes=classes,
         simplify_m=float(raw.get("simplify_m", 0.3)), join_tolerance_m=float(raw.get("join_tolerance_m", 0.5)),
-        extract=raw.get("extract"),
+        extract=raw.get("extract"), keep_bridges=bool(raw.get("keep_bridges", False)),
     )
 
 
@@ -566,7 +568,7 @@ def _street_class(cfg: StreetsConfig, tags: dict) -> str | None:
     for k, values in cfg.skip.items():
         if tags.get(k) in values:
             return None
-    if tags.get("bridge", "no") != "no" or tags.get("tunnel", "no") != "no" or tags.get("covered") == "yes":
+    if (tags.get("bridge", "no") != "no" and not cfg.keep_bridges) or tags.get("tunnel", "no") != "no" or tags.get("covered") == "yes":
         return None
     surface = tags.get("surface")
     if surface in cfg.unpaved or (surface is None and hw in cfg.default_unpaved):
@@ -702,21 +704,35 @@ class Profile:
     """Furthest distance from the centreline that the corridor can change (metres)."""
     boxes: np.ndarray
     """(chunks, 4) bounding box (min_x, min_y, max_x, max_y) of each chunk, grown by `reach`."""
+    deck: np.ndarray | None = None
+    """True at points on a bridge span (no corridor and no verge there)."""
 
 
-def road_profile(rc: RoadClass, road: Road, res: float, sample) -> Profile:
-    """Profile of one road: `sample(pts)` returns the current surface height at (n, 2) points."""
+def road_profile(rc: RoadClass, road: Road, res: float, sample, spans: list | None = None) -> Profile:
+    """Profile of one road: `sample(pts)` returns the current surface height at (n, 2) points.
+    On bridge `spans` (demtiles/bridges.py) the profile holds the deck heights and the corridor is
+    not applied; the spans' deck heights are updated to the fitted profile, so deck and road meet."""
     hw = rc.width / 2
     inner = hw + rc.shoulder + rc.cover * res
     step = res / 4
-    pts, _ = _densify(road.xy, step)
+    pts, t = _densify(road.xy, step)
+    deck = np.zeros(len(pts), dtype=bool)
+    for sp in spans or []:
+        deck |= (t >= sp.s0) & (t <= sp.s1)
     if rc.flatten:
         dem = sample(pts)
         w0 = np.ones(len(pts))
         w0[:3] = w0[-3:] = 50.0  # pin the ends (junctions) to the current surface
+        for sp in spans or []:
+            on = (t >= sp.s0) & (t <= sp.s1)
+            dem[on] = np.interp(t[on], sp.s, sp.h)
+            w0[on] = 50.0
         lam = (rc.wavelength / (2 * math.pi * step)) ** 4
         prof = _whittaker(dem, lam, w0, below=1.0, above=2.5)
         keep = np.clip(1.0 - (np.abs(prof - dem) - rc.max_change) / 2.0, 0.0, 1.0)
+        keep[deck] = 0.0
+        for sp in spans or []:
+            sp.h = np.interp(sp.s, t, prof)
         reach = inner + rc.blend + rc.slope * rc.max_change
     else:
         prof = np.zeros(len(pts))
@@ -728,7 +744,7 @@ def road_profile(rc: RoadClass, road: Road, res: float, sample) -> Profile:
     for s0 in range(0, len(pts) - 1, CHUNK):
         p = pts[s0 : s0 + CHUNK + 1]
         boxes.append((p[:, 0].min() - reach, p[:, 1].min() - reach, p[:, 0].max() + reach, p[:, 1].max() + reach))
-    return Profile(pts, prof, keep, reach, np.array(boxes).reshape(-1, 4))
+    return Profile(pts, prof, keep, reach, np.array(boxes).reshape(-1, 4), deck if deck.any() else None)
 
 
 def class_touches(profiles: list[Profile], bounds: tuple[float, float, float, float]) -> bool:
@@ -760,6 +776,7 @@ def apply_class(cur: np.ndarray, locked: np.ndarray, roadside: np.ndarray, grid:
             p = pr.pts[s0 : s0 + CHUNK + 1]
             h = pr.h[s0 : s0 + CHUNK + 1]
             kp = pr.keep[s0 : s0 + CHUNK + 1]
+            dk = pr.deck[s0 : s0 + CHUNK + 1] if pr.deck is not None else None
             a, bb = p[:-1], p[1:]
             reach = pr.reach
             i0 = max(0, int(math.floor((p[:, 0].min() - reach - grid.origin_x) / res)) + pad)
@@ -784,7 +801,10 @@ def apply_class(cur: np.ndarray, locked: np.ndarray, roadside: np.ndarray, grid:
             dist = np.sqrt(d2[idx, k])
             tk = t[idx, k]
             if rc.roadside > 0:
-                np.minimum.at(roadside, (jj, ii), (dist - hw - rc.roadside).astype(roadside.dtype))
+                verge = dist - hw - rc.roadside
+                if dk is not None:
+                    verge[dk[k] & dk[k + 1]] = 1e6  # no verge under a bridge deck
+                np.minimum.at(roadside, (jj, ii), verge.astype(roadside.dtype))
             if not rc.flatten:
                 continue
             ph = h[k] * (1 - tk) + h[k + 1] * tk
@@ -843,10 +863,12 @@ def apply_roadside(fine: np.ndarray, roadside: np.ndarray, material: int, keep: 
     return int(mask.sum())
 
 
-def write_root_roads(roads: list[Road], frame: RegionGrid, rx: int, ry: int, out_dir: Path, margin_m: float = 50.0) -> int:
+def write_root_roads(roads: list[Road], frame: RegionGrid, rx: int, ry: int, out_dir: Path, margin_m: float = 50.0,
+                     spans: dict | None = None, out_step_m: float = 4.0) -> int:
     """Write the road file of root tile (rx, ry): every road whose bounding box overlaps the root
-    tile grown by `margin_m` (whole lines; the game clips them per tile). Coordinates are relative
-    to the frame origin. Returns the file size in bytes (0 = no roads, no file)."""
+    tile grown by `margin_m` (whole lines; the game clips them per tile), and the bridge spans
+    (demtiles/bridges.py) of those roads. Coordinates are relative to the frame origin. Returns
+    the file size in bytes (0 = no roads, no file)."""
     size = frame.root_cells * frame.resolution
     x0 = frame.origin_x + rx * size - margin_m
     x1 = x0 + size + 2 * margin_m
@@ -855,6 +877,16 @@ def write_root_roads(roads: list[Road], frame: RegionGrid, rx: int, ry: int, out
     names: list[str] = []
     name_index: dict[str, int] = {}
     items = []
+    bridges = []
+
+    def name_of(name: str) -> int:
+        if not name:
+            return -1
+        if name not in name_index:
+            name_index[name] = len(names)
+            names.append(name)
+        return name_index[name]
+
     for idx, r in enumerate(roads):
         if r.xy[:, 0].max() < x0 or r.xy[:, 0].min() > x1 or r.xy[:, 1].max() < y0 or r.xy[:, 1].min() > y1:
             continue
@@ -864,20 +896,34 @@ def write_root_roads(roads: list[Road], frame: RegionGrid, rx: int, ry: int, out
         if len(q) < 2:
             continue
         d = np.vstack([q[:1], np.diff(q, axis=0)])
-        n = -1
-        if r.name:
-            if r.name not in name_index:
-                name_index[r.name] = len(names)
-                names.append(r.name)
-            n = name_index[r.name]
+        n = name_of(r.name)
         items.append({"id": idx, "c": r.cls, "n": n, "p": d.ravel().tolist()})
+        for sp in (spans or {}).get(idx, []):
+            bridges.append(_bridge_item(sp, frame, out_step_m, name_of))
     if not items:
         return 0
-    data = gzip.compress(json.dumps({"names": names, "roads": items}, separators=(",", ":"), ensure_ascii=False).encode(), 9, mtime=0)
+    out = {"names": names, "roads": items}
+    if bridges:
+        out["bridges"] = bridges
+    data = gzip.compress(json.dumps(out, separators=(",", ":"), ensure_ascii=False).encode(), 9, mtime=0)
     path = out_dir / ROADS_PATH.format(x=rx, y=ry)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return len(data)
+
+
+def _bridge_item(sp, frame: RegionGrid, step: float, name_of) -> dict:
+    """A span in a road file: road id, kind, material, deck width (dm), name, and deck centreline
+    points every `step` m as x, z (decimetres from the frame origin) and height (centimetres),
+    delta coded."""
+    n = max(2, int(math.ceil((sp.s1 - sp.s0) / step)) + 1)
+    s = np.linspace(sp.s0, sp.s1, n)
+    x = np.interp(s, sp.s, sp.pts[:, 0])
+    y = np.interp(s, sp.s, sp.pts[:, 1])
+    h = np.interp(s, sp.s, sp.h)
+    q = np.rint(np.stack([(x - frame.origin_x) * 10, (frame.origin_y - y) * 10, h * 100], axis=1)).astype(np.int64)
+    d = np.vstack([q[:1], np.diff(q, axis=0)])
+    return {"r": sp.road, "k": sp.kind, "m": sp.material, "w": int(round(sp.width * 10)), "n": name_of(sp.name), "p": d.ravel().tolist()}
 
 
 def roads_manifest(cfg: RoadsConfig, downloaded: str, streets: StreetsConfig | None = None, streets_downloaded: str = "") -> dict:

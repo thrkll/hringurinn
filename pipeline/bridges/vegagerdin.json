@@ -1,0 +1,38 @@
+{
+  "$comment": "Bridges (pipeline/demtiles/bridges.py). Spans come from OpenStreetMap bridge ways on the road lines (abutment to abutment); Vegagerðin's bridge register (points with name, length, width and structure) gives the structure and deck width, and a span of its length where OSM has no way. Register SERLYSING codes in `skip` are left out: G footbridges, R culverts and underpasses, X old bridges beside the road. `structures` maps GERD_VIRKIS (B girder, P slab, R frame, O culvert, A arch, H suspension, G truss) to the kinds the game draws; `materials` maps EFNI_VIRKIS (S concrete, F prestressed concrete, J steel, T timber). params: min_length_m shortest span; register_min_length_m shortest register bridge given a span without an OSM way; match_m and match_share how close (beyond the half width) and how much of an OSM way must lie along a road line; register_match_m how far a register point may lie from the span's road; side_margin_m how far beyond the deck edge the ground is lowered; deck_edge_m deck width beyond the road's driven width when the register has none; crest the steepest crest above the straight line between the abutments; width_slack_m most a register deck width may exceed the road's deck width; clearance_m least gap between the ground and the deck mid-span; step_m and out_step_m point spacing in the pipeline and in the road files.",
+  "register": {
+    "dataset": "Vegagerðin: bru_bryr_2024_1 (bridge register)",
+    "attribution": "Bridges © Vegagerðin (Icelandic Road and Coastal Administration)",
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "url": "https://www.vegagerdin.is/vegagerdin/gagnasafn/vefthjonustur/terms-and-conditions",
+    "wfs": { "url": "https://gagnaveita.vegagerdin.is/geoserver/gis/ows", "crs": "EPSG:3057", "page_size": 5000 },
+    "type_name": "gis:bru_bryr_2024_1",
+    "skip": ["G", "R", "X"]
+  },
+  "osm": {
+    "dataset": "OpenStreetMap road bridges (highway ways tagged bridge)",
+    "attribution": "Bridge spans © OpenStreetMap contributors",
+    "license": "ODbL 1.0",
+    "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+    "url": "https://www.openstreetmap.org/copyright",
+    "extract": "https://download.geofabrik.de/europe/iceland-latest.osm.pbf",
+    "highways": ["motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link", "tertiary", "tertiary_link", "unclassified", "residential", "living_street", "service", "track"]
+  },
+  "structures": { "B": "girder", "P": "slab", "R": "slab", "O": "slab", "A": "arch", "H": "suspension", "G": "truss" },
+  "materials": { "S": "concrete", "F": "concrete", "J": "steel", "T": "timber" },
+  "params": {
+    "min_length_m": 4,
+    "register_min_length_m": 10,
+    "match_m": 3,
+    "match_share": 0.8,
+    "register_match_m": 15,
+    "side_margin_m": 4,
+    "deck_edge_m": 1,
+    "crest": 0.04,
+    "width_slack_m": 4,
+    "clearance_m": 1.5,
+    "step_m": 2,
+    "out_step_m": 4
+  }
+}

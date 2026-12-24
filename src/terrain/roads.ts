@@ -40,16 +40,62 @@ export interface RoadLine {
   joins?: number[];
   /** Ends that run straight on into another road (a split way, no junction): bit 1 start, bit 2 end. */
   through?: number;
+  /** Bridge spans on this road, in order along it (see Bridge). */
+  spans?: RoadSpan[];
 }
+
+/** A stretch of a road on a bridge deck: arc lengths and deck heights along the road. */
+export interface RoadSpan {
+  s0: number;
+  s1: number;
+  /** Arc length (increasing) and deck height (metres above sea level) of the deck points. */
+  ss: number[];
+  ys: number[];
+  /** Half the deck width, parapet to parapet (metres). */
+  half: number;
+}
+
+/**
+ * A bridge (pipeline/demtiles/bridges.py): a span of one road with the deck's structure. Its deck
+ * centreline follows the (rounded) road line, so deck, ribbon and colliders agree; points every
+ * 2 m in grid metres with the deck height.
+ */
+export interface Bridge {
+  road: RoadLine;
+  span: RoadSpan;
+  /** Index into BRIDGE_KINDS / BRIDGE_MATERIALS. */
+  kind: number;
+  material: number;
+  /** Deck width, parapet to parapet (metres). */
+  width: number;
+  /** Index into RoadFile.names, or -1. */
+  name: number;
+  xs: Float64Array;
+  zs: Float64Array;
+  ys: Float64Array;
+  cum: Float64Array;
+  length: number;
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+export const BRIDGE_KINDS = ['girder', 'slab', 'arch', 'suspension', 'truss'];
+export const BRIDGE_MATERIALS = ['concrete', 'steel', 'timber'];
 
 export interface RoadFile {
   names: string[];
   roads: RoadLine[];
+  bridges: Bridge[];
 }
 
-interface RawRoadFile {
+export interface RawRoadFile {
   names: string[];
   roads: { id: number; c: number; n: number; p: number[] }[];
+  /** Bridge spans: road id, kind, material, width (dm), name, deck points as delta-coded x, z
+   *  (decimetres) and height (centimetres). */
+  bridges?: { r: number; k: number; m: number; w: number; n: number; p: number[] }[];
 }
 
 // Replace each corner with a tangent circular arc. Work on whole lines so overlapping
@@ -123,7 +169,94 @@ export function parseRoadFile(raw: RawRoadFile): RoadFile {
     }
     roads.push({ id: r.id, cls: r.c, name: r.n, xs, zs, cum, length: cum[n - 1], minX, minZ, maxX, maxZ });
   }
-  return { names: raw.names, roads };
+  return { names: raw.names, roads, bridges: parseBridges(raw.bridges ?? [], roads) };
+}
+
+/** Arc length of the point on road r nearest to (x, z), searching segments whose arc length lies
+ *  within [lo, hi]. */
+function project(r: RoadLine, x: number, z: number, lo: number, hi: number): number {
+  let best = Infinity;
+  let bestS = 0;
+  for (let k = 0; k + 1 < r.xs.length; k++) {
+    if (r.cum[k + 1] < lo || r.cum[k] > hi) continue;
+    const ax = r.xs[k], az = r.zs[k], dx = r.xs[k + 1] - ax, dz = r.zs[k + 1] - az;
+    const l2 = dx * dx + dz * dz;
+    const t = l2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+    const d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+    if (d < best) {
+      best = d;
+      bestS = r.cum[k] + (r.cum[k + 1] - r.cum[k]) * t;
+    }
+  }
+  return bestS;
+}
+
+/** Spans on their roads (projected onto the rounded lines) and the bridges' deck centrelines. */
+function parseBridges(raw: NonNullable<RawRoadFile['bridges']>, roads: RoadLine[]): Bridge[] {
+  const byId = new Map<number, RoadLine>();
+  for (const r of roads) byId.set(r.id, r);
+  const out: Bridge[] = [];
+  for (const b of raw) {
+    const road = byId.get(b.r);
+    if (!road || b.p.length < 6) continue;
+    const ss: number[] = [];
+    const ys: number[] = [];
+    let x = 0, z = 0, y = 0;
+    let prev = -1;
+    for (let i = 0; i + 2 < b.p.length; i += 3) {
+      x += b.p[i];
+      z += b.p[i + 1];
+      y += b.p[i + 2];
+      const s = prev < 0 ? project(road, x / 10, z / 10, 0, road.length) : project(road, x / 10, z / 10, prev - 2, prev + 20);
+      if (prev >= 0 && s <= prev + 1e-3) continue; // keep arc lengths increasing
+      ss.push(s);
+      ys.push(y / 100);
+      prev = s;
+    }
+    if (ss.length < 2) continue;
+    const span: RoadSpan = { s0: ss[0], s1: ss[ss.length - 1], ss, ys, half: b.w / 20 };
+    (road.spans ??= []).push(span);
+    // The deck centreline: the road line every 2 m (and at its vertices) between the span's ends.
+    const dx: number[] = [], dz: number[] = [], dy: number[] = [];
+    const n = Math.max(1, Math.ceil((span.s1 - span.s0) / 2));
+    for (let j = 0; j <= n; j++) {
+      const s = span.s0 + ((span.s1 - span.s0) * j) / n;
+      const [px, pz] = pointAt(road, s);
+      dx.push(px);
+      dz.push(pz);
+      dy.push(spanHeight(span, s));
+    }
+    const cum = new Float64Array(dx.length);
+    for (let k = 1; k < dx.length; k++) cum[k] = cum[k - 1] + Math.hypot(dx[k] - dx[k - 1], dz[k] - dz[k - 1]);
+    out.push({
+      road, span, kind: b.k, material: b.m, width: b.w / 10, name: b.n,
+      xs: new Float64Array(dx), zs: new Float64Array(dz), ys: new Float64Array(dy), cum, length: cum[cum.length - 1],
+      minX: Math.min(...dx), minZ: Math.min(...dz), maxX: Math.max(...dx), maxZ: Math.max(...dz),
+    });
+  }
+  for (const r of roads) r.spans?.sort((a, b) => a.s0 - b.s0);
+  return out;
+}
+
+/** Deck height of a span at arc length s (clamped to its ends). */
+export function spanHeight(span: RoadSpan, s: number): number {
+  const ss = span.ss;
+  if (s <= ss[0]) return span.ys[0];
+  if (s >= ss[ss.length - 1]) return span.ys[ss.length - 1];
+  let lo = 0, hi = ss.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (ss[mid] <= s) lo = mid;
+    else hi = mid;
+  }
+  return span.ys[lo] + ((span.ys[hi] - span.ys[lo]) * (s - ss[lo])) / (ss[hi] - ss[lo]);
+}
+
+/** The span of road r at arc length s (within `margin` metres of its ends), or null. */
+export function spanAt(r: RoadLine, s: number, margin = 0): RoadSpan | null {
+  if (!r.spans) return null;
+  for (const sp of r.spans) if (s >= sp.s0 - margin && s <= sp.s1 + margin) return sp;
+  return null;
 }
 
 /** Sides of a junction on a road (left of its direction of travel, right, or a crossing). */
@@ -186,6 +319,7 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
         const sa = a.cum[ka] + (a.cum[ka + 1] - a.cum[ka]) * t, sb = b.cum[kb] + (b.cum[kb + 1] - b.cum[kb]) * u;
         const near = 1.5;
         if (sa < near || sa > a.length - near || sb < near || sb > b.length - near) continue; // ends: below
+        if (spanAt(a, sa) || spanAt(b, sb)) continue; // one passes over the other on a bridge
         const pair = Math.min(ra, rb) * 1e6 + Math.max(ra, rb) + Math.round(sa) * 1e-3;
         if (seen.has(pair)) continue;
         seen.add(pair);
@@ -222,6 +356,7 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
         if (d > half(a) + 0.5) continue;
         const aEnd = s < 1.5 ? 1 : s > a.length - 1.5 ? 2 : 0;
         if (!aEnd) {
+          if (spanAt(a, s)) continue; // ends under (or over) a bridge deck
           // A T: an opening on a's side, and the joining road's own sidewalks stop at a's kerb.
           a.joins!.push(s, half(b), sideAt(a, s, qx, qz), b.cls);
           if (half(a) - d > 0.25) b.joins!.push(atEnd ? b.length : 0, half(a) - d, BOTH, a.cls);
@@ -379,13 +514,21 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
       for (let s = rx.length > 0 ? 1 : 0; s <= steps; s++) ts.push(t0 + ((t1 - t0) * s) / steps);
       // The junction distances are V-shaped along the road: a vertex at each kink (a junction's
       // centre and the edges of its zone) keeps the interpolated distance exact.
+      // Likewise the ends of bridge spans (deck and terrain meet) and of the taper to a narrow deck.
       const j = road.joins;
-      if (j && j.length > 0 && segLen > 0) {
+      if (((j && j.length > 0) || road.spans) && segLen > 0) {
         const first = rx.length > 0 ? t0 + 1e-6 : t0;
-        for (let q = 0; q < j.length; q += 4) {
+        for (let q = 0; j && q < j.length; q += 4) {
           if (!(p.halfWidths[j[q + 3]] > 0)) continue;
           for (let e = -1; e <= 1; e++) {
             const t = (j[q] + e * j[q + 1] - road.cum[k]) / segLen;
+            if (t > first && t < t1) ts.push(t);
+          }
+        }
+        for (const sp of road.spans ?? []) {
+          const taper = Math.max(0, p.halfWidths[road.cls] - deckHalf(sp)) / DECK_TAPER;
+          for (const at of [sp.s0 - taper, sp.s0, sp.s1, sp.s1 + taper]) {
+            const t = (at - road.cum[k]) / segLen;
             if (t > first && t < t1) ts.push(t);
           }
         }
@@ -417,6 +560,27 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
     join: new Float32Array(jn),
     indices: vertexCount > 65535 ? new Uint32Array(idx) : new Uint16Array(idx),
   };
+}
+
+/** Ribbon half width on a deck: between the kerbs (bridges.ts draws them 0.5 m wide). */
+const KERB = 0.5;
+/** Where a deck is narrower than the road, the ribbon narrows by this much per metre along it. */
+const DECK_TAPER = 0.3;
+
+function deckHalf(sp: RoadSpan): number {
+  return Math.max(1, sp.half - KERB);
+}
+
+/** Ribbon half width at arc length s: the class's, narrowed onto and near decks. */
+function ribbonHalf(road: RoadLine, s: number, W: number): number {
+  let w = W;
+  for (const sp of road.spans ?? []) {
+    const inner = deckHalf(sp);
+    if (inner >= W) continue;
+    const d = Math.max(sp.s0 - s, s - sp.s1, 0);
+    w = Math.min(w, inner + d * DECK_TAPER);
+  }
+  return w;
 }
 
 /** Barycentric (u, v) sample points inside a ribbon triangle (see emitRun): the midpoints of
@@ -478,8 +642,10 @@ function emitRun(
     const through = road.through ?? 0;
     const endDist = Math.min(through & 1 ? 99 : ss[i], through & 2 ? 99 : road.length - ss[i]);
     junctionDistances(road, ss[i], p.halfWidths, jd);
+    const span = spanAt(road, ss[i]);
+    const Wi = road.spans ? ribbonHalf(road, ss[i], W) : W;
     for (let c = 0; c < 3; c++) {
-      const a = (c - 1) * W;
+      const a = (c - 1) * Wi;
       let x = xs[i] + nx * a * miter;
       let z = zs[i] + nz * a * miter;
       // On the inside of a bend tighter than the half width (or at a spike in the data) an
@@ -491,12 +657,18 @@ function emitRun(
           z = pos[q + 2];
         }
       }
-      pos.push(x, height(x, z) + lift, z);
-      // Terrain normal by central differences, as smooth as the terrain mesh's own normals.
-      const gx = (height(x + e, z) - height(x - e, z)) / (2 * e);
-      const gz = (height(x, z + e) - height(x, z - e)) / (2 * e);
-      const nl = Math.hypot(gx, 1, gz);
-      nrm.push(-gx / nl, 1 / nl, -gz / nl);
+      if (span) {
+        // On a bridge: the deck's height, level across.
+        pos.push(x, spanHeight(span, ss[i]) + lift, z);
+        nrm.push(0, 1, 0);
+      } else {
+        pos.push(x, height(x, z) + lift, z);
+        // Terrain normal by central differences, as smooth as the terrain mesh's own normals.
+        const gx = (height(x + e, z) - height(x - e, z)) / (2 * e);
+        const gz = (height(x, z + e) - height(x, z - e)) / (2 * e);
+        const nl = Math.hypot(gx, 1, gz);
+        nrm.push(-gx / nl, 1 / nl, -gz / nl);
+      }
       att.push(a, ss[i], endDist, road.cls);
       jn.push(jd[0], jd[1], jd[2], roadHash);
     }

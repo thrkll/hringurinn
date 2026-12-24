@@ -631,6 +631,10 @@ export class Menu {
       if (rd) parent.append(this.creditRow(tr('Roads', 'Vegir'), `${rd.attribution} (${rd.downloaded})`, rd.url, rd.license, rd.licenseUrl));
       const rl = m.rails;
       if (rl) parent.append(this.creditRow(tr('Guard rails', 'Vegrið'), `${rl.attribution} (${rl.downloaded})`, rl.url, rl.license, rl.licenseUrl));
+      const brs = rd?.bridges?.sources ?? [];
+      for (const [i, src] of brs.entries()) {
+        parent.append(this.creditRow(i === 0 ? tr('Bridges', 'Brýr') : tr('Bridge spans', 'Brúarhaf'), `${src.attribution} (${src.downloaded})`, src.url, src.license, src.licenseUrl));
+      }
       for (const src of rd?.sources?.slice(1) ?? []) parent.append(this.creditRow(tr('Streets', 'Götur'), `${src.attribution} (${src.downloaded})`, src.url, src.license, src.licenseUrl));
       const bd = m.buildings;
       if (bd) parent.append(this.creditRow(tr('Buildings', 'Byggingar'), `${bd.attribution} (${bd.downloaded})`, bd.url, bd.license, bd.licenseUrl));

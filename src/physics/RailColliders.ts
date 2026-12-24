@@ -129,6 +129,8 @@ export class RailColliders {
           if (this.colliders.has(key)) continue;
           const sx0 = this.geo.localX(grid.originX + x0), sz0 = this.geo.localZ(grid.originY - z0);
           const sx1 = this.geo.localX(grid.originX + x1), sz1 = this.geo.localZ(grid.originY - z1);
+          // On a bridge the parapet is the rail (BridgeColliders), as in the drawn furniture.
+          if (Number.isFinite(this.roads.deckAt((sx0 + sx1) / 2, (sz0 + sz1) / 2, 1.5))) continue;
           const y0 = this.sampler.heightAt(sx0, sz0), y1 = this.sampler.heightAt(sx1, sz1);
           if (y0 === null || y1 === null || this.sampler.lastLevel > 0) {
             missing = true; // the fine ground is not loaded yet: next time

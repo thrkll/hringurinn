@@ -44,6 +44,8 @@ class RegionConfig:
     """Road definition file (e.g. roads/vegagerdin.json), relative to the pipeline folder."""
     streets: str | None = None
     """Town streets supplementing the roads (e.g. roads/osm-streets.json; see demtiles/roads.py)."""
+    bridges: str | None = None
+    """Bridge spans on the roads (e.g. bridges/vegagerdin.json; see demtiles/bridges.py)."""
     flatten_roads: bool = True
     """Flatten road corridors into the elevation grid (see demtiles/roads.py)."""
     height_scales: list[float] = field(

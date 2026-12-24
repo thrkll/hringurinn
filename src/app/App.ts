@@ -26,6 +26,7 @@ import { CarEffects } from '../render/CarEffects.ts';
 import { CarHealth } from '../vehicle/Damage.ts';
 import { GroundScatter } from '../render/GroundScatter.ts';
 import { RoadNetwork } from '../terrain/RoadNetwork.ts';
+import { BridgeColliders } from '../physics/BridgeColliders.ts';
 import { RailColliders } from '../physics/RailColliders.ts';
 import { TerrainManager } from '../terrain/TerrainManager.ts';
 import { Hud } from '../ui/Hud.ts';
@@ -92,11 +93,12 @@ export class App {
   private readonly scatter: GroundScatter;
   private readonly buildings: Buildings;
   private readonly rails: RailColliders | null;
+  private readonly bridgeColliders: BridgeColliders | null;
   private readonly lights: StreetLights;
   private readonly ground: GroundMap;
   private readonly headFwd = new THREE.Vector3();
   private readonly placeSpot = { x: 0, z: 0 };
-  private readonly pendingPlace = { active: false, x: 0, z: 0, heading: 0 };
+  private readonly pendingPlace = { active: false, x: 0, z: 0, heading: 0, roadId: -1, refY: Infinity };
   private readonly surfaces: SurfaceModel;
   private readonly wheelSurface = new Int32Array(4);
   private readonly audio = new AudioEngine();
@@ -224,6 +226,7 @@ export class App {
     this.scatter = new GroundScatter(index, this.geo, this.terrain.sampler, this.surfaces, this.roads, this.env.atmosphere, this.buildings);
     this.buildings.start(index.baseUrl);
     this.rails = this.roads && m.rails ? new RailColliders(index, this.geo, this.terrain.sampler, this.roads) : null;
+    this.bridgeColliders = this.roads && m.roads?.bridges ? new BridgeColliders(this.roads) : null;
     this.env.scene.add(this.scatter.group);
     this.lights = new StreetLights(index, this.geo, this.terrain.sampler, this.roads, this.env.atmosphere);
     this.env.scene.add(this.lights.group);
@@ -330,6 +333,7 @@ export class App {
     this.scatter.setPhysics(R, this.physics.world);
     this.buildings.setPhysics(R, this.physics.world);
     this.rails?.setPhysics(R, this.physics.world);
+    this.bridgeColliders?.setPhysics(R, this.physics.world);
     this.vehicle.fitCar(cars[this.settings.values.car]);
     this.setBay(this.settings.values.car);
     this.chassis = this.vehicle.chassisHandle;
@@ -592,8 +596,10 @@ export class App {
       if (ground === null || !roadsReady || !physics.groundReady(this.start.x, this.start.z) || this.terrain.stats().displayed === 0) return;
       if (!this.warmShaders()) return;
       // A first drive starts on the nearest road, along it (a saved position is kept as it was).
+      let startRoad = -1;
       if (!this.resumed && this.roads?.nearest(this.start.x, this.start.z, config.vehicle.spawnRoadRadius)) {
         const r = this.roads;
+        startRoad = r.roadId;
         const turn = Math.abs(((this.start.heading - r.nearHeading + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
         this.start.heading = r.nearHeading + (turn > Math.PI / 2 ? Math.PI : 0);
         this.start.x = r.nearX + this.laneOffset(r.roadClass) * Math.cos(this.start.heading);
@@ -603,7 +609,7 @@ export class App {
         this.spawn.heading = this.start.heading;
         if (!physics.groundReady(this.start.x, this.start.z)) return; // colliders follow next frame
       }
-      this.placeVehicle(this.start.x, this.start.z, this.start.heading);
+      this.placeVehicle(this.start.x, this.start.z, this.start.heading, startRoad);
       this.state = 'driving';
       this.view.root.visible = true;
       this.hud.setStatus(null);
@@ -613,6 +619,7 @@ export class App {
 
     const p = vehicle.body.translation();
     physics.updateColliders(p.x, p.z);
+    this.bridgeColliders?.update(p.x, p.z);
     this.terrain.setRequiredTiles(physics.requiredTiles);
 
     // Pause the simulation if the ground under the vehicle has not streamed in yet.
@@ -623,7 +630,7 @@ export class App {
     }
     if (ready && this.pendingPlace.active) {
       const q = this.pendingPlace;
-      this.placeVehicle(q.x, q.z, q.heading);
+      this.placeVehicle(q.x, q.z, q.heading, q.roadId, q.refY);
     }
     if (!this.paused && this.menu.mode !== 'pause') {
       if (this.menu.isOpen) {
@@ -710,12 +717,17 @@ export class App {
       for (let i = 0; i < vehicle.wheelCount; i++) {
         // In the air a wheel keeps its last surface.
         if (vehicle.wheelContact(i, this.wheelPoint)) {
-          this.wheelSurface[i] = s.sample(this.wheelPoint.x, this.wheelPoint.z);
+          this.wheelSurface[i] = s.sample(this.wheelPoint.x, this.wheelPoint.z, this.wheelPoint.y);
           if (s.onRoad) onRoad++;
         }
       }
       this.roadShare = onRoad / vehicle.wheelCount;
       this.waterDepth = this.water.depthAt(this.currPos.x, this.currPos.z);
+      // On a bridge over the river the water is far below.
+      if (this.waterDepth > 0 && this.roads) {
+        const deck = this.roads.deckAt(this.currPos.x, this.currPos.z, 2, this.currPos.y);
+        if (deck === deck && this.currPos.y > deck - 1.5) this.waterDepth = 0;
+      }
       if (onRoad === vehicle.wheelCount) {
         this.lastRoad.x = this.currPos.x;
         this.lastRoad.z = this.currPos.z;
@@ -747,19 +759,37 @@ export class App {
     this.currRot.set(r.x, r.y, r.z, r.w);
   }
 
-  private placeVehicle(x: number, z: number, heading: number): void {
+  /**
+   * The surface at scene (x, z): a bridge deck there (only road roadId's with roadId ≥ 0; the
+   * deck or ground nearer refY when given, else the highest deck), else the terrain.
+   */
+  private groundHeight(x: number, z: number, refY = Infinity, roadId = -1): number | null {
+    const ground = this.terrain.sampler.heightAt(x, z);
+    const deck = this.roads ? this.roads.deckAt(x, z, 0.5, refY, roadId) : NaN;
+    if (deck !== deck) return ground;
+    if (refY === Infinity || ground === null) return deck;
+    return Math.abs(deck - refY) < Math.abs(ground - refY) ? deck : ground;
+  }
+
+  /** Puts the car at scene (x, z): on road roadId's deck if it is on a bridge there (any deck
+   *  with roadId −1; the level nearer refY when given), else on the ground. */
+  private placeVehicle(x: number, z: number, heading: number, roadId = -1, refY = Infinity): void {
     // Never on top of a rock: the nearest clear spot (the car's half length plus a margin).
     const spot = this.placeSpot;
     const pending = this.pendingPlace;
-    pending.active = !this.scatter.clearSpot(x, z, config.rocks.placeClearance, spot);
+    // Not until the roads there are in either: a bridge deck may be under the spot.
+    pending.active = !this.scatter.clearSpot(x, z, config.rocks.placeClearance, spot) || (!!this.roads && !this.roads.loadedAt(x, z));
     if (pending.active) {
       // The ground is not loaded yet: place again once it is (see updateVehicle).
       pending.x = x;
       pending.z = z;
       pending.heading = heading;
+      pending.roadId = roadId;
+      pending.refY = refY;
       this.roads?.update(x, z);
     }
-    const ground = this.terrain.sampler.heightAt(spot.x, spot.z) ?? 0;
+    this.bridgeColliders?.update(spot.x, spot.z, true);
+    const ground = this.groundHeight(spot.x, spot.z, refY, roadId) ?? 0;
     this.vehicle!.placeAt(spot.x, ground + config.vehicle.spawnHeightAboveGround, spot.z, heading);
     this.waterDepth = 0;
     this.drownTime = 0;
@@ -907,7 +937,7 @@ export class App {
       if (diff > Math.PI / 2) heading += Math.PI;
       // In the right-hand lane (right of heading h is (cos h, sin h) in scene axes).
       const lane = this.laneOffset(roads!.roadClass);
-      this.placeVehicle(roads!.nearX + lane * Math.cos(heading), roads!.nearZ + lane * Math.sin(heading), heading);
+      this.placeVehicle(roads!.nearX + lane * Math.cos(heading), roads!.nearZ + lane * Math.sin(heading), heading, roads!.roadId);
       this.hud.notice(roads!.roadName ? `${tr('Back on the road', 'Aftur á veginum')}: ${roads!.roadName}` : tr('Back on the road', 'Aftur á veginum'));
       return;
     }
@@ -955,7 +985,7 @@ export class App {
     if (i.wasPressed('Backspace')) this.placeVehicle(this.spawn.x, this.spawn.z, this.spawn.heading);
     if (i.wasPressed('KeyB') || i.padPressed(PAD.BACK)) this.resetToRoad();
     if (i.wasPressed('KeyL') || i.padPressed(PAD.X)) this.toggleLowRange();
-    if (i.wasPressed('KeyF') || i.padPressed(PAD.Y)) this.placeVehicle(this.currPos.x, this.currPos.z, this.vehicle!.heading);
+    if (i.wasPressed('KeyF') || i.padPressed(PAD.Y)) this.placeVehicle(this.currPos.x, this.currPos.z, this.vehicle!.heading, -1, this.currPos.y);
     if (i.wasPressed('KeyC')) {
       if (this.free.enabled) {
         this.free.disable();
@@ -1143,10 +1173,10 @@ export class App {
     if (this.state === 'driving') {
       const [lon, lat] = this.geo.toLonLat(p.x, p.z);
       const s = this.surfaces;
-      const surface = s.sample(p.x, p.z);
+      const surface = s.sample(p.x, p.z, p.y);
       this.hud.update({
         speedKmh: this.vehicle!.forwardSpeed * 3.6,
-        elevation: this.terrain.sampler.heightAt(p.x, p.z),
+        elevation: this.groundHeight(p.x, p.z, p.y),
         lon,
         lat,
         road: s.onRoad ? s.roadName : null,

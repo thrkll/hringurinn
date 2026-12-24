@@ -15,6 +15,8 @@
  * gets the rail face, the other the posts.
  */
 import { sampleGrid } from './heightGrid.ts';
+import type { BridgeIndex } from './bridges.ts';
+import { Builder, clipLine, type Samples } from './meshBuilder.ts';
 import type { RoadLine } from './roads.ts';
 
 /** Rail kinds (pipeline/rails/vegagerdin.json `kinds`). */
@@ -236,78 +238,16 @@ export interface FurnitureArrays {
    *  up × normal; 0 elsewhere. The shader grows reflectors to a minimum size on screen. */
   glow: Uint8Array;
   indices: Uint16Array | Uint32Array;
+  /** Indices of the bridges, which come first (the rest, edge posts and rails, can be left out far away). */
+  bridgeIndices?: number;
 }
 
-const NO_GLOW = [0, 0, 0, 0];
 /** Reflector corner codes (see FurnitureArrays.glow) for corners at −, +, +, − along the road's
  *  left normal and −, −, +, + up, on a face whose normal points along the road (f = 1) or back. */
 const REFLECTOR_CORNERS = [
   [1, 2, 3, 4],
   [2, 1, 4, 3],
 ];
-
-/** Growing vertex and index lists. */
-class Builder {
-  pos: number[] = [];
-  nrm: number[] = [];
-  col: number[] = [];
-  glow: number[] = [];
-  idx: number[] = [];
-
-  vertex(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: number[], g: number): number {
-    this.pos.push(x, y, z);
-    this.nrm.push(nx, ny, nz);
-    this.col.push(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255));
-    this.glow.push(g);
-    return this.pos.length / 3 - 1;
-  }
-
-  /** Two triangles over vertices a, b, c, d (a ring), wound to face the normal of vertex a. */
-  quad(a: number, b: number, c: number, d: number): void {
-    const P = this.pos, N = this.nrm;
-    const ux = P[3 * b] - P[3 * a], uy = P[3 * b + 1] - P[3 * a + 1], uz = P[3 * b + 2] - P[3 * a + 2];
-    const vx = P[3 * d] - P[3 * a], vy = P[3 * d + 1] - P[3 * a + 1], vz = P[3 * d + 2] - P[3 * a + 2];
-    const front = (uy * vz - uz * vy) * N[3 * a] + (uz * vx - ux * vz) * N[3 * a + 1] + (ux * vy - uy * vx) * N[3 * a + 2] >= 0;
-    if (front) this.idx.push(a, b, c, a, c, d);
-    else this.idx.push(a, c, b, a, d, c);
-  }
-
-  /** A face with corners (x, y, z) × 4 in ring order and one normal. */
-  face(q: number[], nx: number, ny: number, nz: number, c: number[], g: readonly number[] = NO_GLOW): void {
-    const a = this.vertex(q[0], q[1], q[2], nx, ny, nz, c, g[0]);
-    const b = this.vertex(q[3], q[4], q[5], nx, ny, nz, c, g[1]);
-    const d = this.vertex(q[6], q[7], q[8], nx, ny, nz, c, g[2]);
-    const e = this.vertex(q[9], q[10], q[11], nx, ny, nz, c, g[3]);
-    this.quad(a, b, d, e);
-  }
-
-  /**
-   * An upright box at (x, y0..y1, z): half sizes ha along unit (ax, az) and hb across it, sides
-   * and (if `top`) the top face.
-   */
-  box(x: number, z: number, y0: number, y1: number, ax: number, az: number, ha: number, hb: number, c: number[], top: boolean): void {
-    const bx = -az, bz = ax;
-    const cx = [ha * ax + hb * bx, -ha * ax + hb * bx, -ha * ax - hb * bx, ha * ax - hb * bx];
-    const cz = [ha * az + hb * bz, -ha * az + hb * bz, -ha * az - hb * bz, ha * az - hb * bz];
-    const normals = [bx, bz, -ax, -az, -bx, -bz, ax, az];
-    for (let s = 0; s < 4; s++) {
-      const t = (s + 1) % 4;
-      this.face([x + cx[s], y0, z + cz[s], x + cx[t], y0, z + cz[t], x + cx[t], y1, z + cz[t], x + cx[s], y1, z + cz[s]], normals[2 * s], 0, normals[2 * s + 1], c);
-    }
-    if (top) this.face([x + cx[0], y1, z + cz[0], x + cx[1], y1, z + cz[1], x + cx[2], y1, z + cz[2], x + cx[3], y1, z + cz[3]], 0, 1, 0, c);
-  }
-}
-
-/** Samples of a rail piece inside the tile (tile-local metres). */
-interface Samples {
-  x: number[];
-  z: number[];
-  y: number[];
-  s: number[];
-  /** Unit direction. */
-  tx: number[];
-  tz: number[];
-}
 
 /**
  * Builds the furniture of one tile. `roads` are the root's road lines (with junctions from
@@ -320,23 +260,66 @@ export function buildFurniture(
   h: Float32Array,
   materials: Uint8Array | null,
   p: FurnitureParams,
+  decks: BridgeIndex | null = null,
 ): FurnitureArrays | null {
+  const out = new Builder();
+  furnitureInto(out, roads, index, rails, h, materials, p, decks);
+  return finishArrays(out);
+}
+
+/** As buildFurniture, into a builder (the worker adds the bridges to the same mesh). Posts and
+ *  rails leave out bridge decks (`decks`), whose parapets take their place. */
+export function furnitureInto(
+  out: Builder,
+  roads: RoadLine[],
+  index: RoadIndex,
+  rails: RailLine[] | null,
+  h: Float32Array,
+  materials: Uint8Array | null,
+  p: FurnitureParams,
+  decks: BridgeIndex | null,
+): void {
   const size = p.tileCells * p.cellSize;
   const inv = 1 / p.cellSize;
   const height = (x: number, z: number) => sampleGrid(h, p.tileCells, p.apron, x * inv, z * inv);
-  const out = new Builder();
+  const onDeck = (x: number, z: number) => decks !== null && decks.count > 0 && !Number.isNaN(decks.heightAt(x + p.offsetX, z + p.offsetZ, 1.5));
 
   // Rails first: posts keep clear of them.
   const railPts: number[] = []; // tile-local x, z of rail samples
   for (const r of rails ?? []) {
     if (r.maxX < p.offsetX - 5 || r.minX > p.offsetX + size + 5 || r.maxZ < p.offsetZ - 5 || r.minZ > p.offsetZ + size + 5) continue;
     for (const piece of clipRail(r, p, height)) {
-      for (let i = 0; i < piece.x.length; i++) railPts.push(piece.x[i], piece.z[i]);
-      emitRail(out, r, piece, p);
+      for (const part of splitWhere(piece, onDeck)) {
+        for (let i = 0; i < part.x.length; i++) railPts.push(part.x[i], part.z[i]);
+        emitRail(out, r, part, p);
+      }
     }
   }
-  emitPosts(out, roads, index, railPts, materials, height, p);
+  emitPosts(out, roads, index, railPts, materials, height, p, onDeck);
+}
 
+/** The parts of a sampled line where `drop` is false at every sample. */
+function splitWhere(q: Samples, drop: (x: number, z: number) => boolean): Samples[] {
+  const parts: Samples[] = [];
+  let cur: Samples | null = null;
+  for (let i = 0; i < q.x.length; i++) {
+    if (drop(q.x[i], q.z[i])) {
+      cur = null;
+      continue;
+    }
+    if (!cur) parts.push((cur = { x: [], z: [], y: [], s: [], tx: [], tz: [] }));
+    cur.x.push(q.x[i]);
+    cur.z.push(q.z[i]);
+    cur.y.push(q.y[i]);
+    cur.s.push(q.s[i]);
+    cur.tx.push(q.tx[i]);
+    cur.tz.push(q.tz[i]);
+  }
+  return parts.filter((r) => r.x.length >= 2);
+}
+
+/** The builder's lists as typed arrays (null when empty). */
+export function finishArrays(out: Builder): FurnitureArrays | null {
   if (out.idx.length === 0) return null;
   const n = out.pos.length / 3;
   return {
@@ -350,56 +333,7 @@ export function buildFurniture(
 
 /** The rail's pieces inside the tile, sampled every railStep metres (and at its vertices). */
 function clipRail(r: RailLine, p: FurnitureParams, height: (x: number, z: number) => number): Samples[] {
-  const size = p.tileCells * p.cellSize;
-  const pieces: Samples[] = [];
-  let cur: Samples | null = null;
-  for (let k = 0; k + 1 < r.xs.length; k++) {
-    const ax = r.xs[k] - p.offsetX, az = r.zs[k] - p.offsetZ;
-    const dx = r.xs[k + 1] - r.xs[k], dz = r.zs[k + 1] - r.zs[k];
-    const len = r.cum[k + 1] - r.cum[k];
-    if (len < 1e-6) continue;
-    let t0 = 0, t1 = 1;
-    const edges = [-dx, ax, dx, size - ax, -dz, az, dz, size - az];
-    for (let e = 0; e < 8 && t0 <= t1; e += 2) {
-      const q = edges[e], v = edges[e + 1];
-      if (q === 0) {
-        if (v < 0) t1 = -1;
-      } else if (q < 0) t0 = Math.max(t0, v / q);
-      else t1 = Math.min(t1, v / q);
-    }
-    if (t0 > t1 || t1 - t0 < 1e-9) {
-      cur = null;
-      continue;
-    }
-    if (t0 > 0) cur = null;
-    if (!cur) {
-      cur = { x: [], z: [], y: [], s: [], tx: [], tz: [] };
-      pieces.push(cur);
-    }
-    const steps = Math.max(1, Math.ceil(((t1 - t0) * len) / p.railStep));
-    for (let j = cur.x.length > 0 ? 1 : 0; j <= steps; j++) {
-      const t = t0 + ((t1 - t0) * j) / steps;
-      const x = ax + dx * t, z = az + dz * t;
-      let tx = dx / len, tz = dz / len;
-      if (t === 1 && k + 2 < r.xs.length) {
-        // At a vertex: the mean of both directions, so neighbouring tiles agree.
-        const l2 = r.cum[k + 2] - r.cum[k + 1] || 1;
-        tx += (r.xs[k + 2] - r.xs[k + 1]) / l2;
-        tz += (r.zs[k + 2] - r.zs[k + 1]) / l2;
-        const l = Math.hypot(tx, tz) || 1;
-        tx /= l;
-        tz /= l;
-      }
-      cur.x.push(x);
-      cur.z.push(z);
-      cur.y.push(height(x, z));
-      cur.s.push(r.cum[k] + len * t);
-      cur.tx.push(tx);
-      cur.tz.push(tz);
-    }
-    if (t1 < 1) cur = null;
-  }
-  return pieces.filter((q) => q.x.length >= 2);
+  return clipLine(r.xs, r.zs, r.cum, p.tileCells * p.cellSize, p.offsetX, p.offsetZ, p.railStep, (x, z) => height(x, z));
 }
 
 /**
@@ -508,6 +442,7 @@ function emitPosts(
   materials: Uint8Array | null,
   height: (x: number, z: number) => number,
   p: FurnitureParams,
+  onDeck: (x: number, z: number) => boolean,
 ): void {
   const size = p.tileCells * p.cellSize;
   const n = p.tileCells + 1 + 2 * p.apron;
@@ -548,6 +483,7 @@ function emitPosts(
           if (inJunction(road, s, side > 0 ? LEFT : RIGHT, p.postGap)) continue;
           if (skip.has(material(x, z))) continue;
           if (index.closest(x + p.offsetX, z + p.offsetZ, 30, r) && index.clear < 1) continue; // on another road
+          if (onDeck(x, z)) continue; // the bridge has parapets
           let nearRail = false;
           for (let i = 0; i < railPts.length && !nearRail; i += 2) nearRail = Math.abs(railPts[i] - x) < 4 && Math.abs(railPts[i + 1] - z) < 4;
           if (nearRail) continue;

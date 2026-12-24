@@ -21,6 +21,7 @@
   "spawn_heading_deg": 129,
   "landcover": "landcover/vistgerdir.json",
   "roads": "roads/vegagerdin.json",
+  "bridges": "bridges/vegagerdin.json",
   "nodata": { "max_search_px": 4, "fallback_elevation_m": -20.0 },
   "output": "public/terrain/hengill"
 }

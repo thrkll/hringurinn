@@ -280,6 +280,24 @@ export const config = {
   },
 
   /**
+   * Bridges (src/terrain/bridges.ts; spans from pipeline/demtiles/bridges.py), drawn with the road
+   * ribbons on every level that draws roads, the small parts (railing posts, hangers) on the base
+   * level only. Decks are solid within collideRadius of the car (src/physics/BridgeColliders.ts),
+   * rebuilt after it moves rebuildDistance metres. Colours are sRGB.
+   */
+  bridges: {
+    collideRadius: 300,
+    rebuildDistance: 40,
+    colours: {
+      concrete: [0.7, 0.7, 0.67],
+      steel: [0.42, 0.48, 0.47],
+      railing: [0.72, 0.74, 0.75],
+      timber: [0.42, 0.32, 0.22],
+      cable: [0.3, 0.31, 0.33],
+    },
+  },
+
+  /**
    * Driving surfaces (src/vehicle/Surfaces.ts). A wheel is on a road when its contact point lies
    * within the road's driven half width plus roadMargin; otherwise the land-cover material under
    * it decides. Keys are road surfaces (paved, gravel, track) and land-cover material names; a
