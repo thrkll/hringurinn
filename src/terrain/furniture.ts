@@ -77,8 +77,9 @@ function measure(r: RailLine): void {
 }
 
 /**
- * The road a point belongs to: fills out = [x, z, driven half width] of the closest centreline
- * point of the road whose driven edge is nearest. Returns false when there is none near.
+ * The road a point belongs to: fills out = [x, z, driven half width, class] with the closest
+ * centreline point of the road whose driven edge is nearest, and that road's class. Returns
+ * false when there is none near.
  */
 export type ClosestRoad = (x: number, z: number, out: number[]) => boolean;
 
@@ -105,6 +106,12 @@ export interface PlaceRailOptions {
 
 /** A point this far inside a driven edge is on the carriageway (metres). */
 const ON_CARRIAGEWAY = 0.3;
+/** A surveyed median rail mostly this far inside its road's driven edge runs down the middle of
+ *  a road drawn as one line, not between two carriageways (metres). */
+const MEDIAN_INSIDE = 1;
+/** How far beyond its road's driven edge a median point still goes on the centreline (metres):
+ *  where the median widens (an interchange) and the survey strays past our edge. */
+const MEDIAN_REACH = 2;
 
 /**
  * Places surveyed guard rails beside the drawn roads. Densifies them to `step` metres, pushes
@@ -114,13 +121,19 @@ const ON_CARRIAGEWAY = 0.3;
  * crossing), as well as points and segments that still end up on any carriageway (a push off one
  * road onto another, between a ramp and its main road). Rails are split where points are dropped;
  * the first piece keeps the rail object and its id, further pieces get ids `id * 64 + piece`.
- * Median rails stay put. Sets each rail's face from the side most of its points see the road on.
+ * A median rail on a road drawn as one line (most of it inside that road) goes on the road's
+ * centreline, where the markings divide the directions: the survey's median is off our centreline
+ * by up to several metres (a 2+1 road's barrier changes sides, the median widens at
+ * interchanges), which put it in a lane. Its points near no part of that road are dropped. A
+ * median rail between two carriageways stays put. A rail deep inside a road at least
+ * `medianHalf` wide is taken for a median the survey does not mark. Sets each rail's face from
+ * the side most of its points see the road on.
  * Returns the placed pieces. Coordinates as the roads'.
  */
 export function placeRails(rails: RailLine[], closest: ClosestRoad, options: PlaceRailOptions | number, legacyStep?: number): RailLine[] {
   const o: PlaceRailOptions = typeof options === 'number' ? { clearance: options, step: legacyStep } : options;
   const step = o.step ?? 3, maxPush = o.maxPush ?? 2.5, minPiece = o.minPiece ?? 4, clearance = o.clearance;
-  const out = [0, 0, 0];
+  const out = [0, 0, 0, 0];
   const placed: RailLine[] = [];
   const onCarriageway = (x: number, z: number) =>
     !o.skip?.(x, z) && closest(x, z, out) && Math.hypot(x - out[0], z - out[1]) < out[2] - ON_CARRIAGEWAY;
@@ -138,23 +151,31 @@ export function placeRails(rails: RailLine[], closest: ClosestRoad, options: Pla
     zs.push(r.zs[r.zs.length - 1]);
     const n = xs.length;
     let median = r.median;
-    if (!median && o.medianHalf !== undefined) {
-      // A median barrier of a divided road drawn as one line: most points deep inside it.
-      let deep = 0;
+    const keep = new Uint8Array(n).fill(1);
+    // A median barrier down the middle of a road drawn as one line: most points inside the road
+    // (deep inside a wide one, for a rail the survey does not mark as a median). Its road is of
+    // the class most of those points belong to (a road is split into several lines).
+    if (median || o.medianHalf !== undefined) {
+      const inside = new Map<number, number>();
       for (let i = 0; i < n; i++) {
         if (o.skip?.(xs[i], zs[i]) || !closest(xs[i], zs[i], out)) continue;
-        if (out[2] >= o.medianHalf && Math.hypot(xs[i] - out[0], zs[i] - out[1]) < out[2] - maxPush) deep++;
+        const d = Math.hypot(xs[i] - out[0], zs[i] - out[1]);
+        if (median ? d < out[2] - MEDIAN_INSIDE : out[2] >= o.medianHalf! && d < out[2] - maxPush) inside.set(out[3], (inside.get(out[3]) ?? 0) + 1);
       }
-      if (deep > n / 2) {
+      let cls = -1, most = 0;
+      for (const [c, count] of inside) if (count > most) [cls, most] = [c, count];
+      if (most > n / 2) {
         median = true;
+        // On bridge decks too: those parts are not drawn (the parapets are), but they end the
+        // drawn rail at the deck where the rest of it runs.
         for (let i = 0; i < n; i++) {
-          if (o.skip?.(xs[i], zs[i]) || !closest(xs[i], zs[i], out) || out[2] < o.medianHalf) continue;
-          xs[i] = out[0];
-          zs[i] = out[1];
+          if (closest(xs[i], zs[i], out) && out[3] === cls && Math.hypot(xs[i] - out[0], zs[i] - out[1]) < out[2] + MEDIAN_REACH) {
+            xs[i] = out[0];
+            zs[i] = out[1];
+          } else keep[i] = 0;
         }
       }
     }
-    const keep = new Uint8Array(n).fill(1);
     let votes = 0;
     for (let i = 0; i < n; i++) {
       if (o.skip?.(xs[i], zs[i]) || !closest(xs[i], zs[i], out)) continue;
@@ -192,7 +213,18 @@ export function placeRails(rails: RailLine[], closest: ClosestRoad, options: Pla
       }
       let j = i;
       while (j + 1 < n && keep[j + 1] && !breakAfter[j]) j++;
-      const px = xs.slice(i, j + 1), pz = zs.slice(i, j + 1);
+      // Points snapped onto a centreline can coincide (at its vertices): keep them 0.2 m apart.
+      const px = [xs[i]], pz = [zs[i]];
+      for (let k = i + 1; k <= j; k++) {
+        const last = px.length - 1;
+        if (Math.hypot(xs[k] - px[last], zs[k] - pz[last]) >= 0.2) {
+          px.push(xs[k]);
+          pz.push(zs[k]);
+        } else if (k === j && last > 0) {
+          px[last] = xs[k]; // the piece still ends at its last point
+          pz[last] = zs[k];
+        }
+      }
       let len = 0;
       for (let k = 1; k < px.length; k++) len += Math.hypot(px[k] - px[k - 1], pz[k] - pz[k - 1]);
       if (px.length >= 2 && len >= minPiece) {
@@ -373,6 +405,7 @@ export class RoadIndex {
       out[0] = this.px;
       out[1] = this.pz;
       out[2] = this.half[this.roads[this.road].cls] ?? 3;
+      out[3] = this.roads[this.road].cls;
       return true;
     };
   }

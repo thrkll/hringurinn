@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
+import { BridgeIndex } from '../src/terrain/bridges.ts';
 import { decodeTile, sampleGrid } from '../src/terrain/heightGrid.ts';
 import type { RootManifest, TerrainManifest } from '../src/terrain/manifest.ts';
 import { findJunctions, parseRoadFile, type RoadLine } from '../src/terrain/roads.ts';
@@ -135,7 +136,7 @@ test('placeRails pushes rails off the carriageway and faces them to the road', (
   assert.ok(east.xs.length >= 14, 'densified to 3 m');
   assert.ok(Math.abs(east.length - 40) < 1e-6);
   for (const z of west.zs) assert.equal(z, 87);
-  for (const z of median.zs) assert.equal(z, 80.5);
+  for (const z of median.zs) assert.equal(z, 80, 'a median on a road drawn as one line goes on its centreline');
   // Left of an eastward rail is north (−z), where the road is; of a westward one, south.
   assert.deepEqual([east.face, west.face, median.face], [1, -1, 0]);
 });
@@ -170,6 +171,31 @@ test('placeRails drops rail points deep in a carriageway and splits the rail the
   assert.ok(m.median && m.face === 0);
   for (const z of m.zs) assert.ok(Math.abs(z - 80) < 1e-6, `median at z ${z}`);
   assert.ok(Math.abs(m.length - 100) < 1e-6);
+});
+
+test('placeRails puts a median down the middle of one road line, and leaves one between carriageways', () => {
+  // Hellisheiði: a road drawn as one line in two pieces, its surveyed median barrier wandering up
+  // to 4 m off the centreline (into a lane) and past the road's end, where it is dropped.
+  const one = roads([
+    [0, [[-100, 80], [100, 80]]],
+    [0, [[100, 80], [200, 80]]],
+  ]);
+  const wire = rail(8, 'wire', true, [[0, 81], [60, 84], [120, 79], [190, 80.5], [230, 80.5]]);
+  const [m, ...rest] = placeRails([wire], new RoadIndex(one, [6, 1.5]).closestRoad(), { clearance: 0.6, step: 2, medianHalf: 6 });
+  assert.equal(rest.length, 0);
+  assert.ok(m.median && m.face === 0);
+  for (const z of m.zs) assert.ok(Math.abs(z - 80) < 1e-6, `median at z ${z}`);
+  assert.ok(Math.abs(m.xs[0]) < 1e-6 && Math.abs(m.xs[m.xs.length - 1] - 200) < 1e-6, `median from x ${m.xs[0]} to ${m.xs[m.xs.length - 1]}`);
+  for (let k = 1; k < m.xs.length; k++) assert.ok(m.xs[k] - m.xs[k - 1] >= 0.2, 'no coinciding points');
+  // Two carriageways drawn as two lines: the median between them stays where it was surveyed.
+  const two = roads([
+    [0, [[-100, 80], [300, 80]]],
+    [0, [[300, 88], [-100, 88]]],
+  ]);
+  const between = rail(9, 'concrete', true, [[0, 84.5], [100, 84.5]]);
+  const [b] = placeRails([between], new RoadIndex(two, DRIVEN).closestRoad(), { clearance: 0.6, step: 2, medianHalf: 6 });
+  assert.ok(b.median && b.face === 0);
+  for (const z of b.zs) assert.equal(z, 84.5);
 });
 
 test('edge posts stand every 50 m on both sides, beyond the shoulder, on the tile only', () => {
@@ -284,7 +310,9 @@ test('Hengill furniture: rails beside the roads, posts along them, on the drawn 
   const index = new RoadIndex(file.roads, drivenHalf);
   const rails = parseRailFile(JSON.parse(readFileSync(new URL('rails/0_0.json', dir), 'utf8'))).rails;
   assert.equal(rails.length, manifest.rails.count);
-  placeRails(rails, index.closestRoad(), 0.6);
+  // As the tile worker places them; parts on bridge decks are left to the decks' parapets.
+  const decks = new BridgeIndex(file.bridges);
+  placeRails(rails, index.closestRoad(), { clearance: 0.6, medianHalf: 6, onOther: index.onOtherRoad(), skip: (x, z) => Number.isFinite(decks.heightAt(x, z, 2)) });
   // Rails (other than medians) end up off the carriageway of the road they belong to.
   let samples = 0;
   let onRoad = 0;
@@ -318,7 +346,7 @@ test('Hengill furniture: rails beside the roads, posts along them, on the drawn 
       townMaterials: [materials.indexOf('urban')],
     });
     const t0 = performance.now();
-    const m = buildFurniture(file.roads, index, rails, tile.heights, tile.materials, p);
+    const m = buildFurniture(file.roads, index, rails, tile.heights, tile.materials, p, decks);
     time += performance.now() - t0;
     if (!m) continue;
     tiles++;

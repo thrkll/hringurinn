@@ -92,6 +92,7 @@ export class RailColliders {
         out[0] = roads.nearX + roads.offsetX;
         out[1] = roads.nearZ + roads.offsetZ;
         out[2] = roads.halfWidths[roads.roadClass] ?? 3;
+        out[3] = roads.roadClass;
         return true;
       }, {
         ...config.furniture.rails,

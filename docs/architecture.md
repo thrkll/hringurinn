@@ -576,9 +576,14 @@ stores the car's projected position and heading every 5 s when it is dry and int
       would bend the rail across the road;
     - drops points, and splits at segments, that still end up on any carriageway (pushed off a
       ramp onto its main road);
-    - treats a rail lying mostly deep inside a divided road drawn as one line (driven half width
-      ≥ `medianHalf`, 6 m: motorways, 2+1 roads) as its median barrier, on the centreline, cut
-      where another road's carriageway crosses it (a junction);
+    - puts a median barrier on a road drawn as one line on that road's centreline, where the
+      markings divide the directions, and cuts it where another road's carriageway crosses it (a
+      junction). The survey's median is often 1–4 m off our centreline (a 2+1 road's barrier
+      changes sides, the median widens at interchanges), which put it in a lane. A surveyed
+      median counts as on one line when most of it lies over 1 m inside a road of one class;
+      points more than 2 m beyond that road's edge are dropped. A median between two
+      carriageways stays put. A rail lying mostly deep inside a road with a driven half width
+      ≥ `medianHalf` (6 m: motorways, 2+1 roads) is taken for an unmarked median;
     - splits rails where points were dropped (pieces under 4 m go) and sets each rail's road
       side by majority vote. Points under or on a bridge deck are left alone.
     W-beams have four tilted rows (lit like the real profile) and posts every 2 m on the far side;
