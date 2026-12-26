@@ -11,7 +11,9 @@
  * exactly the same surface.
  *
  * Tiles may also carry a material grid (land-cover ids, one byte per sample, same layout), which
- * colours the mesh through the palette in ColourParams.
+ * colours the mesh through the palette in ColourParams, and a water layer: the height of the water
+ * surface per sample (lakes, rivers and the sea, and a ring of samples beyond their shores), NaN
+ * where there is none. There is water where the surface lies above the ground.
  */
 
 export interface DecodeParams {
@@ -25,16 +27,19 @@ export interface DecodedTile {
   heights: Float32Array;
   /** Material id per sample, or null if the region has no land cover. */
   materials: Uint8Array | null;
+  /** Water surface height per sample (NaN: none), or null if the region has no water layer. */
+  water: Float32Array | null;
 }
 
 /**
- * Decodes an (already decompressed) tile file of format v2: the low and high byte planes of the
- * 2D-predicted uint16 heights, optionally followed by one material byte per sample. The predictor
- * stores each value minus (left + up − upleft), modulo 2^16 (pipeline/demtiles/writer.py).
+ * Decodes an (already decompressed) tile file of format v4: the low and high byte planes of the
+ * 2D-predicted uint16 heights, optionally followed by one material byte per sample and then by the
+ * low and high byte planes of the water surface (not predicted; noData where there is none). The
+ * predictor stores each value minus (left + up − upleft), modulo 2^16 (pipeline/demtiles/writer.py).
  */
 export function decodeTile(bytes: Uint8Array, n: number, p: DecodeParams): DecodedTile {
   const count = n * n;
-  if (bytes.length !== 2 * count && bytes.length !== 3 * count) throw new Error(`Unexpected tile size ${bytes.length}`);
+  if (bytes.length !== 2 * count && bytes.length !== 3 * count && bytes.length !== 5 * count) throw new Error(`Unexpected tile size ${bytes.length}`);
   const q = new Uint16Array(count);
   const heights = new Float32Array(count);
   for (let j = 0, k = 0; j < n; j++) {
@@ -48,13 +53,22 @@ export function decodeTile(bytes: Uint8Array, n: number, p: DecodeParams): Decod
       heights[k] = q[k] === p.noData ? p.fallback : p.offset + q[k] * p.scale;
     }
   }
-  const materials = bytes.length === 3 * count ? bytes.slice(2 * count) : null;
-  return { heights, materials };
+  const materials = bytes.length >= 3 * count ? bytes.slice(2 * count, 3 * count) : null;
+  let water: Float32Array | null = null;
+  if (bytes.length === 5 * count) {
+    water = new Float32Array(count);
+    for (let k = 0, o = 3 * count; k < count; k++) {
+      const w = bytes[o + k] | (bytes[o + count + k] << 8);
+      water[k] = w === p.noData ? NaN : p.offset + w * p.scale;
+    }
+  }
+  return { heights, materials, water };
 }
 
 /**
  * Height at fractional sample coordinates (u along i, v along j), 0 ≤ u, v ≤ tileCells,
- * interpolated on the same triangles as the mesh and the physics heightfield.
+ * interpolated on the same triangles as the mesh and the physics heightfield. Also samples the
+ * water layer: NaN where a corner of the triangle has no water.
  */
 export function sampleGrid(h: Float32Array, tileCells: number, apron: number, u: number, v: number): number {
   const n = tileCells + 1 + 2 * apron;
@@ -160,6 +174,12 @@ export interface ColourParams {
   defaultDetail: readonly number[];
   /** Detail-texture channel weights on steep (rock-coloured) slopes. */
   rockDetail: readonly number[];
+  /**
+   * Ground under water (below the tile's water surface, or below sea level): its colour times
+   * `shallow` fades towards `deep` by exp(-absorb × depth), and its detail with it; ground up to
+   * `wetBand` metres above the water is darkened by up to `wet`.
+   */
+  underwater: { shallow: readonly number[]; deep: readonly number[]; absorb: number; wetBand: number; wet: number };
 }
 
 /** Numbers per material in ColourParams.palette: 3 base + 3 alternate colour + 4 detail weights. */
@@ -273,7 +293,7 @@ const toLinear16 = (c: number) => Math.round(LINEAR_LUT[Math.round(Math.min(1, M
  * Builds vertex positions (relative to the tile's north-west corner), normals and colours.
  * `materials` (optional) holds a land-cover id per sample, laid out like `h`.
  */
-export function buildTileMesh(h: Float32Array, materials: Uint8Array | null, p: MeshParams): TileMeshArrays {
+export function buildTileMesh(h: Float32Array, materials: Uint8Array | null, p: MeshParams, water: Float32Array | null = null): TileMeshArrays {
   const T = p.tileCells;
   const A = p.apron;
   const n = T + 1 + 2 * A;
@@ -298,6 +318,7 @@ export function buildTileMesh(h: Float32Array, materials: Uint8Array | null, p: 
     }
   };
   const cover = materials ? materialLayers(h, materials, n, p, bandColour) : null;
+  const u = c.underwater;
 
   for (let j = 0; j < v; j++) {
     for (let i = 0; i < v; i++) {
@@ -336,12 +357,19 @@ export function buildTileMesh(h: Float32Array, materials: Uint8Array | null, p: 
         bandColour(y, band, 0);
         for (let q = 0; q < 4; q++) band[3 + q] = c.defaultDetail[q];
       }
+      // Under water: the water column tints the bed; just above it the ground is wet.
+      const surface = water && water[k] > c.seaLevel ? water[k] : c.seaLevel;
+      const depth = surface - y;
+      const clear = depth > 0 ? Math.exp(-u.absorb * depth) : 1;
+      const wet = depth > -u.wetBand ? u.wet * Math.min(1, 1 + depth / u.wetBand) : 0;
       for (let ch = 0; ch < 3; ch++) {
         let col = band[ch];
         col += (c.shore[ch] - col) * shore;
         col += (c.rock[ch] - col) * rock;
         col += (c.snow[ch] - col) * snow;
-        rgb[ch] = Math.min(1, col * shade);
+        col *= shade * (1 - wet);
+        if (depth > 0) col = u.deep[ch] + (col * u.shallow[ch] - u.deep[ch]) * clear;
+        rgb[ch] = Math.min(1, col);
       }
       colours[o] = toLinear16(rgb[0]);
       colours[o + 1] = toLinear16(rgb[1]);
@@ -350,7 +378,7 @@ export function buildTileMesh(h: Float32Array, materials: Uint8Array | null, p: 
       const d4 = (j * v + i) * 4;
       for (let q = 0; q < 4; q++) {
         const wgt = band[3 + q] + (c.rockDetail[q] - band[3 + q]) * rock;
-        detail[d4 + q] = Math.round(Math.min(1, Math.max(0, wgt * (1 - 0.7 * snow))) * 255);
+        detail[d4 + q] = Math.round(Math.min(1, Math.max(0, wgt * (1 - 0.7 * snow) * clear)) * 255);
       }
     }
   }
@@ -380,6 +408,102 @@ export function buildTileMesh(h: Float32Array, materials: Uint8Array | null, p: 
     }
   }
   return { positions, normals, colours, detail };
+}
+
+export interface WaterMeshParams {
+  tileCells: number;
+  apron: number;
+  cellSize: number;
+  /** River flow (m/s) = min(maxSpeed, speedPerSlope × slope of the water surface); lakes are still. */
+  speedPerSlope: number;
+  maxSpeed: number;
+}
+
+/** A tile's water surface: vertices relative to its north-west corner, like the tile mesh. */
+export interface WaterMeshArrays {
+  positions: Float32Array;
+  /** Per vertex: water depth (m; negative where the surface lies under the bank) and the flow
+   *  velocity (m/s) along x and z. */
+  flow: Float32Array;
+  indices: Uint16Array | Uint32Array;
+}
+
+/**
+ * The water surface of a tile from its water layer (see DecodedTile.water): a grid of the samples
+ * that have water, with the cells whose four corners have water and at least one of them lies
+ * above the ground (the rest is hidden under the banks). Null when the tile has no such cell.
+ * Depths and flow on a tile edge come from the shared samples and the apron, so they agree with
+ * the neighbouring tile's.
+ */
+export function buildWaterMesh(h: Float32Array, water: Float32Array, p: WaterMeshParams): WaterMeshArrays | null {
+  const T = p.tileCells;
+  const A = p.apron;
+  const n = T + 1 + 2 * A;
+  const v = T + 1;
+  const cs = p.cellSize;
+  const at = (i: number, j: number) => (j + A) * n + (i + A);
+  const wet = (i: number, j: number) => water[at(i, j)] > h[at(i, j)];
+  const drawn = new Uint8Array(T * T);
+  let cells = 0;
+  for (let j = 0; j < T; j++) {
+    for (let i = 0; i < T; i++) {
+      const a = water[at(i, j)], b = water[at(i + 1, j)], c = water[at(i, j + 1)], d = water[at(i + 1, j + 1)];
+      if (a !== a || b !== b || c !== c || d !== d) continue; // NaN: no water
+      if (!wet(i, j) && !wet(i + 1, j) && !wet(i, j + 1) && !wet(i + 1, j + 1)) continue;
+      drawn[j * T + i] = 1;
+      cells++;
+    }
+  }
+  if (cells === 0) return null;
+  const index = new Int32Array(v * v).fill(-1);
+  let count = 0;
+  for (let j = 0; j < T; j++) {
+    for (let i = 0; i < T; i++) {
+      if (!drawn[j * T + i]) continue;
+      for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const q = (j + dj) * v + i + di;
+        if (index[q] < 0) index[q] = count++;
+      }
+    }
+  }
+  const positions = new Float32Array(count * 3);
+  const flow = new Float32Array(count * 3);
+  const slopeAt = (k: number, step: number) => {
+    const lo = water[k - step], hi = water[k + step];
+    if (lo === lo && hi === hi) return (hi - lo) / (2 * cs);
+    if (hi === hi) return (hi - water[k]) / cs;
+    if (lo === lo) return (water[k] - lo) / cs;
+    return 0;
+  };
+  for (let j = 0; j <= T; j++) {
+    for (let i = 0; i <= T; i++) {
+      const q = index[j * v + i];
+      if (q < 0) continue;
+      const k = at(i, j);
+      positions[q * 3] = i * cs;
+      positions[q * 3 + 1] = water[k];
+      positions[q * 3 + 2] = j * cs;
+      // Downhill along the water surface.
+      const gx = slopeAt(k, 1), gz = slopeAt(k, n);
+      const slope = Math.hypot(gx, gz);
+      const speed = slope > 1e-4 ? Math.min(p.maxSpeed, p.speedPerSlope * slope) / slope : 0;
+      flow[q * 3] = water[k] - h[k];
+      flow[q * 3 + 1] = speed > 0 ? -gx * speed : 0;
+      flow[q * 3 + 2] = speed > 0 ? -gz * speed : 0;
+    }
+  }
+  const indices = count > 65535 ? new Uint32Array(cells * 6) : new Uint16Array(cells * 6);
+  let o = 0;
+  for (let j = 0; j < T; j++) {
+    for (let i = 0; i < T; i++) {
+      if (!drawn[j * T + i]) continue;
+      // The same diagonal as the terrain, from (i+1, j) to (i, j+1).
+      const a = index[j * v + i], b = index[j * v + i + 1], c = index[(j + 1) * v + i], d = index[(j + 1) * v + i + 1];
+      indices[o++] = a; indices[o++] = c; indices[o++] = b; // prettier-ignore
+      indices[o++] = b; indices[o++] = c; indices[o++] = d; // prettier-ignore
+    }
+  }
+  return { positions, flow, indices };
 }
 
 /**

@@ -168,14 +168,13 @@ camera, so what is drawn under the vehicle is exactly what it drives on.
   The wheels are rays, so bumps never reach the chassis. Stages: light smoke ≤ 65, heavy smoke
   ≤ 40, fire ≤ 15, explosion 7 s later (impulse, charred paint, a boom), respawn on the nearest
   road 4 s after that. Effects are two pooled point clouds with soft sprites drawn in the shader.
-- **Water** (`src/vehicle/Water.ts`, `config.water`): depth under the car, sampled with the
-  surfaces. The sea: sea level minus the ground. Lakes and rivers: the DEM gives their surface, not
-  their bed, so the depth is estimated from the distance to the shore in the land-cover map (rings
-  of samples; 6 cm per metre, at most 4 m): narrow streams are shallow, lake middles deep. Each car
+- **Water** (`src/vehicle/Water.ts`, `config.water`): depth under the car = the tiles' water
+  surface (`HeightSampler.waterAt`) minus the ground, or sea level minus the ground. The beds are
+  carved in the pipeline (see [terrain-pipeline.md](terrain-pipeline.md), step 4b), so the car
+  drives down into rivers and lakes: narrow streams are shallow, lake middles deep. Each car
   has a wading depth (`wadingMm`: Polo 25 cm … Pajero 70 cm). Water adds resistance that grows
   with depth and with speed squared (the bow wave) and lowers grip; deeper than the wading depth
-  for 1.2 s drowns the engine, and 3 s later the car is put on the nearest road. The car still
-  rides on a lake's surface: there is no lakebed to sink to. A car with a snorkel (`snorkelMm`,
+  for 1.2 s drowns the engine, and 3 s later the car is put on the nearest road. A car with a snorkel (`snorkelMm`,
   the Pajero; drawn up the right A-pillar by `Snorkel.ts`, fitted to the measured body) never
   drowns in lakes and rivers, and in the sea only deeper than its intake (`WaterModel.lastSea`);
   the water slows it no more than at its wading depth.
@@ -390,7 +389,9 @@ stores the car's projected position and heading every 5 s when it is dry and int
   (the summer palette `materialColours` in `src/config.ts`: a base and an alternate colour per
   material, mixed by large-scale noise), blended over a 3×3 tent so that boundaries soften over
   about one cell. Where there is no land cover, elevation bands are used instead. On top come
-  slope (rock), snow, a shoreline tint, curvature (darker gullies, lighter ridges) and a subtle
+  slope (rock), snow, a shoreline tint, an underwater tint (`colours.underwater`: ground under
+  the water layer fades towards a deep blue-green with depth, and a wet band darkens the shore;
+  detail textures fade out with it), curvature (darker gullies, lighter ridges) and a subtle
   position-based brightness variation that matches across tiles and fades out at coarse
   levels. Positions are `Float32`; normals, colours and detail weights are normalised
   `Int16`/`Uint16`/`Uint8`, about 480 kB of GPU memory per tile.
@@ -623,7 +624,16 @@ stores the car's projected position and heading every 5 s when it is dry and int
 - A directional sun and a soft, strong hemisphere light, so shaded slopes stay readable. No
   shadows and no post-processing passes. **Neutral tone mapping** (`?tone=` to compare) runs
   inside the material shaders and keeps the palette colours while compressing highlights.
-- A flat sea plane at the manifest's `seaLevel`, added only when the terrain reaches that level.
+- **Water surfaces** (`WaterMaterial.ts`, `config.water.look`): the worker builds a mesh from the
+  tile's water layer (cells whose four corners have a surface and one is above the ground), with
+  a `flow` attribute per vertex: depth and a flow vector down the surface slope
+  (`config.water.flow`). The patched Lambert shader scrolls a generated 128² ripple normal map
+  along the flow in two phases (8 m and 32 m scales, calmed with distance), reflects the sky
+  dome's colour by Fresnel, adds a sun glint and fades in with depth, so the tinted bed shows
+  through at the shore. The sea plane at `seaLevel` (added only when the terrain reaches that
+  level) uses the same shader with a fixed depth; tile water writes 1 to the stencil and the sea
+  plane draws only elsewhere, so the two never double up. `?water=0` leaves the tile surfaces
+  out, for comparison (about 0.5 ms or less of GPU time in `npm run perf`).
 - The device pixel ratio is capped (`render.maxPixelRatio`). The near plane is 1 m, for depth
   precision at a 14 km view distance.
 
@@ -660,7 +670,7 @@ to turn are `?lod=0.8`, `?view=8000`, `?dpr=1` and `?detail=0` (removes the deta
 
 | Need | Choice | Rationale | Alternatives considered |
 | --- | --- | --- | --- |
-| Road profile fitting (pipeline) | **scipy** (`solveh_banded`) | Mature banded solver for the Whittaker smoother | A hand-written pentadiagonal solver |
+| Road profile fitting, water beds (pipeline) | **scipy** (`solveh_banded`, `ndimage`) | Mature banded solver for the Whittaker smoother; distance transform and filters for the beds | A hand-written pentadiagonal solver |
 | Rendering | **three** | Mature, small API surface for our needs, MIT | Babylon.js (heavier, more engine-like than needed) |
 | Physics, vehicle | **@dimforge/rapier3d-compat** | Actively maintained, fast (WebAssembly), heightfield colliders, built-in ray-cast vehicle controller, Apache-2.0 | cannon-es (has a RaycastVehicle and heightfields, but no release since 2022 and slower); the non-compat Rapier build (separate .wasm, smaller, but needs a bundler WebAssembly plugin) |
 | Coordinate transforms | **proj4** | Standard, MIT, about 30 kB gzipped; uses the CRS definition from the manifest, so any region and CRS works | Hand-written Lambert formulas (smaller, but specific to one CRS) |

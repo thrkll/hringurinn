@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import RAPIER from '@dimforge/rapier3d-compat';
 import proj4 from 'proj4';
-import { buildTileIndices, buildTileMesh, decodeTile, sampleGrid, toRapierHeights, type DecodedTile } from '../src/terrain/heightGrid.ts';
+import { buildTileIndices, buildTileMesh, buildWaterMesh, decodeTile, sampleGrid, toRapierHeights, type ColourParams, type DecodedTile } from '../src/terrain/heightGrid.ts';
 import type { TerrainManifest } from '../src/terrain/manifest.ts';
 
 const dir = new URL('../public/terrain/hengill/', import.meta.url);
@@ -28,6 +28,9 @@ function readTile(level: number, x: number, y: number): DecodedTile {
 }
 
 const loadTile = (level: number, x: number, y: number): Float32Array => readTile(level, x, y).heights;
+
+/** No underwater tint or wet shore. */
+const DRY: ColourParams['underwater'] = { shallow: [1, 1, 1], deep: [0, 0, 0], absorb: 0, wetBand: 1, wet: 0 };
 
 test('sampleGrid matches Rapier heightfield raycasts on a real tile', async () => {
   await RAPIER.init();
@@ -64,7 +67,7 @@ test('mesh vertices equal the grid samples and normals point up', () => {
     skirtDepth: 10,
     originX: 0,
     originY: 0,
-    colours: { lowland: [0, 0, 0], upland: [0, 0, 0], highland: [0, 0, 0], rock: [0, 0, 0], shore: [0, 0, 0], snow: [1, 1, 1], uplandStart: 1, highlandStart: 2, snowStart: 3, curvatureShading: 0, variation: 0, seaLevel: 0, palette: [], defaultDetail: [0, 0, 0, 0], rockDetail: [0, 0, 0, 0] },
+    colours: { lowland: [0, 0, 0], upland: [0, 0, 0], highland: [0, 0, 0], rock: [0, 0, 0], shore: [0, 0, 0], snow: [1, 1, 1], uplandStart: 1, highlandStart: 2, snowStart: 3, curvatureShading: 0, variation: 0, seaLevel: 0, palette: [], defaultDetail: [0, 0, 0, 0], rockDetail: [0, 0, 0, 0], underwater: DRY },
   });
   for (const [i, j] of [[0, 0], [T, 0], [5, 77], [T, T]]) {
     const o = (j * (T + 1) + i) * 3;
@@ -119,7 +122,7 @@ test('material palette colours the mesh and blends at boundaries', () => {
   const z = [0, 0, 0];
   const mesh = buildTileMesh(h, mats, {
     tileCells: T, apron: A, cellSize: 10, skirtDepth: 10, originX: 0, originY: 0,
-    colours: { lowland: z, upland: z, highland: z, rock: z, shore: z, snow: z, uplandStart: 1e4, highlandStart: 1e4, snowStart: 1e4, curvatureShading: 0, variation: 0, seaLevel: -100, palette, defaultDetail: [0, 0, 0, 0], rockDetail: [0, 0, 0, 0] },
+    colours: { lowland: z, upland: z, highland: z, rock: z, shore: z, snow: z, uplandStart: 1e4, highlandStart: 1e4, snowStart: 1e4, curvatureShading: 0, variation: 0, seaLevel: -100, palette, defaultDetail: [0, 0, 0, 0], rockDetail: [0, 0, 0, 0], underwater: DRY },
   });
   const colour = (i: number) => [...mesh.colours.subarray((10 * (T + 1) + i) * 3, (10 * (T + 1) + i) * 3 + 3)];
   assert.deepEqual(colour(10), [65535, 0, 0]);
@@ -139,4 +142,76 @@ test('projected spawn point converts to the configured longitude/latitude', () =
   const region = JSON.parse(readFileSync(new URL('../pipeline/regions/hengill.json', import.meta.url), 'utf8')) as { spawn_lonlat: [number, number] };
   const [lon0, lat0] = region.spawn_lonlat;
   assert.ok(Math.abs(lon - lon0) < 1e-5 && Math.abs(lat - lat0) < 1e-5, `${lon}, ${lat} vs ${lon0}, ${lat0}`);
+});
+
+test('tiles carry a water layer: surfaces over carved beds, matching across tile edges', () => {
+  assert.ok(manifest.tiling.layers.includes('water'), 'the Hengill build has a water layer');
+  const names = manifest.landcover!.materials;
+  const WATER = names.indexOf('water');
+  let lake = 0;
+  let carved = 0;
+  for (const [x, y] of [[12, 0], [13, 0], [14, 0], [12, 1], [13, 1], [14, 1]]) {
+    const t = readTile(0, x, y);
+    assert.ok(t.water && t.water.length === n * n);
+    for (let k = 0; k < n * n; k++) {
+      if (t.materials![k] !== WATER) continue;
+      lake++;
+      if (t.water[k] - t.heights[k] >= 0.25) carved++;
+    }
+  }
+  assert.ok(lake > 1000, `${lake} lake samples (Þingvallavatn's south shore)`);
+  assert.ok(carved > 0.95 * lake, `${carved} of ${lake} lake samples lie at least 0.25 m under the surface`);
+  for (let level = 0; level < manifest.tiling.levels - 1; level++) {
+    const a = readTile(level, 0, 0).water!;
+    const b = readTile(level, 1, 0).water!;
+    for (let j = 0; j < n; j++) assert.ok(Object.is(a[j * n + A + T], b[j * n + A]), 'shared edge sample');
+  }
+});
+
+test('buildWaterMesh draws the cells with water above the ground, with depth and downhill flow', () => {
+  // A 10 × 10-cell pond at 50 m over a 48 m bed in the north-west, and a river sloping 1:100
+  // eastwards along rows 60–62; elsewhere no water.
+  const h = new Float32Array(n * n).fill(60);
+  const w = new Float32Array(n * n).fill(NaN);
+  const at = (i: number, j: number) => (j + A) * n + (i + A);
+  for (let j = 0; j <= 10; j++) for (let i = 0; i <= 10; i++) [h[at(i, j)], w[at(i, j)]] = [48, 50];
+  for (let j = 60; j <= 62; j++) for (let i = -A; i <= T + A; i++) [h[at(i, j)], w[at(i, j)]] = [20 - i * 0.1 - 1, 20 - i * 0.1];
+  const mesh = buildWaterMesh(h, w, { tileCells: T, apron: A, cellSize: 10, speedPerSlope: 100, maxSpeed: 2 })!;
+  assert.equal(mesh.indices.length / 6, 10 * 10 + 2 * T, 'pond and river cells');
+  const v = mesh.positions.length / 3;
+  for (let q = 0; q < v; q++) {
+    const [x, y, z] = [mesh.positions[q * 3], mesh.positions[q * 3 + 1], mesh.positions[q * 3 + 2]];
+    const [depth, fx, fz] = [mesh.flow[q * 3], mesh.flow[q * 3 + 1], mesh.flow[q * 3 + 2]];
+    if (z <= 100) {
+      assert.equal(y, 50);
+      assert.equal(depth, 2);
+      assert.deepEqual([fx, fz], [0, 0], 'a pond is still');
+    } else {
+      assert.ok(Math.abs(depth - 1) < 1e-4);
+      assert.ok(Math.abs(fx - 1) < 1e-3 && Math.abs(fz) < 1e-6, `the river flows east at 1 m/s: ${fx}, ${fz} at ${x}`);
+    }
+  }
+  for (let t = 0; t < mesh.indices.length; t += 3) {
+    const [a, b, c] = [mesh.indices[t] * 3, mesh.indices[t + 1] * 3, mesh.indices[t + 2] * 3];
+    const ux = mesh.positions[b] - mesh.positions[a], uz = mesh.positions[b + 2] - mesh.positions[a + 2];
+    const vx = mesh.positions[c] - mesh.positions[a], vz = mesh.positions[c + 2] - mesh.positions[a + 2];
+    assert.ok(uz * vx - ux * vz > 0, 'water faces up');
+  }
+  assert.equal(buildWaterMesh(h.fill(80), w, { tileCells: T, apron: A, cellSize: 10, speedPerSlope: 100, maxSpeed: 2 }), null, 'all under the banks');
+});
+
+test('ground under water is tinted by depth and wet just above it', () => {
+  const h = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[j * n + i] = 10 - 0.1 * (i - A); // 10 m falling 0.1 m per cell eastwards
+  const w = new Float32Array(n * n).fill(8);
+  const grey = [0.5, 0.5, 0.5];
+  const mesh = buildTileMesh(h, null, {
+    tileCells: T, apron: A, cellSize: 10, skirtDepth: 10, originX: 0, originY: 0,
+    colours: { lowland: grey, upland: grey, highland: grey, rock: grey, shore: grey, snow: grey, uplandStart: 1e4, highlandStart: 1e4, snowStart: 1e4, curvatureShading: 0, variation: 0, seaLevel: -100, palette: [], defaultDetail: [0, 0, 0, 0], rockDetail: [0, 0, 0, 0], underwater: { shallow: [1, 1, 1], deep: [0, 0, 1], absorb: 0.5, wetBand: 0.5, wet: 0.2 } },
+  }, w);
+  const colour = (i: number) => [...mesh.colours.subarray(i * 3, i * 3 + 3)];
+  const dry = colour(0), wet = colour(18), shallow = colour(25), deep = colour(120);
+  assert.ok(wet[0] < dry[0] && wet[2] === wet[0], 'wet ground is darker, not bluer');
+  assert.ok(shallow[2] > shallow[0] && shallow[0] < dry[0], 'shallow water tints towards the deep colour');
+  assert.ok(deep[0] < 300 && deep[2] > 60000, `deep water is the deep colour: ${deep}`);
 });

@@ -36,7 +36,6 @@ export const config = {
     skyLightColor: 0xa9c2dc, // soft and pale: shaded slopes stay readable, not black
     groundLightColor: 0x6e6352,
     skyLightIntensity: 2.1,
-    waterColor: 0x355a6c,
     /** Haze and sky (see src/render/Atmosphere.ts). Colours are sRGB display values. */
     atmosphere: {
       haze: [0.76, 0.82, 0.87], // distant air, away from the sun
@@ -93,6 +92,12 @@ export const config = {
     curvatureShading: 0.35,
     /** Subtle large-scale brightness variation; also gives a sense of speed on flat ground. */
     variation: 0.16,
+    /**
+     * Ground under water (heightGrid.ts buildTileMesh): its colour × shallow fades towards deep
+     * (sRGB) by exp(-absorb × depth in metres); ground up to wetBand m above the water is
+     * darkened by up to wet.
+     */
+    underwater: { shallow: [0.8, 0.9, 0.88], deep: [0.1, 0.2, 0.23], absorb: 0.45, wetBand: 0.5, wet: 0.3 },
   },
 
   /**
@@ -102,7 +107,8 @@ export const config = {
    * Further seasons can be added as alternative tables.
    */
   materialColours: {
-    water: [[0.25, 0.39, 0.46], [0.29, 0.43, 0.5]],
+    // Lake and river beds (seen through the water, tinted by depth): silt and gravel.
+    water: [[0.45, 0.42, 0.35], [0.38, 0.37, 0.33]],
     glacier: [[0.9, 0.93, 0.96], [0.82, 0.87, 0.92]],
     gravel: [[0.6, 0.57, 0.5], [0.52, 0.49, 0.43]],
     sand: [[0.34, 0.33, 0.31], [0.42, 0.4, 0.36]], // dark volcanic sand and pumice
@@ -150,7 +156,7 @@ export const config = {
     default: [0.4, 0.3, 0.15, 0.15],
     rock: [0.1, 0.3, 0.9, 0.0],
     materials: {
-      water: [0.0, 0.0, 0.0, 0.12],
+      water: [0.15, 0.6, 0.1, 0.1],
       glacier: [0.1, 0.15, 0.0, 0.05],
       gravel: [0.1, 0.8, 0.15, 0.0],
       sand: [0.0, 0.35, 0.0, 0.6],
@@ -510,16 +516,32 @@ export const config = {
   },
 
   /**
-   * Water (src/vehicle/Water.ts): depth from the DEM for the sea, from the distance to the shore
-   * for lakes and rivers (the DEM gives their surface). Each car's wadingMm decides what it can ford.
+   * Water: the surface in the tiles' water layer over beds carved in the pipeline
+   * (pipeline/water/water.json). Depth under the car (src/vehicle/Water.ts) = surface − ground;
+   * each car's wadingMm decides what it can ford.
    */
   water: {
-    /** Sample ring radii (metres) used to find the shore. */
-    shoreRings: [3, 6, 10, 16, 25, 40, 60],
-    ringSamples: 8,
-    /** Depth gained per metre from the shore. */
-    shoreSlope: 0.06,
-    maxDepth: 4,
+    /** Water surfaces on the tiles (?water=0 leaves them out, to compare; the sea plane stays). */
+    draw: num('water', 1) > 0,
+    /** River flow (heightGrid.ts buildWaterMesh): m/s = min(maxSpeed, speedPerSlope × slope). */
+    flow: { speedPerSlope: 500, maxSpeed: 2.5 },
+    /**
+     * Look (src/render/WaterMaterial.ts): body colour (sRGB, lit like the terrain), alpha at the
+     * shore and in deep water and the depth (m) where it is reached, sky reflection (0–1, times
+     * the Fresnel term), sun glint strength and sharpness, wind drift of the ripples (m/s along
+     * x and z), and the slope of the large and small ripples.
+     */
+    look: {
+      colour: [0.1, 0.2, 0.22],
+      shallowAlpha: 0.25,
+      deepAlpha: 0.9,
+      alphaDepth: 3,
+      reflection: 0.9,
+      glint: 1.6,
+      glintPower: 220,
+      wind: [0.35, 0.2],
+      rippleStrength: [0.07, 0.05],
+    },
     /** Below this depth water only changes the surface. */
     minDepth: 0.05,
     /** Extra rolling resistance (in g) at the car's full wading depth; scales with depth. */

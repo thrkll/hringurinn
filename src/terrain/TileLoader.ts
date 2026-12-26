@@ -15,7 +15,9 @@ export interface TileJob {
   url?: string;
   heights?: Float32Array;
   materials?: Uint8Array | null;
+  water?: Float32Array | null;
   mesh: MeshParams | null;
+  waterMesh?: TileWorkerRequest['waterMesh'];
   roads?: TileWorkerRequest['roads'];
   furniture?: TileWorkerRequest['furniture'];
   onDone: (res: TileWorkerResponse) => void;
@@ -90,15 +92,18 @@ export class TileLoader {
         url: best.url,
         heights: best.heights,
         materials: best.materials,
+        water: best.water,
         samples: this.samples,
         decode: this.decode,
         mesh: best.mesh,
+        waterMesh: best.waterMesh,
         roads: best.roads,
         furniture: best.furniture,
       };
       const transfer: Transferable[] = [];
       if (best.heights) transfer.push(best.heights.buffer);
       if (best.materials) transfer.push(best.materials.buffer);
+      if (best.water) transfer.push(best.water.buffer);
       this.workers[w].postMessage(req, transfer);
     }
   }

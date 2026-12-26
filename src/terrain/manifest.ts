@@ -32,7 +32,7 @@ export interface TerrainManifest {
     /** URL template of the per-root-tile manifests (RootManifest), loaded lazily. */
     rootPath: string;
     /** Layers stored in each tile file, in order (see decodeTile in heightGrid.ts). */
-    layers: ('height' | 'material')[];
+    layers: ('height' | 'material' | 'water')[];
   };
   encoding: {
     type: 'uint16';
@@ -55,6 +55,9 @@ export interface TerrainManifest {
     url: string;
     materials: string[];
   } | null;
+  /** Lakes, rivers and the sea (pipeline/demtiles/water.py): the tiles' water layer holds the
+   *  water surface; the beds under it are estimates, carved into the heights. */
+  water?: { beds: string; shoreSlope: number; maxDepth: number; seaSlope: number } | null;
   /** Road lines (pipeline/demtiles/roads.py): one file per root tile listed in `files`. */
   roads?: {
     dataset: string;
@@ -199,7 +202,7 @@ export async function loadManifest(baseUrl: string): Promise<TerrainManifest> {
   const res = await fetch(`${baseUrl}manifest.json`);
   if (!res.ok) throw new Error(`Could not load terrain manifest (${res.status}) from ${baseUrl}`);
   const m = (await res.json()) as TerrainManifest;
-  if (m.format !== 'hringurinn-terrain' || m.version !== 3) throw new Error(`Unsupported terrain format ${m.format} v${m.version}`);
+  if (m.format !== 'hringurinn-terrain' || (m.version !== 3 && m.version !== 4)) throw new Error(`Unsupported terrain format ${m.format} v${m.version}`);
   return m;
 }
 

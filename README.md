@@ -41,8 +41,9 @@ is to make the whole of Iceland explorable, including the seabed.
   bridge at Selfoss, by the structure type in Vegagerðin's bridge register. The road corridors are smoothed into
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
   glacier …), and the HUD shows the road you are on.
-- Water you can ford or drown in: streams are shallow, lakes deep (estimated from the distance to
-  the shore); each car has its own wading depth (the Pajero 70 cm, the Polo 25 cm). The Pajero has
+- Rivers, lakes and the sea with flowing ripples, sky reflections and a bed you can see in the
+  shallows. Water you can ford or drown in: streams are shallow, lakes deep (beds estimated from
+  the distance to the shore); each car has its own wading depth (the Pajero 70 cm, the Polo 25 cm). The Pajero has
   a snorkel: it fords any lake or river, and the sea up to 1.9 m. Spray in water,
   dust on gravel and tracks. A soft stop at the edge of the map.
 - Finding your way: a minimap (land cover, hill shading, roads, landmarks), real place names that

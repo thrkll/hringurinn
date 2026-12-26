@@ -47,6 +47,7 @@ from demtiles.roads import (  # noqa: E402
     write_root_roads,
 )
 from demtiles.source import fill_missing, open_source, read_padded_grid  # noqa: E402
+from demtiles.water import load_water, surface_pyramid, water_manifest, water_step  # noqa: E402
 from demtiles.writer import NODATA_CODE, prepare_output, verify_tiles, write_manifest, write_root_manifest, write_root_tiles  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -236,11 +237,14 @@ def main() -> None:
         print(f"  road corridors: {changed} samples changed, mean |dh| {total / max(changed, 1):.2f} m")
 
     # ---- 3. One encoding for the whole world ------------------------------------------------------
+    water_cfg = load_water(Path(__file__).resolve().parent / cfg.water) if cfg.water and cfg.landcover else None
     lo, hi = math.inf, -math.inf
     for rx, ry in roots:
         cur = work.load(rx, ry, "cur", True)
         lo, hi = min(lo, float(cur.min())), max(hi, float(cur.max()))
         del cur
+    if water_cfg:
+        lo -= water_cfg.max_depth_m  # lake and river beds are lowered in step 4
     if cfg.encoding:
         scale, offset = float(cfg.encoding["scale"]), float(cfg.encoding["offset"])
         if lo < offset or (hi - offset) / scale > NODATA_CODE - 1:
@@ -261,11 +265,11 @@ def main() -> None:
             continue  # open sea: nothing to write
         tr = time.time()
         rg = frame.root_grid(rx, ry)
-        cur = work.load(rx, ry, "cur").astype(np.float32)
+        cur = work.load(rx, ry, "cur").astype(np.float64)
         missing = work.load(rx, ry, "missing")
-        pyramid = build_pyramid(cur, frame.levels)
         masks = downsample_mask(missing, frame.levels)
         materials = None
+        water = None
         if landcover:
             fine = fine_materials(landcover, rg, pad, cache, frame)
             if roads_cfg and roads_cfg.roadside_material:
@@ -275,7 +279,14 @@ def main() -> None:
             lc_counts += np.bincount(core.ravel(), minlength=len(landcover.materials))
             materials = material_pyramid(fine, frame.levels, len(landcover.materials))
             del fine, core
-        tiles, nbytes = write_root_tiles(frame, rx, ry, pyramid, masks, pad, out_dir, scale, offset, cfg.fallback_elevation_m, materials)
+            if water_cfg:
+                # Lake, river and sea beds, and the water surface (demtiles/water.py); fords stay.
+                keep = work.load(rx, ry, "locked") > 0.5 if roads_cfg else None
+                surface = water_step(cur, materials[0], missing, keep, landcover.materials, frame.resolution, cfg.sea_level_m, cfg.fallback_elevation_m, water_cfg)
+                water = surface_pyramid(surface, frame.levels)
+                del surface, keep
+        pyramid = build_pyramid(cur.astype(np.float32), frame.levels)
+        tiles, nbytes = write_root_tiles(frame, rx, ry, pyramid, masks, pad, out_dir, scale, offset, cfg.fallback_elevation_m, materials, water)
         if not tiles:
             print(f"  root {rx},{ry}: open sea, no tiles")
             continue
@@ -310,7 +321,8 @@ def main() -> None:
     roads_info = roads_manifest(roads_cfg, fetched_on(roads_cfg, cache), streets_cfg, streets_cfg.downloaded if streets_cfg else "") if roads_cfg else None
     if roads_info and bridges_cfg and spans:
         roads_info["bridges"] = bridges_manifest(bridges_cfg, len(spans))
-    manifest = write_manifest(cfg, frame, bounds, (scale, offset), (elev_lo, elev_hi), root_entries, spawn, out_dir, landcover, roads_info)
+    manifest = write_manifest(cfg, frame, bounds, (scale, offset), (elev_lo, elev_hi), root_entries, spawn, out_dir, landcover, roads_info,
+                              water_manifest(water_cfg) if water_cfg else None)
     verify_tiles(out_dir, manifest)
     if not args.keep_work:
         shutil.rmtree(work.folder, ignore_errors=True)

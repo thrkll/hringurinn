@@ -18,8 +18,8 @@
   streaming.
 - **No floating origin yet.** It is not needed within 20 km. The architecture is ready for it (see
   [architecture.md](architecture.md#coordinate-systems)).
-- **Lakes** are drawn as water-coloured flat ground at their DEM surface height. Only the sea gets a
-  water surface.
+- **Water beds are estimated** from the distance to the shore (at most 4 m deep; the sea shelf
+  falls to −20 m). No waterfalls or rapids: rivers are a sloping surface with flowing ripples.
 - **No tunnels.** Bridges are drawn and solid, but tunnels (Hvalfjarðargöng is outside the
   current regions) are not handled yet. Bridge structures are generic by type: no individual
   models, and no footbridges.
@@ -32,8 +32,8 @@
   - Bends tighter than half the road width get a small gap on their inside.
 - **Simple vehicle.** There is one arcade car with no damage, sound or gears. The chassis can still
   catch on very steep, rough slopes; press F to right it.
-- **Nodata.** Large nodata areas (the sea) are filled with a flat −20 m surface until bathymetry is
-  added.
+- **Nodata.** Large nodata areas (the sea) are filled with a shelf down to −20 m until bathymetry
+  is added.
 - **Headless test runs** report vsync-capped FPS, so judge headroom from the CPU and GPU ms
   figures.
 
@@ -50,7 +50,7 @@ cover and roads, following [research/land-cover-roads-and-look.md](research/land
 - [x] Roads from Vegagerðin (public roads and the register of roads in nature): corridors
       flattened into the DEM, ribbon meshes with procedural markings, surface-dependent grip.
 - [x] OpenStreetMap town streets as a supplement (ODbL accepted), with the capital area.
-- [ ] Lakes and rivers as water surfaces, from the habitat classes.
+- [x] Lakes, rivers and the sea as water surfaces over carved beds, from the habitat classes.
 
 The look beyond the slice (night lights, facades, road wear and furniture, bridges, sky and life,
 within a measured GPU budget) is planned in [research/look-and-atmosphere.md](research/look-and-atmosphere.md).
@@ -70,8 +70,8 @@ After the slice (a detailed, researched plan with milestones and open questions 
    manifest per root tile and lazy loading of root manifests. Then add a floating origin
    (re-centre every few km).
 4. **Bathymetry.** Merge a seabed DEM (for example EMODnet or Icelandic survey data) with ÍslandsDEM
-   in the pipeline. The tile format and renderer already accept negative elevations. Then add
-   underwater colouring and a water surface with depth-based tinting.
+   in the pipeline, in place of the estimated beds and shelf. The tile format, the water surfaces
+   and the underwater tint already handle any depth.
 5. **Exploration features.** Place names (Náttúrufræðistofnun publishes open place-name data), a
    minimap, a compass, and teleporting by clicking on a map.
 6. **Higher resolution near the player.** The 2 m ÍslandsDEM as an extra pyramid level, loaded only

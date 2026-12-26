@@ -203,8 +203,8 @@ regions have several root tiles, which the game handles as a quadtree forest.
    application control policy blocks it, a NumPy fallback does the same search: the inverse-distance-squared
    mean of the nearest valid sample in each quadrant; the build prints a note). Anything larger (open sea in ÍslandsDEM) is set to
    `fallback_elevation_m`, which is −20 m by default: below the sea plane at 0 m, and deep enough
-   to avoid depth-buffer fighting with the water at long distances. Each tile records its
-   filled fraction in the manifest.
+   to avoid depth-buffer fighting with the water at long distances (the water step below gives
+   it a sloping shelf). Each tile records its filled fraction in the manifest.
 4. **Roads** (if configured). The lines are fetched for the region, classified by the rules,
    reprojected, joined where two sections of one class and name meet end to end, and simplified
    (0.3 m). With bridges configured, the spans are found and their deck profiles taken from
@@ -265,6 +265,23 @@ regions have several root tiles, which the game handles as a quadtree forest.
    (`gravel`), except for water, sea and urban areas, so main roads get gravel verges.
 
    Every pyramid level is built from the rebuilt grid.
+
+   **4b. Water** (`demtiles/water.py`, settings in `pipeline/water/water.json`, after the land
+   cover is known and before the pyramid). ÍslandsDEM gives lake and river surfaces, not beds,
+   and the sea has no data. The sea is the low (≤ sea level + `sea_margin_m`) area that is missing
+   or has a sea material; inland water is the rest of the `water` material. The inland surface
+   is the DEM smoothed over 5×5 cells within the water (at least `min_above_sea_m` above the sea),
+   and the bed goes down by `shore_slope` (6 cm) per metre from the shore, at most `max_depth_m`
+   (4 m), except in road corridors (fords; not under bridge decks). Missing sea
+   gets a shelf falling `sea_slope` (5 cm) per metre from the coast to the fallback depth. The
+   sea surface is sea level; one ring of cells beyond the shore takes the neighbours' surface, so
+   the water mesh meets the bank. The surface is filtered down the pyramid with a masked tent.
+   The beds are estimates (Þingvallavatn is 114 m deep, not 4 m), until real bathymetry exists.
+
+   Regions built before format 4 can be reworked without rasterio or pyproj:
+   `python pipeline/rework_water.py pipeline/regions/<region>.json --source <copy of the v3 tiles>`
+   stitches the level-0 heights back together, finds the road corridors from the road files, runs
+   the water step and rewrites the pyramid, keeping each level's land cover.
 5. **LOD pyramid.** Each level is the previous one filtered with a separable [1 2 1]/4 tent
    filter and decimated by two. Level-L samples sit exactly on base-lattice points, so tile
    corners line up across levels.
@@ -302,12 +319,14 @@ Tile files are `<level>/<x>_<y>.bin`. Here x counts tiles eastwards and y southw
 region's north-west corner. A tile covers `n = tile_cells + 3` samples per edge (131 by default:
 the tile samples plus a one-sample apron on every side), row-major from north to south.
 
-**Tile file, format version 3 (unchanged binary layout):** a gzip stream (decoded in the browser with
+**Tile file, format version 4:** a gzip stream (decoded in the browser with
 `DecompressionStream`; served as plain binary, so no server configuration is needed) containing:
 
 1. `n²` bytes: the low bytes of the predicted heights;
 2. `n²` bytes: their high bytes;
-3. `n²` bytes: material ids, only if `tiling.layers` includes `"material"`.
+3. `n²` bytes: material ids, only if `tiling.layers` includes `"material"`;
+4. `2n²` bytes: the water surface, low then high byte planes in the height encoding, not
+   predicted; 65535 where there is no water. Only if `tiling.layers` includes `"water"`.
 
 The heights are `uint16` values passed through a 2D predictor before splitting into byte planes:
 each value is stored as `value − (left + up − upleft)` modulo 2^16 (row 0 uses its left
@@ -344,7 +363,7 @@ whole in every root tile its bounding box (± 5 m) touches. Parsing: `parseRailF
 
 | Field | Meaning |
 | --- | --- |
-| `format`, `version` | `"hringurinn-terrain"`, `3` |
+| `format`, `version` | `"hringurinn-terrain"`, `4` (the game also reads 3, without water) |
 | `name`, `title` | Region identifiers |
 | `crs.code`, `crs.proj4` | Projected CRS (EPSG code and PROJ string, used by proj4 in the browser) |
 | `source.*` | Dataset, attribution, licence, URL, file |
@@ -352,7 +371,7 @@ whole in every root tile its bounding box (± 5 m) touches. Parsing: `parseRailF
 | `grid.resolution`, `cellsX/Y` | Base spacing (m) and region size in cells |
 | `grid.bounds`, `boundsLonLat` | Projected and geographic extent |
 | `tiling.tileCells`, `apron`, `levels`, `rootTilesX/Y`, `path` | Tile layout and URL template |
-| `tiling.layers` | `["height"]` or `["height", "material"]` |
+| `tiling.layers` | `"height"`, then optionally `"material"` and `"water"` |
 | `encoding.scale`, `offset`, `noData` | `uint16` → metres |
 | `encoding.compression`, `predictor` | `"gzip"`, `"2d"` |
 | `landcover` | `null`, or the land-cover dataset, attribution, licence and `materials` (names indexed by material id) |
@@ -361,6 +380,7 @@ whole in every root tile its bounding box (± 5 m) touches. Parsing: `parseRailF
 | `rails` | absent, or the guard-rail dataset, attribution, licence, `downloaded`, `path`, `kinds`, `roots` (`[x, y, count]`) and `count` |
 | `elevation.min/max` | Range over all levels |
 | `seaLevel`, `fallbackElevation` | Sea plane height and the value used for missing data |
+| `water` | absent, or how the beds were estimated: `beds` note, `shoreSlope`, `maxDepth`, `seaSlope` |
 | `spawn.x/y/elevation/headingDeg` | Spawn point in projected coordinates |
 | `roots` | `[x, y, minHeight, maxHeight, filledFraction, roads]` per available root. The last field indicates a road file. |
 | `tiling.rootPath` | Template for fetching each root index on demand |

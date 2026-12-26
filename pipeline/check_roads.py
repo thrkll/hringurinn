@@ -25,7 +25,7 @@ for rx, ry, _, _, _, has_roads in m['roots']:
     root = json.loads(Path(R, root_path).read_bytes())
     for x, y, *_ in root['tiles'].get('0', []):
         tile_path = m['tiling']['path'].format(z=0, x=x, y=y)
-        q, _ = decode_tile(Path(R, tile_path).read_bytes(), T + 3)
+        q, _, _ = decode_tile(Path(R, tile_path).read_bytes(), T + 3)
         H[y*T:(y+1)*T+1, x*T:(x+1)*T+1] = q[1:-1, 1:-1] * e['scale'] + e['offset']
     road_path = m['roads']['path'].format(x=rx, y=ry)
     with gzip.open(Path(R, road_path)) as f:

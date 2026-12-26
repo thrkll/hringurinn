@@ -3,7 +3,7 @@
  * Tile worker: fetches, decompresses and decodes tiles and builds mesh arrays off the main
  * thread. Results are returned as transferable typed arrays (no copying).
  */
-import { buildTileMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays } from './heightGrid.ts';
+import { buildTileMesh, buildWaterMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays, type WaterMeshArrays, type WaterMeshParams } from './heightGrid.ts';
 import { buildRoadMesh, dropInside, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshOut, type RoadMeshParams } from './roads.ts';
 import { BridgeIndex, emitBridges, type BridgeParams } from './bridges.ts';
 import { finishArrays, furnitureInto, parseRailFile, placeRails, RoadIndex, type FurnitureArrays, type PlaceRailOptions, type FurnitureParams, type RailFile } from './furniture.ts';
@@ -17,11 +17,13 @@ export interface TileWorkerRequest {
   /** ... use these already decoded layers (copies; they are transferred back). */
   heights?: Float32Array;
   materials?: Uint8Array | null;
+  water?: Float32Array | null;
   /** Samples per tile edge, including the apron. */
   samples: number;
   decode: DecodeParams;
-  /** Build mesh arrays as well (null = data only). */
+  /** Build mesh arrays as well (null = data only), and the water surface's where there is water. */
   mesh: MeshParams | null;
+  waterMesh?: WaterMeshParams | null;
   /** Also build the road ribbons on this tile from this road file (with a mesh only). */
   roads?: { url: string; params: RoadMeshParams } | null;
   /** Also build edge posts and guard rails (with roads only); rails from this file, if any. */
@@ -32,7 +34,9 @@ export interface TileWorkerResponse {
   id: number;
   heights?: Float32Array;
   materials?: Uint8Array | null;
+  water?: Float32Array | null;
   mesh?: TileMeshArrays | null;
+  waterMesh?: WaterMeshArrays | null;
   roads?: RoadMeshArrays | null;
   furniture?: FurnitureArrays | null;
   /** Bytes downloaded (0 when the data was supplied). */
@@ -146,13 +150,15 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
   try {
     let heights = req.heights;
     let materials = req.materials ?? null;
+    let water = req.water ?? null;
     let bytes = 0;
     if (!heights) {
       const tile = await readTile(req.url!);
       bytes = tile.bytes;
-      ({ heights, materials } = decodeTile(tile.data, req.samples, req.decode));
+      ({ heights, materials, water } = decodeTile(tile.data, req.samples, req.decode));
     }
-    const mesh = req.mesh ? buildTileMesh(heights, materials, req.mesh) : null;
+    const mesh = req.mesh ? buildTileMesh(heights, materials, req.mesh, water) : null;
+    const waterMesh = mesh && water && req.waterMesh ? buildWaterMesh(heights, water, req.waterMesh) : null;
     let roads: RoadMeshArrays | null = null;
     let furniture: FurnitureArrays | null = null;
     if (mesh && req.roads) {
@@ -188,10 +194,12 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     }
     const transfer: Transferable[] = [heights.buffer];
     if (materials) transfer.push(materials.buffer);
+    if (water) transfer.push(water.buffer);
+    if (waterMesh) transfer.push(waterMesh.positions.buffer, waterMesh.flow.buffer, waterMesh.indices.buffer);
     if (mesh) transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colours.buffer, mesh.detail.buffer);
     if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.join.buffer, roads.indices.buffer);
     if (furniture) transfer.push(furniture.positions.buffer, furniture.normals.buffer, furniture.colours.buffer, furniture.glow.buffer, furniture.indices.buffer);
-    const msg: TileWorkerResponse = { id: req.id, heights, materials, mesh, roads, furniture, bytes };
+    const msg: TileWorkerResponse = { id: req.id, heights, materials, water, mesh, waterMesh, roads, furniture, bytes };
     scope.postMessage(msg, transfer);
   } catch (err) {
     const msg: TileWorkerResponse = { id: req.id, error: err instanceof Error ? err.message : String(err) };

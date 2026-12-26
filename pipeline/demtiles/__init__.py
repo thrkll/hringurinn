@@ -4,4 +4,4 @@ The output format is documented in docs/terrain-pipeline.md and consumed by src/
 """
 
 FORMAT_NAME = "hringurinn-terrain"
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4

@@ -46,6 +46,8 @@ class RegionConfig:
     """Town streets supplementing the roads (e.g. roads/osm-streets.json; see demtiles/roads.py)."""
     bridges: str | None = None
     """Bridge spans on the roads (e.g. bridges/vegagerdin.json; see demtiles/bridges.py)."""
+    water: str | None = None
+    """Lakes, rivers and the sea (e.g. water/water.json; see demtiles/water.py). Needs land cover."""
     flatten_roads: bool = True
     """Flatten road corridors into the elevation grid (see demtiles/roads.py)."""
     height_scales: list[float] = field(

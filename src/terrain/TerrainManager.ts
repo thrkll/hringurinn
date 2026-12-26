@@ -18,7 +18,7 @@
 import * as THREE from 'three';
 import { config } from '../config.ts';
 import type { GeoReference } from '../geo/GeoReference.ts';
-import { buildTileIndices, type MeshParams, type TileMeshArrays } from './heightGrid.ts';
+import { buildTileIndices, type MeshParams, type TileMeshArrays, type WaterMeshArrays } from './heightGrid.ts';
 import { HeightSampler } from './HeightSampler.ts';
 import type { RootManifest, TileIndex, TileInfo } from './manifest.ts';
 import type { RoadMeshArrays, RoadMeshParams } from './roads.ts';
@@ -29,11 +29,13 @@ import type { FurnitureRequest } from './tileWorker.ts';
 interface CachedTile {
   heights: Float32Array;
   materials: Uint8Array | null;
+  water: Float32Array | null;
   lastUsed: number;
 }
 
 interface TileMesh {
   mesh: THREE.Mesh;
+  water: THREE.Mesh | null;
   roads: THREE.Mesh | null;
   furniture: THREE.Mesh | null;
   gpuBytes: number;
@@ -63,6 +65,7 @@ export class TerrainManager {
   private readonly material: THREE.Material;
   private readonly roadMaterial: THREE.Material | null;
   private readonly furnitureMaterial: THREE.Material | null;
+  private readonly waterMaterial: THREE.Material | null;
   /** Furniture parameters shared by every tile (the per-tile fields are filled in per request). */
   private readonly furnitureBase: FurnitureParams | null;
   /** Bridge drawing parameters (null: the region has no bridges). */
@@ -75,7 +78,7 @@ export class TerrainManager {
   /** Material colours in the manifest's material order (see ColourParams.palette). */
   private readonly palette: number[];
   private readonly meshes = new Map<string, TileMesh>();
-  private readonly uploads: { info: TileInfo; arrays: TileMeshArrays; roads: RoadMeshArrays | null; furniture: FurnitureArrays | null }[] = [];
+  private readonly uploads: { info: TileInfo; arrays: TileMeshArrays; water: WaterMeshArrays | null; roads: RoadMeshArrays | null; furniture: FurnitureArrays | null }[] = [];
   private displayed = new Map<string, TileInfo>();
   private wantedMeshes = new Set<string>();
   private wantedJobs = new Set<string>();
@@ -91,11 +94,19 @@ export class TerrainManager {
   private readonly rootRequests = new Set<string>();
   renderDistance: number = config.render.renderDistance;
 
-  constructor(index: TileIndex, geo: GeoReference, material: THREE.Material, roadMaterial: THREE.Material | null = null, furnitureMaterial: THREE.Material | null = null) {
+  constructor(
+    index: TileIndex,
+    geo: GeoReference,
+    material: THREE.Material,
+    roadMaterial: THREE.Material | null = null,
+    furnitureMaterial: THREE.Material | null = null,
+    waterMaterial: THREE.Material | null = null,
+  ) {
     this.index = index;
     this.geo = geo;
     this.material = material;
     const m = index.manifest;
+    this.waterMaterial = m.tiling.layers.includes('water') ? waterMaterial : null;
     this.roadMaterial = m.roads ? roadMaterial : null;
     const r = config.roads;
     this.roadHalfWidths = (m.roads?.classes ?? []).map(
@@ -113,7 +124,7 @@ export class TerrainManager {
     });
     this.sharedIndex = new THREE.BufferAttribute(buildTileIndices(m.tiling.tileCells), 1);
     this.palette = buildPalette(m.landcover?.materials ?? []);
-    this.sampler = new HeightSampler(index, geo, (key) => this.heights(key));
+    this.sampler = new HeightSampler(index, geo, (key) => this.heights(key), (key) => this.cache.get(key)?.water ?? undefined);
     this.group.name = 'terrain';
     geo.onShift((dx, dz) => this.shift(dx, dz));
   }
@@ -134,6 +145,11 @@ export class TerrainManager {
     const c = this.cache.get(key);
     if (c) c.lastUsed = this.frame;
     return c?.heights;
+  }
+
+  /** Water surface heights of a tile (NaN: none), if cached and the region has a water layer. */
+  water(key: string): Float32Array | null | undefined {
+    return this.cache.get(key)?.water;
   }
 
   /** Land-cover material ids of a tile, if cached and the region has land cover. */
@@ -167,7 +183,7 @@ export class TerrainManager {
 
   stats(): TerrainStats {
     let cachedBytes = 0;
-    for (const c of this.cache.values()) cachedBytes += c.heights.byteLength + (c.materials?.byteLength ?? 0);
+    for (const c of this.cache.values()) cachedBytes += c.heights.byteLength + (c.materials?.byteLength ?? 0) + (c.water?.byteLength ?? 0);
     let gpuBytes = this.sharedIndex.array.byteLength; // road meshes are included in each tile's figure
     for (const m of this.meshes.values()) gpuBytes += m.gpuBytes;
     const perLevel = new Array(this.index.manifest.tiling.levels).fill(0);
@@ -386,7 +402,7 @@ export class TerrainManager {
       priority,
       url: info.url,
       mesh: null,
-      onDone: (res) => this.store(info, res.heights!, res.materials ?? null),
+      onDone: (res) => this.store(info, res.heights!, res.materials ?? null, res.water ?? null),
       onError: (msg) => this.fail(info.key, msg),
     });
   }
@@ -404,20 +420,24 @@ export class TerrainManager {
       url: cached ? undefined : info.url,
       heights: cached ? cached.heights.slice() : undefined,
       materials: cached?.materials ? cached.materials.slice() : undefined,
+      water: cached?.water ? cached.water.slice() : undefined,
       mesh: this.meshParams(info),
+      waterMesh: this.waterMaterial
+        ? { tileCells: this.index.manifest.tiling.tileCells, apron: this.index.manifest.tiling.apron, cellSize: info.cellSize, ...config.water.flow }
+        : null,
       roads: this.roadParams(info),
       furniture: this.furnitureRequest(info),
       onDone: (res) => {
-        if (!cached) this.store(info, res.heights!, res.materials ?? null);
-        if (res.mesh) this.uploads.push({ info, arrays: res.mesh, roads: res.roads ?? null, furniture: res.furniture ?? null });
+        if (!cached) this.store(info, res.heights!, res.materials ?? null, res.water ?? null);
+        if (res.mesh) this.uploads.push({ info, arrays: res.mesh, water: res.waterMesh ?? null, roads: res.roads ?? null, furniture: res.furniture ?? null });
       },
       onError: (msg) => this.fail(info.key, msg),
     });
   }
 
-  private store(info: TileInfo, heights: Float32Array, materials: Uint8Array | null): void {
+  private store(info: TileInfo, heights: Float32Array, materials: Uint8Array | null, water: Float32Array | null): void {
     this.failures.delete(info.key);
-    if (!this.cache.has(info.key)) this.cache.set(info.key, { heights, materials, lastUsed: this.frame });
+    if (!this.cache.has(info.key)) this.cache.set(info.key, { heights, materials, water, lastUsed: this.frame });
     this.dirty = true;
   }
 
@@ -448,15 +468,15 @@ export class TerrainManager {
   private uploadMeshes(): void {
     let budget = config.terrain.maxMeshUploadsPerFrame;
     while (budget > 0 && this.uploads.length > 0) {
-      const { info, arrays, roads, furniture } = this.uploads.shift()!;
+      const { info, arrays, water, roads, furniture } = this.uploads.shift()!;
       if (this.meshes.has(info.key) || !this.wantedMeshes.has(info.key)) continue;
-      this.meshes.set(info.key, this.createMesh(info, arrays, roads, furniture));
+      this.meshes.set(info.key, this.createMesh(info, arrays, water, roads, furniture));
       this.dirty = true;
       budget--;
     }
   }
 
-  private createMesh(info: TileInfo, a: TileMeshArrays, r: RoadMeshArrays | null, f: FurnitureArrays | null): TileMesh {
+  private createMesh(info: TileInfo, a: TileMeshArrays, w: WaterMeshArrays | null, r: RoadMeshArrays | null, f: FurnitureArrays | null): TileMesh {
     const geometry = new THREE.BufferGeometry();
     geometry.setIndex(this.sharedIndex);
     // The CPU copies are released once uploaded to the GPU.
@@ -477,6 +497,22 @@ export class TerrainManager {
     mesh.updateMatrix();
     mesh.userData.level = info.level;
     let gpuBytes = a.positions.byteLength + a.normals.byteLength + a.colours.byteLength + a.detail.byteLength;
+
+    let water: THREE.Mesh | null = null;
+    if (w && this.waterMaterial) {
+      const g = new THREE.BufferGeometry();
+      g.setIndex(new THREE.BufferAttribute(w.indices, 1).onUpload(release));
+      g.setAttribute('position', new THREE.BufferAttribute(w.positions, 3).onUpload(release));
+      g.setAttribute('flow', new THREE.BufferAttribute(w.flow, 3).onUpload(release));
+      g.boundingBox = geometry.boundingBox;
+      g.boundingSphere = geometry.boundingSphere;
+      water = new THREE.Mesh(g, this.waterMaterial);
+      water.name = `water ${info.key}`;
+      water.matrixAutoUpdate = false; // identity: same frame as the tile mesh
+      water.renderOrder = 2; // transparent: after the terrain, roads and the sea plane's stencil test
+      mesh.add(water);
+      gpuBytes += w.positions.byteLength + w.flow.byteLength + w.indices.byteLength;
+    }
 
     let roads: THREE.Mesh | null = null;
     if (r && this.roadMaterial) {
@@ -515,13 +551,14 @@ export class TerrainManager {
       mesh.add(furniture);
       gpuBytes += f.positions.byteLength + f.normals.byteLength + f.colours.byteLength + f.glow.byteLength + f.indices.byteLength;
     }
-    return { mesh, roads, furniture, gpuBytes };
+    return { mesh, water, roads, furniture, gpuBytes };
   }
 
   private disposeMesh(key: string, tm: TileMesh): void {
     // Detach the shared index first: disposing a geometry would otherwise free it on the GPU.
     tm.mesh.geometry.setIndex(null);
     tm.mesh.geometry.dispose();
+    tm.water?.geometry.dispose();
     tm.roads?.geometry.dispose();
     tm.furniture?.geometry.dispose();
     this.meshes.delete(key);

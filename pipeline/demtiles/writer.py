@@ -8,16 +8,19 @@ import math
 import shutil
 from pathlib import Path
 
+from typing import TYPE_CHECKING
+
 import numpy as np
-from pyproj import Transformer
 
 from . import FORMAT_NAME, FORMAT_VERSION
-from .config import RegionConfig
-from .grid import RegionGrid
-from .landcover import LandcoverConfig
+
+if TYPE_CHECKING:  # not imported at run time: the tile code needs neither pyproj nor rasterio
+    from .config import RegionConfig
+    from .grid import RegionGrid
+    from .landcover import LandcoverConfig
 
 APRON = 1  # extra sample ring around each tile, used for seamless normals
-NODATA_CODE = 65535  # reserved; the current pipeline always fills, so it is never written
+NODATA_CODE = 65535  # heights: reserved (the pipeline always fills); water layer: no water
 TILE_PATH = "{z}/{x}_{y}.bin"
 
 
@@ -32,8 +35,10 @@ def choose_encoding(levels: list[np.ndarray], scales: list[float]) -> tuple[floa
 
 
 def encode(a: np.ndarray, scale: float, offset: float) -> np.ndarray:
-    q = np.rint((a.astype(np.float64) - offset) / scale)
-    return np.clip(q, 0, NODATA_CODE - 1).astype("<u2")
+    """Heights to codes; NaN (no water, in the water layer) to NODATA_CODE."""
+    a = a.astype(np.float64)
+    q = np.clip(np.rint((np.nan_to_num(a) - offset) / scale), 0, NODATA_CODE - 1)
+    return np.where(np.isnan(a), NODATA_CODE, q).astype("<u2")
 
 
 def predict(q: np.ndarray) -> np.ndarray:
@@ -61,23 +66,33 @@ def unpredict(d: np.ndarray) -> np.ndarray:
     return out.astype(np.uint16)
 
 
-def encode_tile(q: np.ndarray, materials: np.ndarray | None) -> bytes:
-    """Tile file (format v2): gzip of [low bytes][high bytes] of the predicted heights, then the
-    material ids (one byte per sample) if the region has land cover."""
+def encode_tile(q: np.ndarray, materials: np.ndarray | None, water: np.ndarray | None = None) -> bytes:
+    """Tile file (format v4): gzip of [low bytes][high bytes] of the predicted heights, then the
+    material ids (one byte per sample) if the region has land cover, then [low bytes][high bytes]
+    of the water surface codes (not predicted; NODATA_CODE where there is no water) if it has a
+    water layer (which needs the land cover)."""
     d = predict(q)
     parts = [(d & 0xFF).astype(np.uint8).tobytes(), (d >> 8).astype(np.uint8).tobytes()]
     if materials is not None:
         parts.append(materials.astype(np.uint8).tobytes())
+        if water is not None:
+            w = water.astype(np.uint16)
+            parts += [(w & 0xFF).astype(np.uint8).tobytes(), (w >> 8).astype(np.uint8).tobytes()]
     return gzip.compress(b"".join(parts), compresslevel=9, mtime=0)
 
 
-def decode_tile(data: bytes, n: int) -> tuple[np.ndarray, np.ndarray | None]:
+def decode_tile(data: bytes, n: int) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+    """Height codes, material ids (or None) and water surface codes (or None) of a tile file."""
     raw = gzip.decompress(data)
     planes = np.frombuffer(raw, dtype=np.uint8)
-    lo, hi = planes[: n * n], planes[n * n : 2 * n * n]
+    c = n * n
+    lo, hi = planes[:c], planes[c : 2 * c]
     q = unpredict((lo.astype(np.uint16) | (hi.astype(np.uint16) << 8)).reshape(n, n))
-    mats = planes[2 * n * n : 3 * n * n].reshape(n, n) if len(planes) >= 3 * n * n else None
-    return q, mats
+    mats = planes[2 * c : 3 * c].reshape(n, n) if len(planes) >= 3 * c else None
+    water = None
+    if len(planes) >= 5 * c:
+        water = (planes[3 * c : 4 * c].astype(np.uint16) | (planes[4 * c : 5 * c].astype(np.uint16) << 8)).reshape(n, n)
+    return q, mats, water
 
 
 def tile_window(level_pad: int, tx: int, ty: int, tile_cells: int) -> tuple[slice, slice]:
@@ -111,8 +126,10 @@ def write_root_tiles(
     offset: float,
     fallback: float,
     materials: list[np.ndarray] | None = None,
+    water: list[np.ndarray] | None = None,
 ) -> tuple[dict[str, list[list[float]]], int]:
-    """Write every tile of root tile (rx, ry) at every level from its padded window arrays.
+    """Write every tile of root tile (rx, ry) at every level from its padded window arrays
+    (heights, materials and the water surface, NaN where there is none).
 
     Tiles that are entirely filled with the fallback elevation (open sea), apron included, are not
     written: the game treats a missing tile as sea. Returns ({level: entries}, bytes written).
@@ -138,7 +155,11 @@ def write_root_tiles(
                 filled_frac = float(mask[APRON:-APRON, APRON:-APRON].mean())
                 path = out_dir / TILE_PATH.format(z=level, x=tx, y=ty)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                data = encode_tile(q, materials[level][rows, cols] if materials is not None else None)
+                data = encode_tile(
+                    q,
+                    materials[level][rows, cols] if materials is not None else None,
+                    encode(water[level][rows, cols], scale, offset) if water is not None else None,
+                )
                 path.write_bytes(data)
                 total_bytes += len(data)
                 entries.append([tx, ty, round(float(core.min()), 2), round(float(core.max()), 2), round(filled_frac, 3)])
@@ -164,8 +185,11 @@ def write_manifest(
     out_dir: Path,
     landcover: LandcoverConfig | None = None,
     roads: dict | None = None,
+    water: dict | None = None,
 ) -> dict:
     """The world index: grid, encoding, attributions and the list of root tiles (see the docs)."""
+    from pyproj import Transformer
+
     to_geo = Transformer.from_crs(frame.crs, "EPSG:4326", always_xy=True)
     min_x, min_y, max_x, max_y = bounds
     edge = np.linspace(0, 1, 9)
@@ -210,7 +234,7 @@ def write_manifest(
             "path": TILE_PATH,
             "rootPath": ROOT_PATH,
             "sampleOrder": "row-major, north to south, west to east",
-            "layers": ["height", "material"] if landcover else ["height"],
+            "layers": (["height", "material"] if landcover else ["height"]) + (["water"] if landcover and water else []),
         },
         "encoding": {
             "type": "uint16",
@@ -235,6 +259,7 @@ def write_manifest(
             "materials": landcover.materials,
         },
         "roads": roads,
+        "water": water if landcover else None,
         "spawn": spawn,
         "rootColumns": ["x", "y", "minHeight", "maxHeight", "filledFraction", "roads"],
         "roots": roots,
@@ -249,6 +274,7 @@ def verify_tiles(out_dir: Path, manifest: dict) -> None:
     T = manifest["tiling"]["tileCells"]
     n = T + 1 + 2 * APRON
     want_materials = "material" in manifest["tiling"]["layers"]
+    want_water = "water" in manifest["tiling"]["layers"]
     per_level: dict[str, list] = {}
     for r in manifest["roots"]:
         root = json.loads((out_dir / ROOT_PATH.format(x=r[0], y=r[1])).read_text(encoding="utf-8"))
@@ -260,10 +286,10 @@ def verify_tiles(out_dir: Path, manifest: dict) -> None:
         edges = {}
         for e in entries:
             x, y = e[0], e[1]
-            q, mats = decode_tile((out_dir / TILE_PATH.format(z=level, x=x, y=y)).read_bytes(), n)
-            if want_materials != (mats is not None):
-                raise RuntimeError(f"Tile {level}/{x}_{y}: material layer does not match the manifest")
-            layers = [q] if mats is None else [q, mats]
+            q, mats, water = decode_tile((out_dir / TILE_PATH.format(z=level, x=x, y=y)).read_bytes(), n)
+            if want_materials != (mats is not None) or want_water != (water is not None):
+                raise RuntimeError(f"Tile {level}/{x}_{y}: layers do not match the manifest")
+            layers = [a for a in (q, mats, water) if a is not None]
             # west: cols 0..2, east: cols -3.., north: rows 0..2, south: rows -3..
             edges[x, y] = [(a[:, :3].copy(), a[:, -3:].copy(), a[:3, :].copy(), a[-3:, :].copy()) for a in layers]
         for (x, y), layers_a in edges.items():
@@ -283,4 +309,5 @@ def verify_tiles(out_dir: Path, manifest: dict) -> None:
                     checked += 1
     if errors:
         raise RuntimeError(f"Tile boundary verification failed ({errors} mismatching edges)")
-    print(f"  verified: {checked} shared tile edges are identical (heights" + (" and materials)" if want_materials else ")"))
+    kinds = "heights" + (", materials" if want_materials else "") + (", water" if want_water else "")
+    print(f"  verified: {checked} shared tile edges are identical ({kinds})")

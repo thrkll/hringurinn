@@ -1,14 +1,16 @@
 /**
- * Renderer, scene, lights, atmosphere (haze and sky) and sea plane. Deliberately simple: no
- * shadows, no post-processing passes, one shared Lambert material for all terrain
- * (TerrainMaterial.ts). Tone mapping is a renderer setting applied inside the material shaders,
- * so it costs no extra pass.
+ * Renderer, scene, lights, atmosphere (haze and sky), water materials and the sea plane.
+ * Deliberately simple: no shadows, no post-processing passes, one shared Lambert material for all
+ * terrain (TerrainMaterial.ts). Tone mapping is a renderer setting applied inside the material
+ * shaders, so it costs no extra pass. The stencil buffer keeps the sea plane out from under the
+ * tiles' own water (WaterMaterial.ts).
  */
 import * as THREE from 'three';
 import { config } from '../config.ts';
 import { GpuTimer } from '../perf/PerfMonitor.ts';
 import { Atmosphere } from './Atmosphere.ts';
 import { createTerrainMaterial } from './TerrainMaterial.ts';
+import { createWaterMaterials, type WaterMaterials } from './WaterMaterial.ts';
 
 const TONE_MAPPING = {
   none: THREE.NoToneMapping,
@@ -23,7 +25,10 @@ export class Environment {
   readonly camera: THREE.PerspectiveCamera;
   readonly terrainMaterial: THREE.MeshLambertMaterial;
   readonly atmosphere = new Atmosphere();
-  private water: THREE.Mesh | null = null;
+  /** Water surfaces: the tiles' lakes, rivers and coastal sea, and the sea plane. */
+  readonly water: WaterMaterials;
+  private seaPlane: THREE.Mesh | null = null;
+  private readonly start = performance.now();
   readonly gpuTimer: GpuTimer;
 
   readonly sun: THREE.DirectionalLight;
@@ -31,7 +36,7 @@ export class Environment {
 
   constructor(canvas: HTMLCanvasElement) {
     const r = config.render;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: r.antialias, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: r.antialias, stencil: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, r.maxPixelRatio));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.toneMapping = TONE_MAPPING[r.toneMapping];
@@ -49,22 +54,29 @@ export class Environment {
     this.scene.add(this.hemi);
 
     this.terrainMaterial = createTerrainMaterial(this.atmosphere, this.renderer);
+    this.water = createWaterMaterials(this.atmosphere);
     this.scene.add(this.atmosphere.sky);
 
     this.gpuTimer = new GpuTimer(this.renderer);
     window.addEventListener('resize', () => this.resize());
   }
 
-  /** Adds a flat sea surface at `level` (only useful where terrain lies below sea level). */
+  /**
+   * Adds a flat sea surface at `level` (only useful where terrain lies below sea level). Within
+   * the tiles their own water covers the sea; this plane shows where there is no tile (open sea).
+   */
   addWater(level: number): void {
     const size = config.render.renderDistance * 2.5;
     const geometry = new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2);
-    const material = new THREE.MeshLambertMaterial({ color: config.render.waterColor });
-    this.atmosphere.applyTo(material);
-    this.water = new THREE.Mesh(geometry, material);
-    this.water.position.y = level;
-    this.water.name = 'water';
-    this.scene.add(this.water);
+    // Deep and still: depth, flow x, flow z per vertex, as on the tiles.
+    const flow = new Float32Array(geometry.attributes.position.count * 3);
+    for (let k = 0; k < flow.length; k += 3) flow[k] = 100;
+    geometry.setAttribute('flow', new THREE.BufferAttribute(flow, 3));
+    this.seaPlane = new THREE.Mesh(geometry, this.water.sea);
+    this.seaPlane.position.y = level;
+    this.seaPlane.name = 'sea';
+    this.seaPlane.renderOrder = 3; // after the tiles' water, which marks the stencil
+    this.scene.add(this.seaPlane);
   }
 
   setRenderDistance(distance: number): void {
@@ -72,14 +84,15 @@ export class Environment {
     this.camera.far = distance * 1.2;
     this.camera.updateProjectionMatrix();
     // The sea plane was sized for the view distance at start (see addWater).
-    if (this.water) this.water.scale.setScalar((distance * 2.5) / (this.water.geometry as THREE.PlaneGeometry).parameters.width);
+    if (this.seaPlane) this.seaPlane.scale.setScalar((distance * 2.5) / (this.seaPlane.geometry as THREE.PlaneGeometry).parameters.width);
   }
 
   render(): void {
     // Sky dome and sea plane follow the camera horizontally.
     const p = this.camera.position;
     this.atmosphere.sky.position.copy(p);
-    if (this.water) this.water.position.set(Math.round(p.x / 100) * 100, this.water.position.y, Math.round(p.z / 100) * 100);
+    if (this.seaPlane) this.seaPlane.position.set(Math.round(p.x / 100) * 100, this.seaPlane.position.y, Math.round(p.z / 100) * 100);
+    this.water.setTime((performance.now() - this.start) / 1000);
     this.gpuTimer.begin();
     this.renderer.render(this.scene, this.camera);
     this.gpuTimer.end();

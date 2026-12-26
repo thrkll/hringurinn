@@ -187,7 +187,8 @@ export class App {
     this.geo = new GeoReference(m, saved ? { x: saved.x, y: saved.y } : undefined);
     const roadMaterial = m.roads ? createRoadMaterial(this.env.atmosphere, m.roads.classes, this.env.terrainMaterial.userData.detail) : null;
     const furnitureMaterial = m.roads ? createFurnitureMaterial(this.env.atmosphere) : null;
-    this.terrain = new TerrainManager(index, this.geo, this.env.terrainMaterial, roadMaterial, furnitureMaterial);
+    this.terrain = new TerrainManager(index, this.geo, this.env.terrainMaterial, roadMaterial, furnitureMaterial, config.water.draw ? this.env.water.tiles : null);
+    this.warmMaterials.push(this.env.water.tiles, this.env.water.sea);
     if (roadMaterial) this.warmMaterials.push(roadMaterial);
     if (furnitureMaterial) this.warmMaterials.push(furnitureMaterial);
     this.env.scene.add(this.terrain.group);
@@ -223,7 +224,7 @@ export class App {
     this.minimap = new Minimap(m.landcover?.materials ?? [], (x, z) => this.surfaces.materialAt(x, z), (x, z) => this.terrain.sampler.heightAt(x, z), this.roads, this.places);
     this.minimap.setVisible(settings.values.showMap);
     this.minimap.onPick = (x, z) => this.jumpTo(x, z);
-    this.water = new WaterModel(this.surfaces, (x, z) => this.terrain.sampler.heightAt(x, z), m.seaLevel, m.landcover?.materials ?? []);
+    this.water = new WaterModel((x, z) => this.terrain.sampler.heightAt(x, z), (x, z) => this.terrain.sampler.waterAt(x, z), m.seaLevel);
     this.bounds = m.grid.bounds;
     this.buildings = new Buildings(index, this.geo, this.terrain.sampler, this.env.atmosphere);
     this.env.scene.add(this.buildings.group);
@@ -257,6 +258,7 @@ export class App {
     // Floating origin: everything the app keeps in scene coordinates moves with the origin (the
     // terrain and physics register their own listeners).
     setDetailOrigin(this.env.terrainMaterial, this.geo.originX, this.geo.originY);
+    this.env.water.setOrigin(this.geo.originX, this.geo.originY);
     this.geo.onShift((dx, dz) => {
       for (const v of [this.prevPos, this.currPos, this.vehiclePos, this.env.camera.position]) {
         v.x -= dx;
@@ -277,6 +279,7 @@ export class App {
         o.offsetZ += dz;
       }
       setDetailOrigin(this.env.terrainMaterial, this.geo.originX, this.geo.originY);
+      this.env.water.setOrigin(this.geo.originX, this.geo.originY);
     });
 
     // Overview position while the first tiles stream in.
