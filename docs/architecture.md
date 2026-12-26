@@ -503,7 +503,9 @@ stores the car's projected position and heading every 5 s when it is dry and int
     there) and at most `maxTrim`. The junction is one polygon (mouths joined by kerb lines;
     folded-over corner loops are cut off) drawn as a plain patch of the widest road's surface,
     clipped to the tile's height-grid triangles, with the corner's shoulder or sidewalk as a strip
-    along each kerb line. Ribbons stop at the mouths (`RoadLine.cuts`): a mouth is the ribbon's
+    along each kerb line. Between a divided road's carriageways both are cut to the same place and
+    the median ends in a rounded nose (half the median deep, at most 2 m); carriageways that touch
+    get no kerb between them. Ribbons stop at the mouths (`RoadLine.cuts`): a mouth is the ribbon's
     own cross-section there, and the ribbon keeps a vertex exactly at each cut end. Edge posts
     stay out of cut stretches. About 17,000 shapes in the sw region, built once per root file and
     worker (0.3 s for Reykjavík's 8,400 roads); clusters with tracks or that fail are left to the ribbons' junction zones below.

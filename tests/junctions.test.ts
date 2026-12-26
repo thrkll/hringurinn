@@ -186,3 +186,37 @@ test('two junctions close together along a road meet half way instead of one bei
   assert.ok(Math.abs(hi1 - 80) < 0.1 && Math.abs(lo2 - 80) < 0.1, 'they meet half way');
   for (const j of js) assert.ok(simple(j));
 });
+
+/** A divided road (carriageways of class `cc` at z = zn and zs, west to east) and a side road of
+ *  class `cs` from the far carriageway southwards across the near one: a T on a dual carriageway. */
+function dual(zn: number, zs: number, cc: number, cs: number) {
+  const rs = roads([cc, [[0, zn], [160, zn]]], [cc, [[0, zs], [160, zs]]], [cs, [[80, zn], [80, 150]]]);
+  const js = build(rs);
+  assert.equal(js.length, 1);
+  assert.ok(simple(js[0]), 'outline is simple');
+  // Both carriageways are cut to the same place on each side of the side road.
+  const [n, s] = [rs[0].cuts!, rs[1].cuts!];
+  assert.ok(Math.abs(n[0] - s[0]) < 0.2 && Math.abs(n[1] - s[1]) < 0.2, `cuts ${n.slice(0, 2).map((v) => v.toFixed(2))} and ${s.slice(0, 2).map((v) => v.toFixed(2))}`);
+  return { j: js[0], cut: n };
+}
+
+test('a divided road\'s median ends in a rounded nose, square across both carriageways', () => {
+  // Minor carriageways (edges 1.5 m from their centres) 6.5 m apart: a 3.5 m median.
+  const { j } = dual(70, 76.5, 1, 0);
+  const noses = j.kerbs.filter((k) => k.width !== undefined);
+  assert.equal(noses.length, 2, 'a nose on each side of the side road');
+  for (const k of noses) {
+    assert.ok(Math.abs(k.width! - 1.75) < 0.05, `kerb no wider than half the median: ${k.width}`);
+    for (let i = 0; i < k.xs.length; i++) assert.ok(k.zs[i] > 71.5 - 0.05 && k.zs[i] < 75 + 0.05, `nose point ${k.xs[i].toFixed(1)},${k.zs[i].toFixed(1)} in the median`);
+    // Rounded towards the junction, by half the median, from its ends to its tip.
+    const d = k.xs.map((x) => Math.abs(x - 80));
+    const depth = Math.max(d[0], d[d.length - 1]) - Math.min(...d);
+    assert.ok(Math.abs(depth - 1.75) < 0.1, `nose ${depth.toFixed(2)} m deep`);
+  }
+});
+
+test('no kerb across carriageways that touch, where a side road joins them', () => {
+  // Centres 6 m apart: the carriageways' edges meet.
+  const { j } = dual(74, 80, 0, 1);
+  for (const k of j.kerbs) for (let i = 0; i < k.zs.length; i++) assert.ok(k.zs[i] < 74 || k.zs[i] > 80, `kerb point ${k.xs[i].toFixed(1)},${k.zs[i].toFixed(1)} between the carriageways`);
+});
