@@ -220,3 +220,24 @@ test('no kerb across carriageways that touch, where a side road joins them', () 
   const { j } = dual(74, 80, 0, 1);
   for (const k of j.kerbs) for (let i = 0; i < k.zs.length; i++) assert.ok(k.zs[i] < 74 || k.zs[i] > 80, `kerb point ${k.xs[i].toFixed(1)},${k.zs[i].toFixed(1)} between the carriageways`);
 });
+
+test('a median\'s end is rounded where one carriageway is cut short, the other\'s edge running to it', () => {
+  // As above, but the near carriageway ends 7 m past the side road: the far one is cut further out.
+  const rs = roads([1, [[0, 70], [160, 70]]], [1, [[0, 76.5], [87, 76.5]]], [0, [[80, 70], [80, 150]]]);
+  const js = build(rs);
+  assert.equal(js.length, 1);
+  assert.ok(simple(js[0]), 'outline is simple');
+  const far = rs[0].cuts![1], near = rs[1].cuts![1];
+  assert.ok(far > near + 2, `cut ${far.toFixed(2)} beyond ${near.toFixed(2)}`);
+  const k = js[0].kerbs.find((q) => q.width !== undefined && q.xs[0] > 80)!;
+  assert.ok(k, 'a kerb round the median\'s east end');
+  // From the far carriageway's mouth along its edge, round the end, to the near one's mouth.
+  assert.ok(Math.abs(k.xs[0] - far) < 0.05 && Math.abs(k.zs[0] - 71.5) < 0.05, `starts at ${k.xs[0].toFixed(2)},${k.zs[0].toFixed(2)}`);
+  const n = k.xs.length - 1;
+  assert.ok(Math.abs(k.xs[n] - near) < 0.05 && Math.abs(k.zs[n] - 75) < 0.05, `ends at ${k.xs[n].toFixed(2)},${k.zs[n].toFixed(2)}`);
+  for (let i = 0; i <= n; i++) {
+    assert.ok(k.zs[i] > 71.5 - 0.05 && k.zs[i] < 75 + 0.05, `point ${k.xs[i].toFixed(1)},${k.zs[i].toFixed(1)} in the median`);
+    if (k.xs[i] > near + 0.05) assert.ok(Math.abs(k.zs[i] - 71.5) < 0.05, 'along the far carriageway\'s edge beyond the near cut');
+  }
+  assert.ok(Math.abs(Math.min(...k.xs) - (near - 1.75)) < 0.1, `rounded ${(near - Math.min(...k.xs)).toFixed(2)} m deep`);
+});

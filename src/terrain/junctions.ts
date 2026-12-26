@@ -12,15 +12,15 @@
  * never cross another road, and overlapping ribbons do not stack up in junctions.
  *
  * Cases: legs closer than `mergeAngle` (a merge, a split) meet at a sharp nose; two carriageways
- * side by side are cut to the same place, with the median's end rounded between them (no kerb if
- * they touch); gaps wider than `openAngle` get no fillet: a through road keeps its own edge on its
- * far side, the outside of a bend is rounded, anything else is a straight line. A leg is cut at
- * most half way to the next junction along its road, so neighbours meet there; junctions whose cuts
- * still overlap are merged into one. A mouth is the ribbon's own cross-section where it is cut (on
- * a road vertex if one is within a few centimetres), so ribbon and patch share their edge. Small
- * loops where a corner folds over (a leg bending into the junction or cut short) are cut off the
- * outline. A cluster with a skipped class (tracks), with fewer than two legs, or that loses a mouth
- * that way is left to the ribbons.
+ * side by side are cut to the same place, with the median's end rounded between them (where one is
+ * cut short, at its cut; no kerb if they touch); gaps wider than `openAngle` get no fillet: a
+ * through road keeps its own edge on its far side, the outside of a bend is rounded, anything else
+ * is a straight line. A leg is cut at most half way to the next junction along its road, so
+ * neighbours meet there; junctions whose cuts still overlap are merged into one. A mouth is the
+ * ribbon's own cross-section where it is cut (on a road vertex if one is within a few centimetres),
+ * so ribbon and patch share their edge. Small loops where a corner folds over (a leg bending into
+ * the junction or cut short) are cut off the outline. A cluster with a skipped class (tracks), with
+ * fewer than two legs, or that loses a mouth that way is left to the ribbons.
  *
  * Pure (no Three.js or DOM): the tile worker and the Node tests use it. Deterministic for a file.
  */
@@ -329,6 +329,7 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
   type Corner = { kind: 'fillet' | 'sharp' | 'road' | 'curve' | 'straight' | 'nose'; ta: number; tb: number; x: number; z: number; T: number };
   const corners: Corner[] = [];
   const need = new Float64Array(n);
+  const clear = new Float64Array(n); // where each leg's edges clear its neighbours', fillets left out
   for (let i = 0; i < n; i++) {
     const a = legs[i], b = legs[(i + 1) % n];
     let gap = b.angle - a.angle;
@@ -361,6 +362,8 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
       need[(i + 1) % n] = Math.max(need[(i + 1) % n], o.maxTrim);
       continue;
     }
+    clear[i] = Math.max(clear[i], ta);
+    clear[(i + 1) % n] = Math.max(clear[(i + 1) % n], tb);
     let T = 0;
     if (gap >= merge) {
       const [ax, az] = legDir(a, ta), [bx, bz] = legDir(b, tb);
@@ -373,7 +376,6 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
   }
   // Noses: both carriageways cut to where the further one clears the junction plus the nose's
   // depth (half the median, at most NOSE_DEPTH), so the median's end lies square across them.
-  const median = new Float64Array(n);
   for (let round = 0; round < 2; round++) {
     for (let i = 0; i < n; i++) {
       if (corners[i].kind !== 'nose') continue;
@@ -384,7 +386,6 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
         corners[i].kind = 'straight';
         continue;
       }
-      median[i] = w;
       corners[i].T = w >= MEDIAN_MIN ? Math.min(NOSE_DEPTH, w / 2) : 0;
       need[i] = need[i1] = tip + corners[i].T;
     }
@@ -442,8 +443,28 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
     // A leg cut short (the next junction is near) shortens the rounded corner on its side; a
     // corner beyond a mouth becomes a straight line.
     const Ta = Math.min(c.T, a.trim - c.ta), Tb = Math.min(c.T, b.trim - c.tb);
+    // (A few centimetres short is the cut snapped onto a road vertex.)
+    const filleted = (c.kind === 'fillet' || c.kind === 'sharp') && Ta > -0.1 && Tb > -0.1;
+    // A median between legs side by side (a nose, or a corner whose fillet lies beyond a mouth cut
+    // short): its end is rounded where the shorter leg is cut (or, if the median opens only beyond
+    // that, where it opens), each leg's edge running to it.
+    let tm = Math.min(a.trim, b.trim), wm = 0, depth = 0, rounded = false;
+    if (!filleted && (c.kind === 'nose' || c.kind === 'fillet' || c.kind === 'sharp')) {
+      const hi = Math.max(a.trim, b.trim);
+      for (wm = sideGap(a, tm, b, tm); wm < MEDIAN_MIN && tm < hi; ) {
+        tm = Math.min(hi, tm + 0.5);
+        wm = sideGap(a, tm, b, tm);
+      }
+      const [ax, az] = legDir(a, tm), [bx, bz] = legDir(b, tm);
+      if (ax * bx + az * bz > Math.cos(merge)) {
+        rounded = wm >= MEDIAN_MIN && wm <= NOSE_MEDIAN_MAX;
+        // In towards the junction, but not into the road crossing it nor where the median closes.
+        depth = Math.max(0, Math.min(NOSE_DEPTH, wm / 2, tm - Math.max(clear[i], clear[(i + 1) % n])));
+        while (depth > 0.05 && sideGap(a, tm - depth, b, tm - depth) < MEDIAN_MIN / 2) depth -= 0.25;
+      }
+    }
     let line = false; // the corner is a straight line from mouth to mouth
-    if ((c.kind === 'fillet' || c.kind === 'sharp') && Ta > -0.01 && Tb > -0.01) {
+    if (filleted) {
       along(a, a.trim, c.ta + Ta, -1, i);
       const pa = legPoint(a, c.ta + Ta, -1), pb = legPoint(b, c.tb + Tb, 1);
       add(pa, i);
@@ -465,14 +486,18 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
         const [x, z, tx, tz] = at(road, s);
         add([x + sigma * tz * a.h, z - sigma * tx * a.h], i);
       }
-    } else if (c.kind === 'nose' && Math.abs(a.trim - b.trim) < 0.2 && c.T > 0) {
-      // Round the median's end: from one carriageway's edge, in towards the junction by the
-      // nose's depth half way across, out to the other's.
-      for (let k = 1; k < ARC; k++) {
-        const u = k / ARC, t = Math.min(a.trim, b.trim) - c.T * Math.sin(Math.PI * u);
+    } else if (rounded) {
+      // Along one leg's edge to the median's end, round it (in towards the junction by the depth
+      // half way across), and along the other leg's edge to its mouth.
+      along(a, a.trim, tm, -1, i);
+      if (Math.abs(a.trim - tm) > 0.05) add(legPoint(a, tm, -1), i);
+      for (let k = 1; k < ARC && depth > 0.05; k++) {
+        const u = k / ARC, t = tm - depth * Math.sin(Math.PI * u);
         const pa = legPoint(a, t, -1), pb = legPoint(b, t, 1);
         add([pa[0] + (pb[0] - pa[0]) * u, pa[1] + (pb[1] - pa[1]) * u], i);
       }
+      if (Math.abs(b.trim - tm) > 0.05) add(legPoint(b, tm, 1), i);
+      along(b, tm, b.trim, 1, i);
     } else if (c.kind === 'curve') {
       const lb = mouthPoint(b, 1);
       for (let k = 1; k < ARC; k++) {
@@ -484,7 +509,7 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
     }
     // A median's nose gets a kerb no wider than half the median; a straight line between legs
     // side by side (carriageways that touch, overlap or split off one road) none.
-    if (c.kind === 'nose' && !line) kerbWidth[i] = median[i] / 2;
+    if (rounded) kerbWidth[i] = wm / 2;
     if (line && c.kind !== 'road') {
       const t = Math.max(a.trim, b.trim), [ax, az] = legDir(a, t), [bx, bz] = legDir(b, t);
       if (ax * bx + az * bz > 0 && sideGap(a, t, b, t) < MEDIAN_MIN) kerbCls[i] = -1;
