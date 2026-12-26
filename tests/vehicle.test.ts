@@ -135,3 +135,24 @@ test('in the air, steering turns the car a little about the vertical; on the gro
   assert.ok(right.air > 20 && right.air < 60, `right (D): ${right.air.toFixed(1)}°`);
   assert.ok(Math.abs(left.ground) < 1, `on the ground at rest: ${left.ground.toFixed(1)}°`);
 });
+
+test('on its roof, the arrow keys roll it (A/D) or tip it (W/S) back onto its wheels', () => {
+  const upAfter = (input: DriveInput) => {
+    const { world, car } = setup();
+    // Upside down: half a turn about the forward axis.
+    car.body.setRotation({ x: 0, y: 0, z: 1, w: 0 }, true);
+    run(world, car, idle, 2);
+    const lying = car.overturned;
+    run(world, car, input, 3);
+    run(world, car, idle, 2);
+    const q = car.body.rotation();
+    return { lying, up: 1 - 2 * (q.x * q.x + q.z * q.z) };
+  };
+  const still = upAfter(idle);
+  assert.ok(still.lying > 1, `counts as overturned (${still.lying.toFixed(2)} s)`);
+  assert.ok(still.up < -0.8, `stays on its roof without input (up.y=${still.up.toFixed(2)})`);
+  for (const [name, input] of [['left', { ...idle, steer: 1 }], ['right', { ...idle, steer: -1 }], ['forward', { ...idle, throttle: 1 }], ['back', { ...idle, brake: 1 }]] as const) {
+    const r = upAfter(input);
+    assert.ok(r.up > 0.9, `${name}: back on its wheels (up.y=${r.up.toFixed(2)})`);
+  }
+});

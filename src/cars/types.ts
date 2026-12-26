@@ -34,6 +34,10 @@ export interface CarSpec {
   clearanceMm: number;
   /** Wading depth (mm): water deeper than this stalls the car (task 8b). */
   wadingMm: number;
+  /** Height of a snorkel's air intake above the ground (mm), if the car has one (drawn up the
+   *  right A-pillar). The engine then never drowns in lakes and rivers, and in the sea only
+   *  above the intake. */
+  snorkelMm?: number;
   /** Tyre size as fitted to the model's generation. */
   tyres: string;
   approachDeg: number;

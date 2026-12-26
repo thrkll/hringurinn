@@ -108,6 +108,8 @@ export class VehiclePhysics {
     const hy = 0.7;
     this.mass = m;
     this.inertiaY = (m / 12) * (4 * hx * hx + 4 * hz * hz);
+    this.inertiaPitch = (m / 12) * (4 * hy * hy + 4 * hz * hz);
+    this.inertiaRoll = (m / 12) * (4 * hx * hx + 4 * hy * hy);
     collider.setMassProperties(m, { x: 0, y: centreOfMassY(car) - box.centreY, z: 0 }, {
       x: (m / 12) * (4 * hy * hy + 4 * hz * hz),
       y: (m / 12) * (4 * hx * hx + 4 * hz * hz),
@@ -222,8 +224,45 @@ export class VehiclePhysics {
 
   /** Seconds since a wheel last touched the ground. */
   airTime = 0;
+  /** Seconds the car has lain on its side or roof (slow, more than config.vehicle.flip.maxUp tilted); 0 otherwise. */
+  overturned = 0;
   private inertiaY = 1;
+  private inertiaPitch = 1;
+  private inertiaRoll = 1;
   private readonly torque = { x: 0, y: 0, z: 0 };
+
+  /**
+   * On its side or roof and nearly still: A/D roll the car about its own length and W/S tip it
+   * end over end (torque impulses, with damping of the rate in that direction), so it can be
+   * rolled back onto its wheels. Returns whether the car is overturned.
+   */
+  private flipControl(input: DriveInput, dt: number): boolean {
+    const f = config.vehicle.flip;
+    const q = this.body.rotation();
+    const upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+    const v = this.body.linvel();
+    if (upY > f.maxUp || v.x * v.x + v.y * v.y + v.z * v.z > f.maxSpeed * f.maxSpeed) {
+      this.overturned = 0;
+      return false;
+    }
+    this.overturned += dt;
+    const roll = input.steer;
+    const pitch = input.throttle - input.brake;
+    if (!roll && !pitch) return true;
+    const w = this.body.angvel();
+    // The body's forward (+z) and left (+x) axes in the world.
+    const fx = 2 * (q.x * q.z + q.w * q.y), fy = 2 * (q.y * q.z - q.w * q.x), fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+    const lx = 1 - 2 * (q.y * q.y + q.z * q.z), ly = 2 * (q.x * q.y + q.w * q.z), lz = 2 * (q.x * q.z - q.w * q.y);
+    // A positive turn about forward is clockwise seen from behind: left rolls it anticlockwise.
+    const r = roll ? (-roll * f.rollAccel - f.damping * (w.x * fx + w.y * fy + w.z * fz)) * this.inertiaRoll * dt : 0;
+    // A positive turn about left dips the nose: W tips it forwards.
+    const p = pitch ? (pitch * f.pitchAccel - f.damping * (w.x * lx + w.y * ly + w.z * lz)) * this.inertiaPitch * dt : 0;
+    this.torque.x = fx * r + lx * p;
+    this.torque.y = fy * r + ly * p;
+    this.torque.z = fz * r + lz * p;
+    this.body.applyTorqueImpulse(this.torque, true);
+    return true;
+  }
 
   /**
    * In the air: A/D turn the car about the vertical (a torque impulse), and a yaw-only damping
@@ -238,6 +277,7 @@ export class VehiclePhysics {
     this.airTime = contact ? 0 : this.airTime + dt;
     if (this.airTime <= air.delay) return;
     const spin = this.body.angvel().y;
+    this.torque.x = this.torque.z = 0;
     this.torque.y = (input.steer * air.yawAccel - air.damping * spin) * this.inertiaY * dt;
     this.body.applyTorqueImpulse(this.torque, true);
   }
@@ -247,7 +287,8 @@ export class VehiclePhysics {
     const car = this.car;
     const cfg = config.vehicle;
     const c = this.controller;
-    this.airControl(input, dt);
+    if (!this.flipControl(input, dt)) this.airControl(input, dt);
+    else this.airTime += dt;
     const m = this.mass;
     const v = this.forwardSpeed;
     const speed = Math.abs(v);

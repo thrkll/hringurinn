@@ -138,9 +138,13 @@ export class App {
   // Water (src/vehicle/Water.ts): depth under the car, drowned engine, respawn.
   private readonly water: WaterModel;
   private waterDepth = 0;
+  /** The sea's part of waterDepth (m). */
+  private seaDepth = 0;
   private drownTime = 0;
   private drowned = -1;
   private waterWarned = false;
+  /** The roll-it-back hint has been shown for this overturn. */
+  private flipHinted = false;
   // Region edge in projected coordinates (west, south, east, north) and a reused velocity.
   private readonly bounds: number[];
   private readonly edgeVel = { x: 0, y: 0, z: 0 };
@@ -663,6 +667,11 @@ export class App {
       if (steps === config.physics.maxSubSteps) this.accumulator = 0; // too slow: drop time rather than spiral
       this.recoverIfBelowGround();
       this.recoverFromSea(dt);
+      // On its roof for a moment: say once how to roll it back.
+      if (vehicle.overturned > 1 && !this.flipHinted) {
+        this.flipHinted = true;
+        this.hud.notice(tr('On its roof: ← → roll the car over, ↑ ↓ tip it (F puts it upright)', 'Á hvolfi: ← → velta bílnum, ↑ ↓ steypa honum (F réttir hann við)'), 4);
+      } else if (vehicle.overturned === 0) this.flipHinted = false;
     }
 
     const alpha = this.accumulator / step;
@@ -723,10 +732,11 @@ export class App {
       }
       this.roadShare = onRoad / vehicle.wheelCount;
       this.waterDepth = this.water.depthAt(this.currPos.x, this.currPos.z);
+      this.seaDepth = this.water.lastSea;
       // On a bridge over the river the water is far below.
       if (this.waterDepth > 0 && this.roads) {
         const deck = this.roads.deckAt(this.currPos.x, this.currPos.z, 2, this.currPos.y);
-        if (deck === deck && this.currPos.y > deck - 1.5) this.waterDepth = 0;
+        if (deck === deck && this.currPos.y > deck - 1.5) this.waterDepth = this.seaDepth = 0;
       }
       if (onRoad === vehicle.wheelCount) {
         this.lastRoad.x = this.currPos.x;
@@ -738,7 +748,9 @@ export class App {
     const k = 1 - Math.exp(-step / cfg.blendTime);
     // Wading: resistance and lost grip grow with the depth relative to what the car can ford.
     const w = config.water;
-    const share = this.waterDepth > w.minDepth ? Math.min(1.3, this.waterDepth / (vehicle.spec.wadingMm / 1000)) : 0;
+    // With a snorkel the engine breathes, so the water only slows the car as if at wading depth.
+    const snorkel = vehicle.spec.snorkelMm;
+    const share = this.waterDepth > w.minDepth ? Math.min(snorkel ? 1 : 1.3, this.waterDepth / (vehicle.spec.wadingMm / 1000)) : 0;
     // The bow wave: drag grows with the square of the speed through the water.
     const v = vehicle.forwardSpeed / w.bowWaveSpeed;
     const extraResist = w.resistAtWading * share * (1 + v * v);
@@ -791,7 +803,7 @@ export class App {
     this.bridgeColliders?.update(spot.x, spot.z, true);
     const ground = this.groundHeight(spot.x, spot.z, refY, roadId) ?? 0;
     this.vehicle!.placeAt(spot.x, ground + config.vehicle.spawnHeightAboveGround, spot.z, heading);
-    this.waterDepth = 0;
+    this.waterDepth = this.seaDepth = 0;
     this.drownTime = 0;
     this.drowned = -1;
     this.readPose();
@@ -823,16 +835,21 @@ export class App {
       if (this.drowned >= w.respawnSeconds) {
         this.drowned = -1;
         this.drownTime = 0;
-        this.waterDepth = 0;
+        this.waterDepth = this.seaDepth = 0;
         this.resetToRoad();
       }
       return;
     }
-    const share = this.waterDepth / (car.wadingMm / 1000);
+    // A snorkel keeps fresh water out of the engine; the sea drowns it above the intake.
+    const limit = (car.snorkelMm ?? car.wadingMm) / 1000;
+    const share = (car.snorkelMm ? this.seaDepth : this.waterDepth) / limit;
     this.drownTime = share > 1 ? this.drownTime + step : Math.max(0, this.drownTime - step);
     if (share > w.warnShare && !this.waterWarned) {
       this.waterWarned = true;
-      this.hud.notice(tr(`Deep water: the ${car.name} can wade about ${Math.round(car.wadingMm / 10)} cm`, `Djúpt vatn: ${car.name} kemst um ${Math.round(car.wadingMm / 10)} cm djúpt vað`), 2.5);
+      const cm = Math.round(limit * 100);
+      this.hud.notice(car.snorkelMm
+        ? tr(`Deep sea: the ${car.name}'s snorkel breathes up to about ${cm} cm`, `Djúpur sjór: snorkill ${car.name} andar upp að um ${cm} cm`)
+        : tr(`Deep water: the ${car.name} can wade about ${cm} cm`, `Djúpt vatn: ${car.name} kemst um ${cm} cm djúpt vað`), 2.5);
     } else if (share < w.warnShare * 0.5) this.waterWarned = false;
     if (this.drownTime >= w.stallSeconds) {
       this.drowned = 0;
@@ -891,7 +908,8 @@ export class App {
   private recoverFromSea(dt: number): void {
     if (this.drowned >= 0 || this.drownTime > 0) return; // updateWater is dealing with it
     const seaLevel = this.terrain.index.manifest.seaLevel;
-    this.underwater = this.currPos.y < seaLevel - 1.2 ? this.underwater + dt : 0;
+    const snorkel = this.vehicle!.spec.snorkelMm;
+    this.underwater = this.currPos.y < seaLevel - (snorkel ? snorkel / 1000 : 1.2) ? this.underwater + dt : 0;
     if (this.underwater < config.physics.seaResetSeconds) return;
     this.underwater = 0;
     const r = this.lastRoad.valid ? this.lastRoad : this.spawn;

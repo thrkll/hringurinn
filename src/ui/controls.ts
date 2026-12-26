@@ -28,6 +28,7 @@ export const keyboardControls: ControlEntry[] = [
   { group: DRIVING, keys: same('W / ↑'), action: ['Accelerate', 'Gefa í'], hint: ['W/S drive', 'W/S aka'] },
   { group: DRIVING, keys: same('S / ↓'), action: ['Brake, then reverse', 'Bremsa, svo bakka'] },
   { group: DRIVING, keys: same('A D / ← →'), action: ['Steer', 'Stýra'], hint: ['A/D steer', 'A/D stýra'] },
+  { group: DRIVING, keys: same('A D / ← →, W S / ↑ ↓'), action: ['On its side or roof: roll the car over, tip it end over end', 'Á hliðinni eða hvolfi: velta bílnum, steypa honum'] },
   { group: DRIVING, keys: ['Space', 'Bilstöng'], action: ['Handbrake', 'Handbremsa'] },
   { group: DRIVING, keys: same('F'), action: ['Put the car back upright where it is', 'Rétta bílinn við þar sem hann er'] },
   { group: DRIVING, keys: same('H'), action: ['Horn', 'Flauta'], hint: ['H horn', 'H flauta'] },

@@ -5,8 +5,9 @@
  *
  * Near the given point (default: south-west of Úlfljótsvatn) it finds a shallow crossing
  * (0.3–0.6 m by the depth model) and deep water (≥ 2 m), then drives the Polo and the Pajero
- * into each from dry land: deep water must drown every car and put it back on a road; the
- * shallow crossing must drown the Polo (wades 25 cm) but not the Pajero (70 cm).
+ * into each from dry land: deep water must drown the Polo and put it back on a road, but not
+ * the Pajero (it has a snorkel); the shallow crossing must drown the Polo (wades 25 cm) but not
+ * the Pajero.
  * Then it drives at the map edge, which must stop the car inside the region.
  * Exits with code 1 if a check fails. Screenshots: test-results/water-*.png.
  */
@@ -113,7 +114,10 @@ async function drive(car, t, label) {
 if (targets.deep) {
   for (const car of ['polo', 'pajero']) {
     const r = await drive(car, targets.deep, `deep-${car}`);
-    if (!r.drowned) failures.push(`${car} did not drown in ${targets.deep.d.toFixed(1)} m of water`);
+    if (car === 'pajero') {
+      if (r.drowned) failures.push(`the Pajero drowned in ${targets.deep.d.toFixed(1)} m of fresh water despite its snorkel`);
+      if (r.maxDepth < 1) failures.push(`the Pajero only reached ${r.maxDepth.toFixed(2)} m of water`);
+    } else if (!r.drowned) failures.push(`${car} did not drown in ${targets.deep.d.toFixed(1)} m of water`);
     else if (r.after.depth > 0) failures.push(`${car} was not put back on dry land`);
   }
 }
@@ -154,7 +158,7 @@ for (let k = 0; k < 60; k++) {
 }
 await page.screenshot({ path: 'test-results/water-edge.png' });
 await page.keyboard.up('KeyW');
-const edgeNotes = await page.evaluate(() => window.__notes.filter((n) => n.includes('edge')));
+const edgeNotes = await page.evaluate(() => window.__notes.filter((n) => /edge|Brún/.test(n)));
 console.log(`map edge: closest ${minInside.toFixed(0)} m inside the west edge, notices ${JSON.stringify(edgeNotes)}`);
 if (minInside < 20) failures.push('the car got within 20 m of the edge');
 if (minInside > 180) failures.push('the car never went into the edge zone (blocked by terrain?)');

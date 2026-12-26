@@ -41,7 +41,8 @@ is to make the whole of Iceland explorable, including the seabed.
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
   glacier …), and the HUD shows the road you are on.
 - Water you can ford or drown in: streams are shallow, lakes deep (estimated from the distance to
-  the shore); each car has its own wading depth (the Pajero 70 cm, the Polo 25 cm). Spray in water,
+  the shore); each car has its own wading depth (the Pajero 70 cm, the Polo 25 cm). The Pajero has
+  a snorkel: it fords any lake or river, and the sea up to 1.9 m. Spray in water,
   dust on gravel and tracks. A soft stop at the edge of the map.
 - Finding your way: a minimap (land cover, hill shading, roads, landmarks), real place names that
   fade in as you arrive (Hveragerði, Hengill 805 m, Reykjadalur …) and a discovered list kept in
@@ -111,6 +112,7 @@ in step with it.
 | W / ↑ | Accelerate |
 | S / ↓ | Brake, then reverse |
 | A D / ← → | Steer (in the air, A/D also turn the car a little) |
+| A D / ← →, W S / ↑ ↓ | On its side or roof: roll the car over, tip it end over end |
 | Space | Handbrake |
 | H | Horn (gamepad: press the left stick) |
 | B | Back to the nearest road (also in the pause menu) |

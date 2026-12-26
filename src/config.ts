@@ -989,6 +989,13 @@ export const config = {
      * per second; pitch and roll keep the normal angular damping).
      */
     air: { delay: 0.15, yawAccel: 1.5, damping: 2.2 },
+    /**
+     * Rolling an overturned car back (as in the old open-world driving games): with the car's up
+     * axis less than maxUp above the horizontal and the speed under maxSpeed (m/s), A/D roll it
+     * about its length at up to rollAccel (rad/s²) and W/S tip it end over end at pitchAccel; the
+     * rate in that direction is damped (per second), capping it at accel / damping.
+     */
+    flip: { maxUp: 0.5, maxSpeed: 4, rollAccel: 20, pitchAccel: 14, damping: 4 },
     spawnHeightAboveGround: 1.5,
   },
 

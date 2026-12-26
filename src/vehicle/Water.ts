@@ -25,6 +25,8 @@ export class WaterModel {
   private readonly heightAt: (x: number, z: number) => number | null;
   private readonly seaLevel: number;
   private readonly cfg: WaterConfig;
+  /** The sea's part of the last depthAt (m): salt water, which a snorkel does not keep out. */
+  lastSea = 0;
 
   constructor(
     ground: WaterGround,
@@ -44,6 +46,7 @@ export class WaterModel {
   depthAt(x: number, z: number): number {
     const h = this.heightAt(x, z);
     const sea = h !== null && h < this.seaLevel ? this.seaLevel - h : 0;
+    this.lastSea = sea;
     const w = this.waterMaterial;
     if (w < 0 || this.ground.materialAt(x, z) !== w) return sea;
     const cfg = this.cfg;

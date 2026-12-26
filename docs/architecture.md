@@ -175,7 +175,10 @@ camera, so what is drawn under the vehicle is exactly what it drives on.
   has a wading depth (`wadingMm`: Polo 25 cm … Pajero 70 cm). Water adds resistance that grows
   with depth and with speed squared (the bow wave) and lowers grip; deeper than the wading depth
   for 1.2 s drowns the engine, and 3 s later the car is put on the nearest road. The car still
-  rides on a lake's surface: there is no lakebed to sink to.
+  rides on a lake's surface: there is no lakebed to sink to. A car with a snorkel (`snorkelMm`,
+  the Pajero; drawn up the right A-pillar by `Snorkel.ts`, fitted to the measured body) never
+  drowns in lakes and rivers, and in the sea only deeper than its intake (`WaterModel.lastSea`);
+  the water slows it no more than at its wading depth.
 - **Map edge** (`App.updateEdge`, `config.edge`): within 300 m of the region's edge the outward
   part of the velocity is damped, growing towards a stop line 40 m inside; a notice says why.
 - **Wheel spray and dust** (`CarEffects.wheel`): from each wheel's contact point, water spray
@@ -305,6 +308,11 @@ moves the car there (onto a road within 300 m when one is loaded), behind the lo
 `VehiclePhysics.airControl` turns A/D into a torque about the vertical (yaw only, scaled by the
 chassis inertia, so it is the same for every car) plus a yaw-only damping, so the car turns about
 35° over a long jump and stops spinning when the keys are released; pitch and roll are untouched.
+
+**Rolling an overturned car back.** On its side or roof and nearly still (`config.vehicle.flip`),
+`VehiclePhysics.flipControl` turns A/D into a torque about the car's own length and W/S into one
+about its width, each with a damping of the rate in that direction, so the player can rock it back
+onto its wheels; air steering is off meanwhile. After a second on its roof a notice says how.
 `CarHealth` ends an impact once it has taken away all the car's speed, so a car wedged against a
 wall still takes its damage.
 

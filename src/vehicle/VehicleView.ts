@@ -6,6 +6,7 @@ import { cars, config, type CarId } from '../config.ts';
 import { restWheelY } from '../cars/derived.ts';
 import type { VehiclePhysics } from './VehiclePhysics.ts';
 import { christmasTreeGeometry } from './ChristmasTree.ts';
+import { buildSnorkel } from './Snorkel.ts';
 
 /** Shared by the textured parts of a car whose colour is in its texture (CarSpec.paintInTexture). */
 interface TexturePaint {
@@ -163,16 +164,19 @@ export class VehicleView {
     }
     this.addUnderbody(body, v);
     this.measureRoof(body);
+    if (v.snorkelMm) this.addSnorkel(body);
     this.root.traverse((o) => {
       const m = (o as THREE.Mesh).material;
       if (m) for (const x of Array.isArray(m) ? m : [m]) patchCarSun(x);
     });
   }
 
-  /** Body size and roof (root frame), for the Christmas tree. */
+  /** Body size and roof (root frame), for the Christmas tree and the snorkel; the height
+   *  profile along the middle line in 10 cm bins from the body's back. */
   private readonly bodyBox = new THREE.Box3();
   private roofY = 0;
   private roofFront = 0;
+  private profile = new Float32Array(0);
   private tree: THREE.Mesh | null = null;
 
   /**
@@ -202,6 +206,33 @@ export class VehicleView {
     while (front > 0 && !(profile[front] > top - 0.15)) front--;
     this.roofY = Number.isFinite(top) ? top : box.max.y;
     this.roofFront = box.min.z + front * bin;
+    this.profile = profile;
+  }
+
+  /** A snorkel (CarSpec.snorkelMm) up the right A-pillar, fitted to the measured body. */
+  private addSnorkel(body: THREE.Group): void {
+    // The windscreen runs down forwards from the roof's front edge; its base is the first point
+    // of the middle line at bonnet height (the highest point of the bonnet's front half, 0.4 to
+    // 1 m behind the nose; the profile is sparse, so no slopes).
+    const prof = this.profile, bin = 0.1, z0 = this.bodyBox.min.z;
+    let bonnet = -Infinity;
+    for (let j = Math.round((this.bodyBox.max.z - 1 - z0) / bin); j <= Math.round((this.bodyBox.max.z - 0.4 - z0) / bin); j++) bonnet = Math.max(bonnet, prof[j]);
+    let k = Math.min(prof.length - 1, Math.round((this.roofFront - z0) / bin));
+    while (k < prof.length - 1 && !(prof[k] <= bonnet + 0.06)) k++;
+    const y = prof[k];
+    const pts: number[] = [];
+    const p = new THREE.Vector3();
+    body.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const pos = o.geometry.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        p.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+        pts.push(p.x, p.y, p.z);
+      }
+    });
+    const material = new THREE.MeshLambertMaterial({ color: 0x161616 });
+    const grille = new THREE.MeshLambertMaterial({ color: 0x3a3a3a, side: THREE.DoubleSide });
+    this.root.add(buildSnorkel({ points: new Float32Array(pts), baseY: y, baseZ: z0 + k * bin, roofY: this.roofY, roofZ: this.roofFront }, material, grille));
   }
 
   /** Christmas mode: the tree on the roof (made on first use). */
