@@ -473,16 +473,40 @@ stores the car's projected position and heading every 5 s when it is dry and int
   not have, come from OpenStreetMap as the one-lane `ramp` class (solid edge lines). Their classes
   come after Vegagerðin's, so public roads keep their surface where they meet. The manifest's
   `roads.sources` credits both; the HUD adds streets to the OpenStreetMap line.
+- **Divided roads** (`replace_divided` in `pipeline/demtiles/roads.py`, the `carriageways` block of
+  `osm-streets.json`): the register draws every road, divided ones too, as one centreline, while
+  OpenStreetMap maps a divided road as two one-way carriageways, with the ramps joined to them.
+  Where a register line has a one-way carriageway abeam on either side (within 40 m, parallel, the
+  right one running along it and the left one against it, at least 1.5 m apart), the carriageways
+  replace it: classes `oneway_1` to `oneway_3` by their `lanes` (5, 8.5 and 12 m, solid edge lines
+  and dashed lane lines; edge posts on the right only, the median being on the left). The register
+  line's cut ends move to the node where the carriageways meet; side roads surveyed to the old
+  centreline end on the carriageway they cross. Carriageways keep their direction of travel (they
+  are joined only end to start). 162 km of the sw region's register lines, Hellisheiði and the
+  capital's main roads among them, became carriageways. A road meeting a carriageway at a shallow
+  angle (a ramp; OSM ends it on the centreline) has its end moved out to that carriageway's edge on
+  its side, bent back over 40 m (`offset_merges`), so the two lie side by side like an acceleration
+  or deceleration lane.
 - **Cleaning the road lines** on loading a root file: `parseRoadFile` drops copies (a road lying
   within 1 m of another along all of its length: Vegagerðin's register has nested sections that
   start at the same junction, each of which would draw its own markings and junctions; the more
   major, then longer line stays), and the worker's `dropInside` drops short roads (≤ 80 m) lying
   wholly on the carriageway of a road at least as major (OpenStreetMap fragments left inside a
   public road's junction by the dedupe). It also trims merges: a road ending deep inside a
-  divided road (driven half width ≥ 6 m) at a shallow angle (< 35°), as ramps drawn to the
-  register's centreline do, is cut back to 1 m inside that carriageway, so it neither crosses
-  the lanes nor runs into the median barrier. Side roads at crossings keep their line, and with
-  it the median opening.
+  divided road drawn as one line (driven half width ≥ 6 m, where OpenStreetMap has no
+  carriageways) at a shallow angle (< 35°), as ramps drawn to the register's centreline do, is
+  cut back to 1 m inside that carriageway, so it neither crosses the lanes nor runs into the
+  median barrier. Side roads at crossings keep their line, and with it the median opening.
+- **Lane changes and merges.** A road running straight on into a narrower road of the same name
+  (a carriageway losing a lane, as a 2+1 road does every kilometre or two) narrows to it over
+  `roads.taper` (80 m): the ribbon's width and its edge lines come in, and the lane lines follow
+  the width there, one lane per 4 m (`taperAt`; the shader gets the narrowing in the class
+  attribute's fraction). A more minor road of another name meeting a road at a shallow angle
+  (< 30°: a ramp merging or splitting off, at a T or end to end) tapers to 0.3 m at that end, so
+  acceleration and deceleration lanes are drawn as wedges, and gets no junction zone. A junction
+  whose legs all lie in line, by their own direction over their first 10 m, with the same road
+  running through gets no junction shape (`isMerge`): the overlap mask opens the edges where the
+  carriageways overlap, so the ramp lane peels off or joins without a patch.
 - **Roads** are ribbon meshes. Each tile up to `roads.maxLevel` (default 2, i.e. 40 m samples,
   about 3–5 km from the camera) gets one road mesh, built in the worker together with the tile
   mesh and attached to it as a child:
@@ -549,7 +573,8 @@ stores the car's projected position and heading every 5 s when it is dry and int
       a main road, a ramp splitting off, carriageways that touch. So kerbs, sidewalks and edge
       lines never cross another carriageway, and centre lines stop where they run on a more
       major road. Roads meeting end to end, and the stretch of a road on a deck, do not count;
-    - wear by the road's age, a hash of its id (`roads.wear`): a tone per road, repaired
+    - wear by the road's age, a hash of its name (so every carriageway and section of one road
+      matches), or of its id for unnamed roads (`roads.wear`): a tone per road, repaired
       patches, sealed cracks along and across, patchy paint, and frayed edges on rural paved
       and gravel roads.
   - Edges fade into the terrain. Lines are antialiased with derivatives and fade to their

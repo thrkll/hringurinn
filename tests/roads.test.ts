@@ -348,3 +348,37 @@ test('overlap mask: where a road runs on another carriageway its edge opens and 
     if (s > 100 && s < 150) assert.ok(main.join[v * 4 + 2] > 0 && main.join[v * 4 + 1] < 0, `main at s ${s}`);
   }
 });
+
+test('taper: a carriageway running on into a narrower one of the same road narrows to it; others do not', () => {
+  const named = (id: number, cls: number, name: number, pts: [number, number][]) => ({ ...road(id, cls, pts), n: name });
+  const file = parseRoadFile({
+    names: ['Vegur'],
+    roads: [
+      named(1, 0, 0, [[0, 80], [50, 80], [100, 80]]), // two lanes (driven half 3) ...
+      named(2, 1, 0, [[100, 80], [130, 80], [160, 80]]), // ... running on as one (1.5)
+      named(3, 0, -1, [[0, 20], [50, 20], [100, 20]]), // unnamed: no taper into road 4
+      named(4, 1, -1, [[100, 20], [130, 20], [160, 20]]),
+    ],
+  });
+  const [r1, r2, r3] = file.roads;
+  findJunctions(file.roads, [3, 1.5]);
+  assert.deepEqual(r1.onward, [0, 1.5]);
+  assert.deepEqual(r2.onward, [3, 0], 'a wider road running on (no taper: taperAt only narrows)');
+  assert.deepEqual(r3.onward, [0, 0]);
+  const h = new Float32Array(n * n).fill(10);
+  const halfAt = (m: RoadMeshArrays, s: number) => {
+    let w = 0;
+    for (let v = 0; v < m.road.length / 4; v++) if (Math.abs(m.road[v * 4 + 1] - s) < 0.5) w = Math.max(w, Math.abs(m.road[v * 4]));
+    return w;
+  };
+  const m = buildRoadMesh([r1], h, params(0, 0, { taper: 40 }))!;
+  assert.ok(Math.abs(halfAt(m, 50) - 4) < 1e-6, 'full width before the taper');
+  assert.ok(Math.abs(halfAt(m, 100) - 2.5) < 1e-6, `narrowed by 1.5 m at the joint: ${halfAt(m, 100)}`);
+  const mid = halfAt(m, 80) || halfAt(m, 81) || halfAt(m, 79) || halfAt(m, 82);
+  assert.ok(mid < 4 && mid > 2.5, `tapering: ${mid}`);
+  // The shader gets the narrowing in the class attribute's fraction (metres / 10).
+  let frac = 0;
+  for (let v = 0; v < m.road.length / 4; v++) if (Math.abs(m.road[v * 4 + 1] - 100) < 0.5) frac = Math.max(frac, m.road[v * 4 + 3]);
+  assert.ok(Math.abs(frac - 0.15) < 1e-6, `class attribute ${frac}`);
+  assert.ok(Math.abs(halfAt(buildRoadMesh([r3], h, params(0, 0, { taper: 40 }))!, 100) - 4) < 1e-6, 'no taper into another road');
+});

@@ -24,7 +24,7 @@ import { patchChunks, type Atmosphere } from './Atmosphere.ts';
 import type { RoadClassInfo } from '../terrain/roads.ts';
 
 const SURFACES: Record<string, number> = { paved: 0, gravel: 1, track: 2 };
-const MARKINGS: Record<string, number> = { none: 0, full: 1, centre: 2, edges: 3, wide: 4, solid: 5 };
+const MARKINGS: Record<string, number> = { none: 0, full: 1, centre: 2, edges: 3, wide: 4, solid: 5, lanes: 6 };
 
 export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInfo[], detail: { value: THREE.Texture }): THREE.MeshLambertMaterial {
   const r = config.roads;
@@ -118,7 +118,9 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
           float shoulder = uRoadShoulder[ci];
           float a = vRoad.x;
           float aa = abs(a);
-          float hw = rc.x;
+          // Narrower near a lane's end (roads.ts taperAt: 0.1 × metres in the class's fraction).
+          float narrow = notPatch * max(0.0, 10.0 * (vRoad.w - float(ci)));
+          float hw = rc.x - narrow;
           float s = vRoad.y;
           // Derivatives and texture reads before any branching.
           float fa = max(fwidth(aa), 1e-4);
@@ -188,11 +190,21 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             float centre = 0.0;
             if (marks == 1 || marks == 2) centre = roadLine(a, 0.0, lw, fa) * roadDash(s, 12.0, 3.0, fs);
             float m = 0.0;
-            if (marks == 1 || marks == 4 || marks == 5) m = max(m, edge);
+            if (marks == 1 || marks == 4 || marks == 5 || marks == 6) m = max(m, edge);
             if (marks == 2 || marks == 3) m = max(m, edge * roadDash(s, 6.0, 3.0, fs));
             if (marks == 4) {
               centre = max(centre, roadLine(aa, 0.18, lw, fa));
               centre = max(centre, roadLine(aa, 0.5 * hw, lw, fa) * roadDash(s, 12.0, 3.0, fs));
+            }
+            if (marks == 6) {
+              // Lane lines between the edge lines, one lane per 4 m of driven width (where a lane
+              // tapers in or out, of the width there: a lane line starts once it is wide enough).
+              float e = hw - 0.35;
+              float lanes = max(1.0, floor(0.5 * hw + 0.5));
+              float lane = 2.0 * e / lanes;
+              for (int k = 1; k < 4; k++) {
+                if (float(k) < lanes) centre = max(centre, roadLine(a, float(k) * lane - e, lw, fa) * roadDash(s, 12.0, 3.0, fs));
+              }
             }
             // Centre and lane lines stop inside a crossing.
             m = max(m, centre * smoothstep(-0.5, 0.5, vJoin.z));

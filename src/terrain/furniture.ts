@@ -422,6 +422,8 @@ export interface FurnitureParams {
   drivenHalf: number[];
   /** Edge-post distance from the centreline per road class (metres); 0: no posts. */
   postOffsets: number[];
+  /** Per road class: 1 = posts only on the right of the direction of travel (one-way carriageways). */
+  postRightOnly: number[];
   postSpacing: number;
   /** Post height above the ground, width across the road, depth along it, black band at the top. */
   postSize: [height: number, width: number, depth: number, band: number];
@@ -687,6 +689,7 @@ function emitPosts(
         const td = p.townDistance;
         if (town.has(material(cx + tz * td, cz - tx * td)) && town.has(material(cx - tz * td, cz + tx * td))) continue;
         for (const side of [1, -1]) {
+          if (side > 0 && p.postRightOnly[road.cls]) continue;
           // side 1: left of the direction of travel, normal (tz, -tx).
           const x = cx + tz * o * side, z = cz - tx * o * side;
           if (x < 0 || x >= size || z < 0 || z >= size) continue;

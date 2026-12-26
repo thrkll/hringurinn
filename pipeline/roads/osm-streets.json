@@ -22,6 +22,14 @@
     "highway": ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"],
     "classes": ["roundabout", "roundabout_2"]
   },
+  "carriageways": {
+    "$comment": "Divided roads: where OSM maps a public road as two one-way carriageways (oneway ways of these highway values; motorways are one-way unless tagged otherwise), they replace the register's single centreline there (demtiles/roads.py replace_divided): a carriageway on either side within max_offset_m, abeam and parallel (max_angle_deg), the right one running along the line and the left one against it, at least min_gap_m apart; gaps up to close_gap_m are closed and stretches shorter than min_run_m kept. Cut ends of the register's line move to the node where the carriageways meet (within snap_m, bent over blend_m). Class by lanes (1, 2, 3+; default_lanes when untagged).",
+    "highway": ["motorway", "trunk", "primary", "secondary", "tertiary"],
+    "implied": ["motorway"],
+    "default_lanes": { "motorway": 2 },
+    "classes": ["oneway_1", "oneway_2", "oneway_3"],
+    "max_offset_m": 40.0, "min_gap_m": 1.5, "max_angle_deg": 30.0, "min_run_m": 60.0, "close_gap_m": 80.0, "snap_m": 80.0, "blend_m": 60.0, "step_m": 4.0
+  },
   "unpaved_class": "street_gravel",
   "unpaved": ["unpaved", "gravel", "fine_gravel", "compacted", "dirt", "earth", "ground", "grass", "sand", "pebblestone", "rock", "mud"],
   "default_unpaved": ["unclassified"],
@@ -34,6 +42,9 @@
   "simplify_m": 0.3,
   "join_tolerance_m": 0.5,
   "classes": [
+    { "name": "oneway_1", "surface": "paved", "width": 5.0, "shoulder": 1.0, "blend": 15, "wavelength": 400, "roadside": 3.0 },
+    { "name": "oneway_2", "surface": "paved", "width": 8.5, "shoulder": 1.0, "blend": 15, "wavelength": 400, "roadside": 3.0 },
+    { "name": "oneway_3", "surface": "paved", "width": 12.0, "shoulder": 1.0, "blend": 15, "wavelength": 400, "roadside": 3.0 },
     { "name": "roundabout", "surface": "paved", "width": 6.5, "shoulder": 1.0, "blend": 8, "wavelength": 60, "max_change": 2.5 },
     { "name": "roundabout_2", "surface": "paved", "width": 9.0, "shoulder": 1.0, "blend": 8, "wavelength": 60, "max_change": 2.5 },
     { "name": "ramp", "surface": "paved", "width": 5.0, "shoulder": 1.0, "blend": 8, "wavelength": 140, "max_change": 3.0 },

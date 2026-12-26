@@ -30,6 +30,7 @@ function params(offsetX = 0, offsetZ = 0, over: Partial<FurnitureParams> = {}): 
     offsetZ,
     drivenHalf: DRIVEN,
     postOffsets: [5, 0],
+    postRightOnly: [0, 0],
     postSpacing: 50,
     postSize: [1, 0.12, 0.05, 0.25],
     postGap: 8,
@@ -213,6 +214,10 @@ test('edge posts stand every 50 m on both sides, beyond the shoulder, on the til
   assert.deepEqual(next.map(([x]) => x), [40, 40, 90, 90]);
   // The second class has no posts.
   assert.equal(buildFurniture(roads([[1, [[-100, 80], [300, 80]]]]), index, null, h, null, p), null);
+  // A one-way carriageway has them on the right only (driving east, the south side: z > 80).
+  const right = posts(buildFurniture(rs, index, null, h, null, params(0, 0, { postRightOnly: [1, 0] })));
+  assert.deepEqual(right.map(([x]) => x), [0, 50, 100, 150]);
+  for (const [, z] of right) assert.ok(Math.abs(z - 85) < 0.05, `post at z ${z}`);
 });
 
 test('no edge posts in junctions, near line ends, in towns or on water', () => {
@@ -342,6 +347,7 @@ test('Hengill furniture: rails beside the roads, posts along them, on the drawn 
       cellSize: manifest.grid.resolution,
       drivenHalf,
       postOffsets: classes.map((c) => (postClasses.includes(c.name) ? c.width / 2 + (shoulder[c.surface] ?? 0) + 0.5 : 0)),
+      postRightOnly: classes.map(() => 0),
       postSkip: ['water', 'none'].map((m) => materials.indexOf(m)),
       townMaterials: [materials.indexOf('urban')],
     });

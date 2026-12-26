@@ -172,7 +172,7 @@ def main() -> None:
         if cfg.streets:
             streets_cfg = load_streets(Path(__file__).resolve().parent / cfg.streets)
             offset = len(roads_cfg.classes)
-            streets = osm_streets(streets_cfg, frame.crs, bounds, cache, roads, [c.width for c in roads_cfg.classes], offset)
+            roads, streets = osm_streets(streets_cfg, frame.crs, bounds, cache, roads, [c.width for c in roads_cfg.classes], offset)
             rings = {offset + i for i, c in enumerate(streets_cfg.classes) if c.name in streets_cfg.roundabout_classes}
             roads_cfg.classes = roads_cfg.classes + streets_cfg.classes
             roads = cut_at_rings(roads, streets, rings, [c.width for c in roads_cfg.classes]) + streets

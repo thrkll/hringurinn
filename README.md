@@ -30,7 +30,9 @@ is to make the whole of Iceland explorable, including the seabed.
   bands where OSM maps shops and cafés, and greenhouses that glow under their grow lights at
   night. Lawns, gardens, car parks and yards from OSM on the ground around them.
 - Real roads from Vegagerðin, from the Ring Road to F-road tracks, with town streets and motorway
-  ramps from OpenStreetMap. Asphalt carries Icelandic markings, patches, cracks and worn paint;
+  ramps from OpenStreetMap. Divided roads (Hellisheiði, the capital's main roads) are drawn as
+  OpenStreetMap's two carriageways, with their lane counts, 2+1 lanes tapering in and out, and
+  ramps peeling off and joining at the edge. Asphalt carries Icelandic markings, patches, cracks and worn paint;
   gravel roads and tracks have their own look. Junctions and roundabout entries are drawn as one
   shape each, with rounded kerbs and sidewalks round the corners; at merges sidewalks open and
   markings break; no kerb or line crosses another carriageway. Yellow edge posts line rural

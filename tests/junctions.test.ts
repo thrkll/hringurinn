@@ -241,3 +241,26 @@ test('a median\'s end is rounded where one carriageway is cut short, the other\'
   }
   assert.ok(Math.abs(Math.min(...k.xs) - (near - 1.75)) < 0.1, `rounded ${(near - Math.min(...k.xs)).toFixed(2)} m deep`);
 });
+
+test('a ramp leaving a carriageway at a shallow angle is left to the ribbons; a side road gets a shape', () => {
+  const line = (id: number, cls: number, name: number, pts: [number, number][]) => {
+    const p: number[] = [];
+    let px = 0, pz = 0;
+    for (const [x, z] of pts) {
+      const qx = Math.round(x * 10), qz = Math.round(z * 10);
+      p.push(qx - px, qz - pz);
+      px = qx;
+      pz = qz;
+    }
+    return { id, c: cls, n: name, p };
+  };
+  const shapes = (third: [number, number][]) => {
+    const rs = parseRoadFile({
+      names: ['Vegur'],
+      roads: [line(1, 0, 0, [[0, 80], [40, 80], [80, 80]]), line(2, 0, 0, [[80, 80], [120, 80], [160, 80]]), line(3, 1, -1, third)],
+    }).roads;
+    return build(rs);
+  };
+  assert.equal(shapes([[80, 80], [120, 88], [160, 100]]).length, 0, 'a split: no shape');
+  assert.equal(shapes([[80, 80], [80, 120], [80, 160]]).length, 1, 'a T: a shape');
+});

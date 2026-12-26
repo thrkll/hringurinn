@@ -322,9 +322,10 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
     const [x, z] = legPoint(leg, Math.min(leg.avail, hMax + 3), 0);
     leg.angle = Math.atan2(z - cz, x - cx);
   }
+  const merge = (o.mergeAngle * Math.PI) / 180, open = (o.openAngle * Math.PI) / 180;
+  if (isMerge(legs, merge)) return null;
   legs.sort((a, b) => a.angle - b.angle || a.r - b.r || a.dir - b.dir);
   const n = legs.length;
-  const merge = (o.mergeAngle * Math.PI) / 180, open = (o.openAngle * Math.PI) / 180;
   // Corners between leg i and leg i + 1: kind, distances along both, the hit, the fillet length.
   type Corner = { kind: 'fillet' | 'sharp' | 'road' | 'curve' | 'straight' | 'nose'; ta: number; tb: number; x: number; z: number; T: number };
   const corners: Corner[] = [];
@@ -580,7 +581,7 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
     maxZ = Math.max(maxZ, zs[i]);
   }
   return {
-    junction: { xs, zs, orient: area > 0 ? 1 : -1, kerbs, classes: [...classes], cls: major.road.cls, age: roadAge(major.road.id), cx, cz, minX, minZ, maxX, maxZ },
+    junction: { xs, zs, orient: area > 0 ? 1 : -1, kerbs, classes: [...classes], cls: major.road.cls, age: major.road.age ?? roadAge(major.road.id), cx, cz, minX, minZ, maxX, maxZ },
     cuts,
   };
 }
@@ -589,6 +590,40 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
  * Junction shapes for a root file's roads (after findJunctions, whose `meets` they cluster); sets
  * each road's `cuts`. Junctions whose cuts overlap along a road are merged and rebuilt.
  */
+/** Driven half width of a leg where it meets the junction: a road ending there and tapering
+ *  (roads.ts taperAt) has the narrower road's width. */
+function legHalf(leg: Leg): number {
+  const atEnd = leg.dir > 0 ? leg.s0 < 1 : leg.s0 > leg.road.length - 1;
+  const nh = atEnd ? (leg.road.onward?.[leg.dir > 0 ? 0 : 1] ?? 0) : 0;
+  return nh > 0 && nh <= leg.h - 0.25 ? nh : leg.h;
+}
+
+/**
+ * A merge or a split, left to the ribbons (their overlap mask opens the edges between them, and a
+ * carriageway gaining or losing a lane tapers): every leg in line (within `merge` of one axis),
+ * with the same road running through (two legs on opposite sides with the same name, as wide
+ * where they meet) and the others joining or leaving it at a shallow angle (ramps). A wide road
+ * splitting into two carriageways keeps its shape.
+ */
+function isMerge(legs: Leg[], merge: number): boolean {
+  const diff = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  // Each leg's own outward direction over its first 10 m (a ramp leaving a carriageway's edge lies
+  // off the junction's centre, so its angle seen from there says little).
+  const dir = legs.map((l) => {
+    const [x0, z0] = legPoint(l, 0, 0), [x1, z1] = legPoint(l, Math.min(10, l.avail), 0);
+    return Math.atan2(z1 - z0, x1 - x0);
+  });
+  for (let i = 0; i < legs.length; i++) {
+    for (let j = i + 1; j < legs.length; j++) {
+      const a = legs[i], b = legs[j];
+      if (a.road.name < 0 || a.road.name !== b.road.name || diff(dir[i], dir[j] + Math.PI) >= merge) continue;
+      if (Math.abs(legHalf(a) - legHalf(b)) >= 0.3) continue;
+      if (dir.every((d) => diff(d, dir[i]) < merge || diff(d, dir[j]) < merge)) return true;
+    }
+  }
+  return false;
+}
+
 export function buildJunctions(roads: RoadLine[], meets: number[], drivenHalf: number[], o: JunctionOptions): Junction[] {
   for (const road of roads) road.cuts = undefined;
   const count = meets.length / M;

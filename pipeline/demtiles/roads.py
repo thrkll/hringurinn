@@ -241,11 +241,12 @@ def _simplify(xy: np.ndarray, tol: float) -> np.ndarray:
     return xy[keep]
 
 
-def _join(roads: list[Road], tol: float) -> list[Road]:
+def _join(roads: list[Road], tol: float, directed: set[int] | None = None) -> list[Road]:
     """Join roads of the same class and name whose ends meet where exactly two ends meet.
 
     Such meetings link each road to at most one other road per end, so the links form simple
-    chains (and rings): each is walked once from a free end (linear time)."""
+    chains (and rings): each is walked once from a free end (linear time). Roads of `directed`
+    classes (one-way carriageways) are linked only end to start, and keep their direction."""
 
     def key(p: np.ndarray) -> tuple[int, int]:
         return (int(round(p[0] / tol)), int(round(p[1] / tol)))
@@ -260,6 +261,8 @@ def _join(roads: list[Road], tol: float) -> list[Road]:
             continue
         (i, ei), (j, ej) = node
         if i == j or roads[i].cls != roads[j].cls or roads[i].name != roads[j].name:
+            continue
+        if directed and roads[i].cls in directed and ei == ej:
             continue
         link[i, ei] = (j, ej)
         link[j, ej] = (i, ei)
@@ -285,6 +288,9 @@ def _join(roads: list[Road], tol: float) -> list[Road]:
     out = []
     for i in range(len(roads)):
         if not used[i] and ((i, 0) not in link or (i, 1) not in link):
+            # A directed chain is walked from its start (its links all run end to start).
+            if directed and roads[i].cls in directed and (i, 0) in link:
+                continue
             out.append(walk(i, 0 if (i, 0) not in link else 1))
     for i in range(len(roads)):  # rings: no free end
         if not used[i]:
@@ -440,6 +446,33 @@ def world_roads(cfg: RoadsConfig, crs, rect: tuple[float, float, float, float], 
 
 
 @dataclass
+class CarriagewayConfig:
+    """Divided roads as OpenStreetMap maps them: two one-way carriageways (see osm-streets.json)."""
+
+    highway: set[str]
+    """Highway values whose one-way ways are carriageways."""
+    implied: set[str]
+    """Highway values that are one-way unless tagged otherwise (motorway)."""
+    classes: list[str]
+    """Carriageway class by lane count: [one lane, two, three or more]."""
+    default_lanes: dict[str, int]
+    max_offset_m: float = 40.0
+    """A carriageway lies at most this far to either side of the register's centreline."""
+    min_gap_m: float = 1.5
+    """The two carriageways lie at least this far apart (else they have merged)."""
+    max_angle_deg: float = 30.0
+    min_run_m: float = 60.0
+    """Shorter stretches of the register's line with carriageways on both sides are kept."""
+    close_gap_m: float = 80.0
+    """Shorter gaps between such stretches (junctions, bridges) are replaced as well."""
+    snap_m: float = 80.0
+    """A cut end of the register's line moves to the node where the carriageways meet, if one is this near."""
+    blend_m: float = 60.0
+    """...bending the line over this distance."""
+    step_m: float = 4.0
+
+
+@dataclass
 class StreetsConfig:
     dataset: str
     attribution: str
@@ -471,6 +504,7 @@ class StreetsConfig:
     keep_whole: set[str] = field(default_factory=set)
     """Classes never cut against the public roads (ramps: the register has none, and a ramp runs
     beside its main road before it joins it)."""
+    carriageways: CarriagewayConfig | None = None
 
 
 def load_streets(path: str | Path) -> StreetsConfig:
@@ -478,7 +512,8 @@ def load_streets(path: str | Path) -> StreetsConfig:
     classes = [RoadClass(**c) for c in raw["classes"]]
     names = {c.name for c in classes}
     rb = raw.get("roundabouts", {})
-    for cls in [*raw["highway"].values(), raw["unpaved_class"], *rb.get("classes", [])]:
+    cw = raw.get("carriageways")
+    for cls in [*raw["highway"].values(), raw["unpaved_class"], *rb.get("classes", []), *(cw["classes"] if cw else [])]:
         if cls not in names:
             raise ValueError(f"Unknown street class {cls!r} in {path}")
     d = raw["dedupe"]
@@ -491,6 +526,11 @@ def load_streets(path: str | Path) -> StreetsConfig:
         extract=raw.get("extract"), keep_bridges=bool(raw.get("keep_bridges", False)),
         roundabout_highway=set(rb.get("highway", [])), roundabout_classes=list(rb.get("classes", [])),
         keep_whole=set(d.get("keep_whole", [])),
+        carriageways=CarriagewayConfig(
+            highway=set(cw["highway"]), implied=set(cw.get("implied", [])), classes=list(cw["classes"]),
+            default_lanes=dict(cw.get("default_lanes", {})),
+            **{k: float(cw[k]) for k in ("max_offset_m", "min_gap_m", "max_angle_deg", "min_run_m", "close_gap_m", "snap_m", "blend_m", "step_m") if k in cw},
+        ) if cw else None,
     )
 
 
@@ -540,13 +580,13 @@ def _fetch_osm_streets(cfg: StreetsConfig, bbox: tuple[float, float, float, floa
 
         path = osmpbf.extract(cfg.extract, cache_dir)
         cfg.downloaded = osmpbf.timestamp(path)
-        kinds_set = set(cfg.highway)
+        kinds_set = set(cfg.highway) | (cfg.carriageways.highway if cfg.carriageways else set())
         rings = cfg.roundabout_highway
         return osmpbf.query(path, lambda t: t.get("highway") in kinds_set or (t.get("highway") in rings and _is_ring(t)), bbox)
     import datetime
 
     cfg.downloaded = datetime.date.today().isoformat()
-    kinds = "|".join(sorted(cfg.highway))
+    kinds = "|".join(sorted(set(cfg.highway) | (cfg.carriageways.highway if cfg.carriageways else set())))
     template = f'[out:json][timeout:300];way["highway"~"^({kinds})$"]({{bbox}});out tags geom;'
     data = overpass_tiled(cfg.overpass_urls, template, bbox, cache_dir, "roads-osm-streets")
     return [el for el in data["elements"] if el.get("type") == "way" and el.get("geometry")]
@@ -599,13 +639,17 @@ def _street_class(cfg: StreetsConfig, tags: dict) -> str | None:
     return cfg.highway[hw]
 
 
-def _drop_duplicates(xy: np.ndarray, tree, half: np.ndarray, cfg: StreetsConfig) -> list[np.ndarray]:
-    """Parts of a street that do not run along an existing road (see osm-streets.json)."""
+def _drop_duplicates(xy: np.ndarray, tree, half: np.ndarray, cfg: StreetsConfig, exempt: np.ndarray | None = None) -> list[np.ndarray]:
+    """Parts of a street that do not run along an existing road (see osm-streets.json); stretches
+    within the arc-length spans `exempt` ((n, 2) from, to) are never cut."""
     pts, s = _densify(xy, cfg.step_m)
     d, k = tree.query(pts, distance_upper_bound=float(half.max()) + cfg.margin_m)
     near = np.zeros(len(pts), dtype=bool)
     ok = np.isfinite(d)
     near[ok] = d[ok] < half[k[ok]] + cfg.margin_m
+    if exempt is not None:
+        for a, b in exempt:
+            near[(s >= a) & (s <= b)] = False
     if not near.any():
         return [xy]
     # A short way lying along the road for most of its length is a piece of a copy (OSM splits
@@ -652,10 +696,323 @@ def _drop_duplicates(xy: np.ndarray, tree, half: np.ndarray, cfg: StreetsConfig)
     return parts
 
 
+def _oneway(cw: CarriagewayConfig, tags: dict) -> int:
+    """1 if a way is a carriageway drawn along its direction of travel, -1 if against it, else 0."""
+    hw = tags.get("highway", "")
+    if hw not in cw.highway or _is_ring(tags):
+        return 0
+    ow = tags.get("oneway")
+    if ow in ("yes", "true", "1"):
+        return 1
+    if ow == "-1":
+        return -1
+    return 1 if ow is None and hw in cw.implied else 0
+
+
+def _carriageway_class(cfg: StreetsConfig, tags: dict) -> str | None:
+    cw = cfg.carriageways
+    assert cw is not None
+    if (tags.get("bridge", "no") != "no" and not cfg.keep_bridges) or tags.get("tunnel", "no") != "no" or tags.get("covered") == "yes":
+        return None
+    if tags.get("surface") in cfg.unpaved:
+        return cfg.unpaved_class
+    try:
+        lanes = int(str(tags.get("lanes", "")).split(";")[0])
+    except ValueError:
+        lanes = cw.default_lanes.get(tags.get("highway", ""), 1)
+    return cw.classes[max(0, min(len(cw.classes) - 1, lanes - 1))]
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    n = np.hypot(v[:, 0], v[:, 1])
+    return v / np.maximum(n, 1e-9)[:, None]
+
+
+def _piece(xy: np.ndarray, a: float, b: float) -> tuple[np.ndarray, np.ndarray]:
+    """The part of a polyline between arc lengths a < b (original vertices inside, interpolated
+    ends), and the arc length of each of its points."""
+    seg = _arc(xy)
+    inner = (seg > a) & (seg < b)
+    sa = np.array([a, *seg[inner], b])
+    pts = np.stack([np.interp(sa, seg, xy[:, 0]), np.interp(sa, seg, xy[:, 1])], axis=1)
+    return pts, sa
+
+
+def _crossings(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Arc lengths along polyline `a` where it crosses polyline `b`."""
+    p, r = a[:-1], np.diff(a, axis=0)
+    q, t = b[:-1], np.diff(b, axis=0)
+    den = r[:, None, 0] * t[None, :, 1] - r[:, None, 1] * t[None, :, 0]
+    qp = q[None, :, :] - p[:, None, :]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        u = (qp[..., 0] * t[None, :, 1] - qp[..., 1] * t[None, :, 0]) / den
+        v = (qp[..., 0] * r[:, None, 1] - qp[..., 1] * r[:, None, 0]) / den
+    hit = (np.abs(den) > 1e-12) & (u >= 0) & (u <= 1) & (v >= 0) & (v <= 1)
+    i, _ = np.nonzero(hit)
+    seg = _arc(a)
+    return seg[i] + u[hit] * np.hypot(r[i, 0], r[i, 1])
+
+
+def replace_divided(existing: list[Road], cways: list[np.ndarray], cw: CarriagewayConfig) -> tuple[list[Road], list[np.ndarray]]:
+    """Where OpenStreetMap maps a road of `existing` (the register's centrelines) as two one-way
+    carriageways (`cways`, each drawn in its direction of travel), the carriageways replace it.
+
+    A stretch of a register line is replaced where there is a carriageway on either side of it,
+    abeam and parallel, the one on the right running along the line and the one on the left
+    against it (traffic drives on the right), at least `min_gap_m` apart. Short gaps between such
+    stretches are closed and short stretches ignored. A cut end moves to the node where the
+    carriageways meet (the line bends there over `blend_m`), so the single road runs on into the
+    two carriageways; a road ending between the carriageways (a side road surveyed to the
+    centreline) is cut back to the carriageway it crosses last.
+
+    Returns the new lines, and per carriageway the arc lengths of its points beside a replaced
+    stretch (those parts are never cut as duplicates of the register's line)."""
+    from scipy.spatial import cKDTree
+
+    if not cways:
+        return existing, []
+    step = cw.step_m
+    cos_max = math.cos(math.radians(cw.max_angle_deg))
+    P, D, rec, arc = [], [], [], []
+    for k, xy in enumerate(cways):
+        p, t = _densify(xy, step)
+        P.append(p)
+        D.append(_unit(np.gradient(p, axis=0)))
+        rec.append(np.full(len(p), k))
+        arc.append(t)
+    Pa, Da, Ra, Sa = np.concatenate(P), np.concatenate(D), np.concatenate(rec), np.concatenate(arc)
+    tree = cKDTree(Pa)
+    used = np.zeros(len(Pa), dtype=bool)
+
+    def pair_at(pt: np.ndarray, t: np.ndarray, lst) -> tuple[int, int, float, float] | None:
+        """The nearest carriageway point on the right running along t and on the left running
+        against it, abeam of pt, with their offsets to the right."""
+        lst = np.asarray(lst, dtype=np.int64)
+        if len(lst) == 0:
+            return None
+        q = Pa[lst] - pt
+        along = q @ t
+        lat = q[:, 0] * t[1] - q[:, 1] * t[0]
+        c = Da[lst] @ t
+        abeam = np.abs(along) <= 1.5 * step
+        f = abeam & (c > cos_max) & (lat > -2.0)
+        b = abeam & (c < -cos_max) & (lat < 2.0)
+        if not f.any() or not b.any():
+            return None
+        fi = np.flatnonzero(f)[np.argmin(np.abs(lat[f]))]
+        bi = np.flatnonzero(b)[np.argmin(np.abs(lat[b]))]
+        if lat[fi] - lat[bi] < cw.min_gap_m:
+            return None
+        return int(lst[fi]), int(lst[bi]), float(lat[fi]), float(lat[bi])
+
+    # Nodes where the two carriageways meet: one way ends where another starts, heading back the
+    # way it came (a lane change splits a carriageway into ways running on in the same direction).
+    def key(pt: np.ndarray) -> tuple[int, int]:
+        return (int(round(pt[0] * 2)), int(round(pt[1] * 2)))
+
+    starts: dict[tuple[int, int], list[np.ndarray]] = {}
+    for xy in cways:
+        starts.setdefault(key(xy[0]), []).append(_unit((xy[1] - xy[0])[None])[0])
+    meets = []
+    for xy in cways:
+        k = key(xy[-1])
+        arrive = _unit((xy[-1] - xy[-2])[None])[0]
+        if any(float(d @ arrive) < -0.5 for d in starts.get(k, [])):
+            meets.append(xy[-1])
+    meet_tree = cKDTree(np.array(meets)) if meets else None
+
+    out: list[Road] = []
+    replaced = 0.0
+    cut_roads = 0
+    for road in existing:
+        p, s = _densify(road.xy, step)
+        d0, _ = tree.query(p, distance_upper_bound=cw.max_offset_m)
+        near = np.flatnonzero(np.isfinite(d0))
+        if len(near) == 0:
+            out.append(road)
+            continue
+        t = _unit(np.gradient(p, axis=0))
+        paired = np.zeros(len(p), dtype=bool)
+        hits: list[tuple[int, int, int]] = []
+        for i, lst in zip(near, tree.query_ball_point(p[near], cw.max_offset_m)):
+            pr = pair_at(p[i], t[i], lst)
+            if pr is not None:
+                paired[i] = True
+                hits.append((i, pr[0], pr[1]))
+        if not paired.any():
+            out.append(road)
+            continue
+        # Close short gaps between paired runs, then drop short runs.
+        idx = np.flatnonzero(paired)
+        for a, b in zip(idx[:-1], idx[1:]):
+            if b - a > 1 and s[b] - s[a] <= cw.close_gap_m:
+                paired[a:b] = True
+        runs = []
+        i = 0
+        while i < len(p):
+            if not paired[i]:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(p) and paired[j + 1]:
+                j += 1
+            if s[j] - s[i] >= cw.min_run_m:
+                runs.append((i, j))
+            i = j + 1
+        if not runs:
+            out.append(road)
+            continue
+        keep = np.ones(len(p), dtype=bool)
+        for i, j in runs:
+            keep[i : j + 1] = False
+            replaced += s[j] - s[i]
+        for i, fi, bi in hits:
+            if not keep[i]:
+                used[fi] = used[bi] = True
+        cut_roads += 1
+        # The kept stretches, with their cut ends moved to where the carriageways meet.
+        i = 0
+        while i < len(p):
+            if not keep[i]:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(p) and keep[j + 1]:
+                j += 1
+            a, b = s[i], s[j]
+            moves = []
+            for end, cut in ((0, i > 0), (1, j < len(p) - 1)):
+                if not cut or meet_tree is None:
+                    continue
+                at = p[j] if end else p[i]
+                dn, k = meet_tree.query(at, distance_upper_bound=cw.snap_m)
+                if not np.isfinite(dn):
+                    continue
+                node = meet_tree.data[k]
+                lo, hi = (max(0, j - int(cw.snap_m / step) - 1), min(len(p), j + int(cw.snap_m / step) + 2)) if end else \
+                         (max(0, i - int(cw.snap_m / step) - 1), min(len(p), i + int(cw.snap_m / step) + 2))
+                m = lo + int(np.argmin(np.hypot(*(p[lo:hi] - node).T)))
+                if end:
+                    b = s[m]
+                else:
+                    a = s[m]
+                moves.append((end, node - p[m]))
+            if b - a > 2 * step:
+                pts, sa = _piece(road.xy, a, b)
+                for end, delta in moves:
+                    w = np.clip(1.0 - ((b - sa) if end else (sa - a)) / cw.blend_m, 0.0, 1.0)
+                    pts = pts + w[:, None] * delta[None, :]
+                out.append(Road(road.cls, road.name, pts, road.ids))
+            i = j + 1
+
+    # Roads ending between the carriageways of a replaced stretch end on the one they cross last.
+    rec_used = np.zeros(len(cways), dtype=bool)
+    rec_used[np.unique(Ra[used])] = True
+    trimmed = 0
+    for r in out:
+        for end in (0, 1):
+            xy = r.xy if end else r.xy[::-1]
+            pt = xy[0]
+            _, ci = tree.query(pt)
+            if not rec_used[Ra[ci]]:
+                continue
+            pr = pair_at(pt, Da[ci], tree.query_ball_point(pt, cw.max_offset_m))
+            if pr is None or not (pr[3] < 0 < pr[2]):
+                continue
+            # Arc lengths (from this end) where the line crosses a carriageway near it.
+            near = set(Ra[tree.query_ball_point(pt, cw.max_offset_m + cw.blend_m)].tolist())
+            best = None
+            for c in near:
+                xs = _crossings(xy, cways[c])
+                xs = xs[xs <= cw.max_offset_m + cw.blend_m]
+                if len(xs) and (best is None or xs.min() < best):
+                    best = float(xs.min())
+            if best is None or best >= _arc(xy)[-1] - 2 * step:
+                continue
+            pts, _ = _piece(xy, best, float(_arc(xy)[-1]))
+            r.xy = pts if end else pts[::-1]
+            trimmed += 1
+    print(f"  divided roads: {replaced / 1000:.1f} km of {cut_roads} register lines replaced by OSM carriageways "
+          f"({rec_used.sum()} of {len(cways)} carriageway ways); {trimmed} road ends cut back from a median")
+    used_arcs = []
+    for k in range(len(cways)):
+        u = Sa[(Ra == k) & used]
+        # Spans [from, to] of used points, joined across gaps of up to close_gap_m.
+        spans = []
+        for x in u:
+            if spans and x - spans[-1][1] <= cw.close_gap_m:
+                spans[-1][1] = x
+            else:
+                spans.append([x, x])
+        used_arcs.append(np.array([[a - step, b + step] for a, b in spans]).reshape(-1, 2))
+    return out, used_arcs
+
+
+def offset_merges(roads: list[Road], carriageway_classes: set[int], widths: dict[int, float], skip: set[int],
+                  max_angle_deg: float = 35.0, blend_m: float = 40.0, step_m: float = 2.0) -> int:
+    """Moves the end of a road meeting a one-way carriageway at a shallow angle (a ramp merging or
+    splitting off: OSM ends it on the carriageway's centreline) out to that carriageway's edge on the
+    road's side, bending it back over `blend_m`, so the two lie side by side where they meet (an
+    acceleration or deceleration lane) instead of one on top of the other. Returns the number of
+    ends moved. Roads of `skip` classes (roundabout rings) and closed lines stay."""
+    from scipy.spatial import cKDTree
+
+    segs = [(r, k) for r in roads if r.cls in carriageway_classes for k in range(len(r.xy) - 1)]
+    if not segs:
+        return 0
+    mids = np.array([(r.xy[k] + r.xy[k + 1]) / 2 for r, k in segs])
+    lens = np.array([float(np.hypot(*(r.xy[k + 1] - r.xy[k]))) for r, k in segs])
+    tree = cKDTree(mids)
+    reach = float(lens.max()) / 2 + 1.0
+    cos_max = math.cos(math.radians(max_angle_deg))
+    moved = 0
+    for r in roads:
+        if r.cls in carriageway_classes or r.cls in skip or len(r.xy) < 2 or float(np.hypot(*(r.xy[0] - r.xy[-1]))) < 0.5:
+            continue
+        for end in (0, 1):
+            xy = r.xy if end == 0 else r.xy[::-1]
+            e = xy[0]
+            best = None
+            for i in tree.query_ball_point(e, reach):
+                c, k = segs[i]
+                a, b = c.xy[k], c.xy[k + 1]
+                d = b - a
+                t = float(np.clip(np.dot(e - a, d) / max(float(np.dot(d, d)), 1e-12), 0.0, 1.0))
+                dist = float(np.hypot(*(a + t * d - e)))
+                if dist < 1.0 and (best is None or dist < best[0]):
+                    best = (dist, c, d / max(float(np.hypot(*d)), 1e-9), a + t * d)
+            if best is None:
+                continue
+            _, c, tdir, foot = best
+            arc = _arc(xy)
+            if arc[-1] < 2 * blend_m / 3:
+                continue
+            ahead = min(30.0, arc[-1] / 2)
+            q = np.array([np.interp(ahead, arc, xy[:, 0]), np.interp(ahead, arc, xy[:, 1])])
+            u = (q - e) / max(float(np.hypot(*(q - e))), 1e-9)
+            if abs(float(np.dot(u, tdir))) < cos_max:
+                continue
+            # The side the road leaves to (x east, y north: left of tdir is (-ty, tx)).
+            left = np.array([-tdir[1], tdir[0]])
+            side = 1.0 if float(np.dot(q - foot, left)) > 0 else -1.0
+            shift = left * side * widths[c.cls] / 2 + (foot - e)
+            pts, sa = _densify(xy, step_m)
+            w = np.clip(1.0 - sa / blend_m, 0.0, 1.0)
+            w = w * w * (3 - 2 * w)
+            near = sa < blend_m
+            keep = (_arc(xy) > blend_m)
+            new = np.vstack([pts[near] + w[near, None] * shift[None, :], xy[keep]])
+            r.xy = new if end == 0 else new[::-1]
+            moved += 1
+    return moved
+
+
 def osm_streets(cfg: StreetsConfig, crs, rect: tuple[float, float, float, float], cache_dir: Path,
-                existing: list[Road], existing_widths: list[float], class_offset: int) -> list[Road]:
+                existing: list[Road], existing_widths: list[float], class_offset: int) -> tuple[list[Road], list[Road]]:
     """Fetch, classify, project, deduplicate against `existing` roads, join, clip and simplify the
-    OSM streets of the world. Classes are numbered from `class_offset` (after the main source's)."""
+    OSM streets of the world. Classes are numbered from `class_offset` (after the main source's).
+    Where OSM maps a road of `existing` as two carriageways, they replace it (replace_divided).
+    Returns the (new) existing roads and the streets."""
     from scipy.spatial import cKDTree
 
     to_ll = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
@@ -663,6 +1020,30 @@ def osm_streets(cfg: StreetsConfig, crs, rect: tuple[float, float, float, float]
     min_x, min_y, max_x, max_y = rect
     lon, lat = to_ll.transform([min_x, max_x, min_x, max_x], [min_y, min_y, max_y, max_y])
     ways = _fetch_osm_streets(cfg, (min(lon) - 0.01, min(lat) - 0.01, max(lon) + 0.01, max(lat) + 0.01), cache_dir)
+
+    # Project every way; one-way carriageways are drawn in their direction of travel.
+    items: list[tuple[dict, dict, np.ndarray, int]] = []
+    for w in ways:
+        tags = w.get("tags", {})
+        g = w["geometry"]
+        x, y = to_dst.transform([p["lon"] for p in g], [p["lat"] for p in g])
+        xy = np.stack([x, y], axis=1)
+        if len(xy) < 2 or xy[:, 0].max() < min_x or xy[:, 0].min() > max_x or xy[:, 1].max() < min_y or xy[:, 1].min() > max_y:
+            continue
+        d = np.hypot(*np.diff(xy, axis=0).T)
+        xy = xy[np.concatenate([[True], d > 1e-3])]
+        if len(xy) < 2:
+            continue
+        ow = _oneway(cfg.carriageways, tags) if cfg.carriageways else 0
+        if ow < 0:
+            xy = xy[::-1]
+        items.append((w, tags, xy, ow))
+
+    used_arcs: dict[int, np.ndarray] = {}
+    if cfg.carriageways:
+        cand = [n for n, it in enumerate(items) if it[3] != 0 and _carriageway_class(cfg, it[1]) is not None]
+        existing, arcs = replace_divided(existing, [items[n][2] for n in cand], cfg.carriageways)
+        used_arcs = {n: a for n, a in zip(cand, arcs) if len(a)}
 
     pts, half = [], []
     for r in existing:
@@ -675,38 +1056,33 @@ def osm_streets(cfg: StreetsConfig, crs, rect: tuple[float, float, float, float]
     class_index = {c.name: class_offset + i for i, c in enumerate(cfg.classes)}
     roads: list[Road] = []
     kept = cut = 0
-    for w in ways:
-        tags = w.get("tags", {})
-        cls = _street_class(cfg, tags)
+    for n, (w, tags, xy, ow) in enumerate(items):
+        exempt = used_arcs.get(n)
+        cls = _carriageway_class(cfg, tags) if exempt is not None else _street_class(cfg, tags)
         if cls is None:
-            continue
-        g = w["geometry"]
-        x, y = to_dst.transform([p["lon"] for p in g], [p["lat"] for p in g])
-        xy = np.stack([x, y], axis=1)
-        if len(xy) < 2 or xy[:, 0].max() < min_x or xy[:, 0].min() > max_x or xy[:, 1].max() < min_y or xy[:, 1].min() > max_y:
-            continue
-        d = np.hypot(*np.diff(xy, axis=0).T)
-        xy = xy[np.concatenate([[True], d > 1e-3])]
-        if len(xy) < 2:
             continue
         # Roundabout rings are taken whole: the register runs its road along part of a ring
         # (cut_at_rings removes that part), and the rest of the ring is only in OSM.
         whole = cls in cfg.roundabout_classes or cls in cfg.keep_whole
-        parts = _drop_duplicates(xy, tree, half_arr, cfg) if tree is not None and not whole else [xy]
+        parts = _drop_duplicates(xy, tree, half_arr, cfg, exempt) if tree is not None and not whole else [xy]
         if len(parts) != 1 or len(parts[0]) != len(xy):
             cut += 1
         for part in parts:
             roads.append(Road(class_index[cls], tags.get("name", ""), part, [f"osm:{w['id']}"]))
             kept += 1
     print(f"  OSM streets: {len(ways)} ways, {kept} lines kept ({cut} cut where they run along a public road)")
-    roads = _join(roads, cfg.join_tolerance_m)
+    directed = {class_index[c] for c in cfg.carriageways.classes} if cfg.carriageways else set()
+    roads = _join(roads, cfg.join_tolerance_m, directed)
+    if directed:
+        widths = {class_index[c.name]: c.width for c in cfg.classes}
+        print(f"  merges: {offset_merges(roads, directed, widths, {class_index[c] for c in cfg.roundabout_classes})} road ends moved to the edge of the carriageway they join")
     out = []
     for r in roads:
         for part in _clip(r.xy, rect):
             xy = _simplify(part, cfg.simplify_m)
             if len(xy) >= 2:
                 out.append(Road(r.cls, r.name, xy, r.ids))
-    return out
+    return existing, out
 
 
 def _inside(pts: np.ndarray, poly: np.ndarray) -> np.ndarray:

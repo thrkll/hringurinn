@@ -183,6 +183,9 @@ export const config = {
    * roads; narrow sealed roads have dashed edge lines only; gravel roads are not marked.
    */
   roads: {
+    /** Where a carriageway runs straight on into a narrower one (a lane ends), it narrows to it
+     *  over this many metres (an Icelandic lane taper is about 1:25). */
+    taper: 80,
     /** Circular bends in metres. Limit displacement from the surveyed corner and chord error. */
     bends: { maxTrim: 35, maxOffset: 2.5, chordError: 0.035, maxStepDegrees: 6 },
     /** Ribbons are built for tiles up to this level (0 = 10 m samples); coarser tiles show none (?roadlod=). */
@@ -224,8 +227,9 @@ export const config = {
     },
     /** Markings per class: full = dashed centre + solid edges, centre = dashed centre + dashed
      *  edges, edges = dashed edges only, wide = double centre + lane lines + solid edges, solid =
-     *  solid edges only (one-lane ramps). */
-    markings: { motorway: 'wide', trunk_wide: 'wide', trunk: 'full', paved: 'centre', paved_narrow: 'edges', street_main: 'centre', ramp: 'solid', roundabout: 'solid', roundabout_2: 'full' } as Record<string, string>,
+     *  solid edges only (one-lane ramps), lanes = solid edges + dashed lane lines, one lane per
+     *  4 m (one-way carriageways of divided roads). */
+    markings: { motorway: 'wide', trunk_wide: 'wide', trunk: 'full', paved: 'centre', paved_narrow: 'edges', street_main: 'centre', ramp: 'solid', roundabout: 'solid', roundabout_2: 'full', oneway_1: 'lanes', oneway_2: 'lanes', oneway_3: 'lanes' } as Record<string, string>,
     /** Junctions (roads.ts findJunctions): sidewalks, shoulders and edge lines open where another
      *  road joins, with kerbs rounded to this radius (m); the corner is filled with the surface. */
     junctionCorner: 2.5,
@@ -267,7 +271,10 @@ export const config = {
     /** Tiles farther than this (m) from the focus draw no furniture: it is sub-pixel there. */
     drawDistance: 1500,
     posts: {
-      classes: ['motorway', 'trunk_wide', 'trunk', 'ramp', 'paved', 'paved_narrow', 'gravel', 'gravel_narrow'],
+      classes: ['motorway', 'trunk_wide', 'trunk', 'ramp', 'paved', 'paved_narrow', 'gravel', 'gravel_narrow', 'oneway_1', 'oneway_2', 'oneway_3'],
+      /** One-way carriageways: posts only on the right of the direction of travel (the median,
+       *  with its barrier, is on the left). */
+      rightOnly: ['oneway_1', 'oneway_2', 'oneway_3'],
       spacing: 50,
       /** Metres beyond the shoulder (config.roads.shoulder). */
       beyondShoulder: 0.5,

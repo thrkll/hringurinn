@@ -41,6 +41,10 @@ export interface RoadLine {
   joins?: number[];
   /** Ends that run straight on into another road (a split way, no junction): bit 1 start, bit 2 end. */
   through?: number;
+  /** Driven half width of the same road (same name) running straight on at the start and at the
+   *  end (0: none, -1: more than one): where it is narrower (a carriageway losing a lane), the
+   *  ribbon tapers to it. A road joining another at a shallow angle (a ramp) tapers to LANE_END. */
+  onward?: [number, number];
   /** Bridge spans on this road, in order along it (see Bridge). */
   spans?: RoadSpan[];
   /** Stretches inside junction shapes (junctions.ts): [s0, s1, junction index] each. Where the
@@ -48,6 +52,9 @@ export interface RoadLine {
   cuts?: number[];
   /** Cached isRing. */
   ring?: boolean;
+  /** Wear age 0–1 (roadAge): shared by every line of one named road (the carriageways and
+   *  sections of a divided road), else from the id. */
+  age?: number;
 }
 
 /** A stretch of a road on a bridge deck: arc lengths and deck heights along the road. */
@@ -173,7 +180,8 @@ export function parseRoadFile(raw: RawRoadFile): RoadFile {
       minZ = Math.min(minZ, zs[k]);
       maxZ = Math.max(maxZ, zs[k]);
     }
-    roads.push({ id: r.id, cls: r.c, name: r.n, xs, zs, cum, length: cum[n - 1], minX, minZ, maxX, maxZ });
+    const name = r.n >= 0 ? raw.names[r.n] : undefined;
+    roads.push({ id: r.id, cls: r.c, name: r.n, xs, zs, cum, length: cum[n - 1], minX, minZ, maxX, maxZ, age: name ? roadAge(nameHash(name)) : roadAge(r.id) });
   }
   const kept = dropCovered(roads);
   return { names: raw.names, roads: kept, bridges: parseBridges(raw.bridges ?? [], kept) };
@@ -513,17 +521,31 @@ const LEFT = -1, RIGHT = 1, BOTH = 0;
  *   road, on the side the joining road comes from, and one on both sides of the joining road's
  *   end, as far as the other road's driven edge;
  * - ends meeting ends: straight on (under 30°) is the same street split into two ways (`through`,
- *   no junction); otherwise the other ends there get a junction on the joining road's side.
+ *   no junction); otherwise the other ends there get a junction on the joining road's side;
+ * - a road joining at a shallow angle (under 30°: a T along the road, or ends side by side, as
+ *   ramps merge and split off) gets no junction zone: the overlap mask opens the edges there.
+ *   Its meeting point is still recorded for junctions.ts.
  * With `meets`, every meeting point is appended as x, z, road a, s on a, road b, s on b (indices
  * into `roads`) and 1 for ends running straight on (else 0), for junctions.ts.
  */
+/** Width a merging or diverging lane tapers to at its end (driven half width, metres). */
+const LANE_END = 0.3;
+
 export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32, meets?: number[]): void {
+  // A road (a ramp) joining or leaving a more major road, at least as wide, at a shallow angle
+  // tapers to nothing there, like an acceleration or deceleration lane (unless the same road runs on).
+  const laneEnd = (b: RoadLine, atEnd: boolean, a: RoadLine) => {
+    if (b.cls <= a.cls || (a.name >= 0 && a.name === b.name) || (drivenHalf[b.cls] ?? 3) > (drivenHalf[a.cls] ?? 3) + 0.25) return;
+    const e = atEnd ? 1 : 0;
+    if (!b.onward![e]) b.onward![e] = LANE_END;
+  };
   const hash = new Map<number, number[]>(); // cell → road index, segment index pairs
   const key = (cx: number, cz: number) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
   for (let r = 0; r < roads.length; r++) {
     const road = roads[r];
     road.joins = [];
     road.through = 0;
+    road.onward = [0, 0];
     for (let k = 0; k + 1 < road.xs.length; k++) {
       const cx0 = Math.floor(Math.min(road.xs[k], road.xs[k + 1]) / cell), cx1 = Math.floor(Math.max(road.xs[k], road.xs[k + 1]) / cell);
       const cz0 = Math.floor(Math.min(road.zs[k], road.zs[k + 1]) / cell), cz1 = Math.floor(Math.max(road.zs[k], road.zs[k + 1]) / cell);
@@ -604,9 +626,15 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
         const aEnd = isRing(a) ? 0 : s < 1.5 ? 1 : s > a.length - 1.5 ? 2 : 0;
         if (!aEnd) {
           if (spanAt(a, s)) continue; // ends under (or over) a bridge deck
-          // A T: an opening on a's side, and the joining road's own sidewalks stop at a's kerb.
-          a.joins!.push(s, half(b), sideAt(a, s, qx, qz), b.cls);
-          if (half(a) - d > 0.25) b.joins!.push(atEnd ? b.length : 0, half(a) - d, BOTH, a.cls);
+          // A T: an opening on a's side, and the joining road's own sidewalks stop at a's kerb. A
+          // road joining at a shallow angle (a ramp merging or splitting off) gets no opening: the
+          // overlap mask opens the edges where the two carriageways overlap.
+          const [, , tax, taz] = pointAt(a, s);
+          const ux = qx - ex, uz = qz - ez, ul = Math.hypot(ux, uz);
+          const shallow = ul > 1e-6 && Math.abs((ux * tax + uz * taz) / ul) > Math.cos(Math.PI / 6);
+          if (!shallow) a.joins!.push(s, half(b), sideAt(a, s, qx, qz), b.cls);
+          if (!shallow && half(a) - d > 0.25) b.joins!.push(atEnd ? b.length : 0, half(a) - d, BOTH, a.cls);
+          if (shallow) laneEnd(b, atEnd, a);
           if (meets) {
             const [px, pz] = pointAt(a, s);
             meets.push(px, pz, ra, s, r, atEnd ? b.length : 0, 0);
@@ -621,9 +649,17 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
         const px = atEnd ? -btx : btx, pz = atEnd ? -btz : btz;
         if (ox * px + oz * pz < -Math.cos(Math.PI / 6)) {
           b.through! |= atEnd ? 2 : 1;
+          // The same road running on (same name): its width, for a taper; -1 where it splits.
+          if (a.name >= 0 && a.name === b.name) {
+            const cur = b.onward![atEnd ? 1 : 0];
+            b.onward![atEnd ? 1 : 0] = cur && cur !== LANE_END ? -1 : half(a);
+          }
           meets?.push(ex, ez, ra, aEnd === 1 ? 0 : a.length, r, atEnd ? b.length : 0, 1);
         } else {
-          a.joins!.push(aEnd === 1 ? 0 : a.length, half(b), sideAt(a, aEnd === 1 ? Math.min(1, a.length) : Math.max(0, a.length - 1), qx, qz), b.cls);
+          // Side by side from the meeting point (a merge or a split): no opening, as for a shallow T.
+          if (ox * px + oz * pz < Math.cos(Math.PI / 6)) {
+            a.joins!.push(aEnd === 1 ? 0 : a.length, half(b), sideAt(a, aEnd === 1 ? Math.min(1, a.length) : Math.max(0, a.length - 1), qx, qz), b.cls);
+          } else laneEnd(b, atEnd, a);
           meets?.push(ex, ez, ra, aEnd === 1 ? 0 : a.length, r, atEnd ? b.length : 0, 0);
         }
       }
@@ -687,6 +723,13 @@ export function inCut(road: RoadLine, s: number, shapes: Uint8Array, margin: num
 }
 
 /** The wear age of a road (0–1), a hash of its id: the `join` attribute's fourth value. */
+/** FNV-1a hash of a road name (so one named road gets one age in every root file). */
+function nameHash(name: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+  return h | 0;
+}
+
 export function roadAge(id: number): number {
   let rh = Math.imul(id | 0, 0x9e3779b1);
   rh ^= rh >>> 15;
@@ -726,6 +769,9 @@ export interface RoadMeshParams {
   drivenHalf: number[];
   /** Draw junction shapes on this tile (junctions.ts), and how they are built. */
   junctions?: JunctionOptions | null;
+  /** Where a road runs straight on into a narrower one (a lane ends), it narrows to that road's
+   *  width over this many metres (default 80). */
+  taper?: number;
 }
 
 /**
@@ -744,7 +790,7 @@ export interface RoadMeshArrays {
   normals: Float32Array;
   /** Per vertex: across (signed metres from the centreline, + left), along (metres from the line's
    *  start), distance to the nearer line end (metres; ends running straight on into another road
-   *  do not count), class index. */
+   *  do not count), class index (+ 0.1 × how much narrower the driven half width is, see taperAt). */
   road: Float32Array;
   /** Per vertex: distance along the road to the nearest junction zone on the left, on the right
    *  and of a crossing (negative inside; 99: none near), and a hash of the road id (0–1). */
@@ -899,6 +945,31 @@ function deckHalf(sp: RoadSpan): number {
   return Math.max(1, sp.half - KERB);
 }
 
+/**
+ * How much narrower than its class the driven surface is at arc length s (metres, per side): near
+ * an end running straight on into a narrower road it tapers to that road's width (a smoothstep over
+ * `taper` metres, at most half the road), unless that end lies in a junction shape.
+ */
+function taperAt(road: RoadLine, s: number, hw: number, taper: number): number {
+  const on = road.onward;
+  if (!on) return 0;
+  let d = 0;
+  const len = Math.min(taper, 0.5 * road.length);
+  for (let e = 0; e < 2; e++) {
+    const nh = on[e];
+    if (!(nh > 0) || nh > hw - 0.25) continue;
+    const dist = e === 0 ? s : road.length - s;
+    if (dist >= len) continue;
+    const c = road.cuts;
+    let cut = false;
+    for (let k = 0; c && k < c.length && !cut; k += 3) cut = e === 0 ? c[k] < 1 : c[k + 1] > road.length - 1;
+    if (cut) continue;
+    const t = dist / len;
+    d = Math.max(d, (hw - nh) * (1 - t * t * (3 - 2 * t)));
+  }
+  return Math.min(d, 4);
+}
+
 /** Ribbon half width at arc length s: the class's, narrowed onto and near decks. */
 function ribbonHalf(road: RoadLine, s: number, W: number): number {
   let w = W;
@@ -932,7 +1003,7 @@ function emitRun(
   shapes?: Uint8Array,
 ): void {
   const jd = [0, 0, 0];
-  const roadHash = roadAge(road.id);
+  const roadHash = road.age ?? roadAge(road.id);
   const W = p.halfWidths[road.cls];
   const lift = p.lifts[road.cls];
   const inv = 1 / p.cellSize;
@@ -970,7 +1041,10 @@ function emitRun(
     const endDist = Math.min(through & 1 ? 99 : ss[i], through & 2 ? 99 : road.length - ss[i]);
     junctionDistances(road, ss[i], p.halfWidths, jd, shapes);
     const span = spanAt(road, ss[i]);
-    const Wi = road.spans ? ribbonHalf(road, ss[i], W) : W;
+    // Narrower near an end running on into a narrower road; the shader gets the amount in the
+    // class attribute's fraction (metres / 10, under 0.5) and draws the edges and lanes to match.
+    const narrow = taperAt(road, ss[i], p.drivenHalf[road.cls] ?? W, p.taper ?? 80);
+    const Wi = (road.spans ? ribbonHalf(road, ss[i], W) : W) - narrow;
     if (overlap && !span) {
       // Where this road's edge (or centre) lies on another road's carriageway (a merge, a ramp
       // splitting off, a dual carriageway, an overlapping copy): open the edge and stop the centre
@@ -1006,7 +1080,7 @@ function emitRun(
         const nl = Math.hypot(gx, 1, gz);
         nrm.push(-gx / nl, 1 / nl, -gz / nl);
       }
-      att.push(a, ss[i], endDist, road.cls);
+      att.push(a, ss[i], endDist, road.cls + 0.1 * narrow);
       jn.push(jd[0], jd[1], jd[2], roadHash);
     }
   }

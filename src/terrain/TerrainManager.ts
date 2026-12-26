@@ -390,6 +390,7 @@ export class TerrainManager {
         lifts: this.roadHalfWidths.map(() => lift),
         spacing: Math.max(r.minSpacing, r.spacingPerCell * info.cellSize),
         drivenHalf: (this.index.manifest.roads?.classes ?? []).map((c) => c.width / 2),
+        taper: r.taper,
         junctions:
           r.junctions.on && info.level <= r.junctions.maxLevel
             ? { ...r.junctions, skip: (this.index.manifest.roads?.classes ?? []).map((c) => c.surface === 'track') }
@@ -644,6 +645,7 @@ function furnitureParams(index: TileIndex): FurnitureParams {
     offsetZ: 0,
     drivenHalf: classes.map((c) => c.width / 2),
     postOffsets: classes.map((c) => (f.posts.classes.includes(c.name) ? c.width / 2 + (config.roads.shoulder[c.surface] ?? 0) + f.posts.beyondShoulder : 0)),
+    postRightOnly: classes.map((c) => (f.posts.rightOnly.includes(c.name) ? 1 : 0)),
     postSpacing: f.posts.spacing,
     postSize: f.posts.size,
     postGap: f.posts.gap,
