@@ -4,10 +4,11 @@
  * thread. Results are returned as transferable typed arrays (no copying).
  */
 import { buildTileMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays } from './heightGrid.ts';
-import { buildRoadMesh, dropInside, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshParams } from './roads.ts';
+import { buildRoadMesh, dropInside, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshOut, type RoadMeshParams } from './roads.ts';
 import { BridgeIndex, emitBridges, type BridgeParams } from './bridges.ts';
 import { finishArrays, furnitureInto, parseRailFile, placeRails, RoadIndex, type FurnitureArrays, type PlaceRailOptions, type FurnitureParams, type RailFile } from './furniture.ts';
 import { Builder } from './meshBuilder.ts';
+import { buildJunctions, emitJunctions, junctionsDrawn, type Junction, type JunctionOptions } from './junctions.ts';
 
 export interface TileWorkerRequest {
   id: number;
@@ -65,13 +66,25 @@ function roadFile(url: string, drivenHalf: number[]): Promise<RoadFile> {
     file = readTile(url).then((r) => {
       const f = parseRoadFile(JSON.parse(new TextDecoder().decode(r.data)));
       dropInside(f, drivenHalf);
-      findJunctions(f.roads, drivenHalf);
+      const meets: number[] = [];
+      findJunctions(f.roads, drivenHalf, 32, meets);
+      meetsOf.set(f, meets);
       return f;
     });
     file.catch(() => roadFiles.delete(url)); // retried with the next tile
     roadFiles.set(url, file);
   }
   return file;
+}
+
+/** Meeting points of each road file's roads (findJunctions), and its junction shapes once built. */
+const meetsOf = new WeakMap<RoadFile, number[]>();
+const junctionsOf = new WeakMap<RoadFile, Junction[]>();
+
+function junctions(file: RoadFile, drivenHalf: number[], options: JunctionOptions): Junction[] {
+  let js = junctionsOf.get(file);
+  if (!js) junctionsOf.set(file, (js = buildJunctions(file.roads, meetsOf.get(file) ?? [], drivenHalf, options)));
+  return js;
 }
 
 /** Road furniture and bridges for a tile (TerrainManager.furnitureRequest). */
@@ -146,7 +159,13 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
       const file = await roadFile(req.roads.url, req.roads.params.drivenHalf);
       const rp = req.roads.params;
       const ri = roadIndex(file, rp.drivenHalf);
-      roads = buildRoadMesh(file.roads, heights, rp, (x, z, road, centre) => ri.clearOf(x, z, road, rp.halfWidths, centre ? road.cls : Infinity, centre));
+      let shapes: { drawn: Uint8Array; emit: (out: RoadMeshOut) => void } | undefined;
+      if (rp.junctions) {
+        const js = junctions(file, rp.drivenHalf, rp.junctions);
+        const drawn = junctionsDrawn(js, rp.halfWidths);
+        shapes = { drawn, emit: (out) => emitJunctions(js, drawn, heights, rp, out) };
+      }
+      roads = buildRoadMesh(file.roads, heights, rp, (x, z, road, centre) => ri.clearOf(x, z, road, rp.halfWidths, centre ? road.cls : Infinity, centre), shapes);
       const f = req.furniture;
       if (f) {
         const out = new Builder();

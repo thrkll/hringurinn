@@ -494,7 +494,20 @@ stores the car's projected position and heading every 5 s when it is dry and int
     road ending on another's carriageway), and ends meeting ends, either running straight on
     (one street split into two ways: no junction, markings carry on) or at an angle. Each
     junction is stored on the road with its side (left, right or both) and the joining road's
-    class, so tiles that do not draw that class ignore it.
+    class, so tiles that do not draw that class ignore it. A roundabout ring has no ends: a road
+    meeting it at the ring's start point is a T, never a continuation.
+  - **Junction shapes** (`junctions.ts`, after osm2streets' intersection polygons, on levels up to
+    `roads.junctions.maxLevel`): the meeting points are clustered into junctions; every road
+    leaving one is a leg, cut back to where its driven edges clear its neighbours' plus a
+    rounded kerb (`cornerRadius`), at most half way to the next junction (so neighbours meet
+    there) and at most `maxTrim`. The junction is one polygon (mouths joined by kerb lines;
+    folded-over corner loops are cut off) drawn as a plain patch of the widest road's surface,
+    clipped to the tile's height-grid triangles, with the corner's shoulder or sidewalk as a strip
+    along each kerb line. Ribbons stop at the mouths (`RoadLine.cuts`): a mouth is the ribbon's
+    own cross-section there, and the ribbon keeps a vertex exactly at each cut end. Edge posts
+    stay out of cut stretches. About 17,000 shapes in the sw region, built once per root file and
+    worker (0.3 s for Reykjavík's 8,400 roads); clusters with tracks or that fail are left to the ribbons' junction zones below.
+    `?junctions=0` turns them off.
   - It clips the centrelines to the tile and resamples them every 2 m (level 0) to 8 m
     (level 2), with three vertices across (left edge, centre, right edge), plus a vertex at each
     junction and at the edges of its zone so the interpolated junction distances are exact.

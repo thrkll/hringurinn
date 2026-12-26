@@ -10,6 +10,7 @@
  * small lift against z-fighting.
  */
 import { sampleGrid } from './heightGrid.ts';
+import type { JunctionOptions } from './junctions.ts';
 import { config } from '../config.ts';
 
 export interface RoadClassInfo {
@@ -42,6 +43,11 @@ export interface RoadLine {
   through?: number;
   /** Bridge spans on this road, in order along it (see Bridge). */
   spans?: RoadSpan[];
+  /** Stretches inside junction shapes (junctions.ts): [s0, s1, junction index] each. Where the
+   *  junction is drawn, the ribbon stops there and the junction's patch takes over. */
+  cuts?: number[];
+  /** Cached isRing. */
+  ring?: boolean;
 }
 
 /** A stretch of a road on a bridge deck: arc lengths and deck heights along the road. */
@@ -508,8 +514,10 @@ const LEFT = -1, RIGHT = 1, BOTH = 0;
  *   end, as far as the other road's driven edge;
  * - ends meeting ends: straight on (under 30°) is the same street split into two ways (`through`,
  *   no junction); otherwise the other ends there get a junction on the joining road's side.
+ * With `meets`, every meeting point is appended as x, z, road a, s on a, road b, s on b (indices
+ * into `roads`) and 1 for ends running straight on (else 0), for junctions.ts.
  */
-export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32): void {
+export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32, meets?: number[]): void {
   const hash = new Map<number, number[]>(); // cell → road index, segment index pairs
   const key = (cx: number, cz: number) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
   for (let r = 0; r < roads.length; r++) {
@@ -561,12 +569,14 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
         seen.add(pair);
         a.joins!.push(sa, half(b), BOTH, b.cls);
         b.joins!.push(sb, half(a), BOTH, a.cls);
+        meets?.push(x, z, ra, sa, rb, sb, 0);
       }
     }
   }
   // 2. Road ends: Ts, and ends meeting ends.
   for (let r = 0; r < roads.length; r++) {
     const b = roads[r];
+    if (isRing(b)) continue; // no ends
     for (const atEnd of [false, true]) {
       const ex = atEnd ? b.xs[b.xs.length - 1] : b.xs[0], ez = atEnd ? b.zs[b.zs.length - 1] : b.zs[0];
       // A point a few metres into the joining road, to tell its side and direction.
@@ -590,12 +600,17 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
       for (const [ra, [d, s]] of best) {
         const a = roads[ra];
         if (d > half(a) + 0.5) continue;
-        const aEnd = s < 1.5 ? 1 : s > a.length - 1.5 ? 2 : 0;
+        // A ring's start is not an end: a road meeting it there is a T.
+        const aEnd = isRing(a) ? 0 : s < 1.5 ? 1 : s > a.length - 1.5 ? 2 : 0;
         if (!aEnd) {
           if (spanAt(a, s)) continue; // ends under (or over) a bridge deck
           // A T: an opening on a's side, and the joining road's own sidewalks stop at a's kerb.
           a.joins!.push(s, half(b), sideAt(a, s, qx, qz), b.cls);
           if (half(a) - d > 0.25) b.joins!.push(atEnd ? b.length : 0, half(a) - d, BOTH, a.cls);
+          if (meets) {
+            const [px, pz] = pointAt(a, s);
+            meets.push(px, pz, ra, s, r, atEnd ? b.length : 0, 0);
+          }
           continue;
         }
         // Ends meet: straight on (a split way) or a corner.
@@ -606,16 +621,23 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
         const px = atEnd ? -btx : btx, pz = atEnd ? -btz : btz;
         if (ox * px + oz * pz < -Math.cos(Math.PI / 6)) {
           b.through! |= atEnd ? 2 : 1;
+          meets?.push(ex, ez, ra, aEnd === 1 ? 0 : a.length, r, atEnd ? b.length : 0, 1);
         } else {
           a.joins!.push(aEnd === 1 ? 0 : a.length, half(b), sideAt(a, aEnd === 1 ? Math.min(1, a.length) : Math.max(0, a.length - 1), qx, qz), b.cls);
+          meets?.push(ex, ez, ra, aEnd === 1 ? 0 : a.length, r, atEnd ? b.length : 0, 0);
         }
       }
     }
   }
 }
 
+/** A closed road (a roundabout ring): its start and end are one point, not ends. */
+export function isRing(r: RoadLine): boolean {
+  return (r.ring ??= r.length > 20 && Math.hypot(r.xs[r.xs.length - 1] - r.xs[0], r.zs[r.zs.length - 1] - r.zs[0]) < 0.5);
+}
+
 /** Point and unit direction of road r at arc length s: [x, z, tx, tz]. */
-function pointAt(r: RoadLine, s: number): [number, number, number, number] {
+export function pointAt(r: RoadLine, s: number): [number, number, number, number] {
   s = Math.min(r.length, Math.max(0, s));
   let lo = 0, hi = r.cum.length - 1;
   while (hi - lo > 1) {
@@ -635,12 +657,13 @@ function pointAt(r: RoadLine, s: number): [number, number, number, number] {
  * either side of the junction. Junctions with roads not drawn on this tile (`drawn` half width 0,
  * e.g. footpaths) do not count. 99 when there is none near.
  */
-function junctionDistances(road: RoadLine, s: number, drawn: number[], out: number[]): void {
+function junctionDistances(road: RoadLine, s: number, drawn: number[], out: number[], shapes?: Uint8Array): void {
   let l = 99, r = 99, c = 99;
   const j = road.joins;
   if (j) {
     for (let k = 0; k < j.length; k += 4) {
       if (!(drawn[j[k + 3]] > 0)) continue;
+      if (shapes && inCut(road, j[k], shapes, 0.01)) continue; // the junction's shape draws it
       const d = Math.abs(s - j[k]) - j[k + 1];
       const side = j[k + 2];
       if (side !== RIGHT) l = Math.min(l, d);
@@ -651,6 +674,39 @@ function junctionDistances(road: RoadLine, s: number, drawn: number[], out: numb
   out[0] = Math.min(l, 99);
   out[1] = Math.min(r, 99);
   out[2] = Math.min(c, 99);
+}
+
+/** Whether arc length s lies inside (within `margin` of) a cut of a junction drawn as a shape. */
+export function inCut(road: RoadLine, s: number, shapes: Uint8Array, margin: number): boolean {
+  const c = road.cuts;
+  if (!c) return false;
+  for (let k = 0; k < c.length; k += 3) {
+    if (shapes[c[k + 2]] && s > c[k] - margin && s < c[k + 1] + margin) return true;
+  }
+  return false;
+}
+
+/** The wear age of a road (0–1), a hash of its id: the `join` attribute's fourth value. */
+export function roadAge(id: number): number {
+  let rh = Math.imul(id | 0, 0x9e3779b1);
+  rh ^= rh >>> 15;
+  rh = Math.imul(rh, 0x2c1b3c6d);
+  return ((rh ^ (rh >>> 13)) >>> 0) / 4294967296;
+}
+
+/** Vertex and index lists of a road mesh being built (buildRoadMesh, junctions.ts). */
+export interface RoadMeshOut {
+  pos: number[];
+  nrm: number[];
+  att: number[];
+  jn: number[];
+  idx: number[];
+}
+
+/** Junction shapes on a tile (junctions.ts): which are drawn (by index), and what draws them. */
+export interface RoadMeshJunctions {
+  drawn: Uint8Array;
+  emit: (out: RoadMeshOut) => void;
 }
 
 export interface RoadMeshParams {
@@ -668,6 +724,8 @@ export interface RoadMeshParams {
   spacing: number;
   /** Driven half width per class (metres), for finding junctions. */
   drivenHalf: number[];
+  /** Draw junction shapes on this tile (junctions.ts), and how they are built. */
+  junctions?: JunctionOptions | null;
 }
 
 /**
@@ -699,7 +757,7 @@ export interface RoadMeshArrays {
  * mesh). Minor classes come first so major roads are drawn over them at junctions (the material
  * is blended, so draw order decides). Returns null when no road crosses the tile.
  */
-export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshParams, overlap?: RoadOverlap): RoadMeshArrays | null {
+export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshParams, overlap?: RoadOverlap, junctions?: RoadMeshJunctions): RoadMeshArrays | null {
   const size = p.tileCells * p.cellSize;
   let maxHalf = 0;
   for (const w of p.halfWidths) maxHalf = Math.max(maxHalf, w);
@@ -723,9 +781,11 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
   const rs: number[] = [];
   const vertices: number[] = [];
   const ts: number[] = [];
+  const cutTs: number[] = [];
 
+  const shapes = junctions?.drawn;
   const flush = (road: RoadLine) => {
-    if (rx.length >= 2) emitRun(road, rx, rz, rs, vertices, h, p, pos, nrm, att, jn, idx, overlap);
+    if (rx.length >= 2) emitRun(road, rx, rz, rs, vertices, h, p, pos, nrm, att, jn, idx, overlap, shapes);
     rx.length = rz.length = rs.length = vertices.length = 0;
   };
 
@@ -763,7 +823,8 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
       // centre and the edges of its zone) keeps the interpolated distance exact.
       // Likewise the ends of bridge spans (deck and terrain meet) and of the taper to a narrow deck.
       const j = road.joins;
-      if (((j && j.length > 0) || road.spans) && segLen > 0) {
+      const cuts = shapes ? road.cuts : undefined;
+      if (((j && j.length > 0) || road.spans || cuts) && segLen > 0) {
         const first = rx.length > 0 ? t0 + 1e-6 : t0;
         for (let q = 0; j && q < j.length; q += 4) {
           if (!(p.halfWidths[j[q + 3]] > 0)) continue;
@@ -779,25 +840,45 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
             if (t > first && t < t1) ts.push(t);
           }
         }
+        // Junction shapes: the ribbon ends exactly where the shape starts.
+        cutTs.length = 0;
+        for (let q = 0; cuts && q < cuts.length; q += 3) {
+          if (!shapes![cuts[q + 2]]) continue;
+          for (let e = 0; e < 2; e++) {
+            const t = (cuts[q + e] - road.cum[k]) / segLen;
+            if (t > first && t < t1) {
+              ts.push(t);
+              cutTs.push(t);
+            }
+          }
+        }
         ts.sort((u, v) => u - v);
         const minStep = 0.05 / segLen;
         let w = 1;
         for (let r = 1; r < ts.length; r++) {
           if (ts[r] - ts[w - 1] >= minStep) ts[w++] = ts[r];
-          else if (ts[r] === t1) ts[w - 1] = t1; // keep the segment's end exact
+          // Of two points this close keep a cut's end (else the ribbon could stop a point short
+          // of the shape), then the segment's end.
+          else if (cutTs.includes(ts[r]) || (ts[r] === t1 && !cutTs.includes(ts[w - 1]))) ts[w - 1] = ts[r];
         }
         ts.length = w;
       }
       for (const t of ts) {
+        const s = road.cum[k] + segLen * t;
+        if (cuts && inCut(road, s, shapes!, -1e-4)) {
+          flush(road); // inside a junction shape
+          continue;
+        }
         rx.push(ax + dx * t);
         rz.push(az + dz * t);
         vertices.push(t === 0 ? k : t === 1 ? k + 1 : -1);
-        rs.push(road.cum[k] + segLen * t);
+        rs.push(s);
       }
       if (t1 < 1) flush(road); // leaving the tile
     }
     flush(road);
   }
+  junctions?.emit({ pos, nrm, att, jn, idx });
   if (idx.length === 0) return null;
   const vertexCount = pos.length / 3;
   return {
@@ -848,12 +929,10 @@ function emitRun(
   jn: number[],
   idx: number[],
   overlap?: RoadOverlap,
+  shapes?: Uint8Array,
 ): void {
   const jd = [0, 0, 0];
-  let rh = Math.imul(road.id | 0, 0x9e3779b1);
-  rh ^= rh >>> 15;
-  rh = Math.imul(rh, 0x2c1b3c6d);
-  const roadHash = ((rh ^ (rh >>> 13)) >>> 0) / 4294967296;
+  const roadHash = roadAge(road.id);
   const W = p.halfWidths[road.cls];
   const lift = p.lifts[road.cls];
   const inv = 1 / p.cellSize;
@@ -889,7 +968,7 @@ function emitRun(
     const nz = -tx;
     const through = road.through ?? 0;
     const endDist = Math.min(through & 1 ? 99 : ss[i], through & 2 ? 99 : road.length - ss[i]);
-    junctionDistances(road, ss[i], p.halfWidths, jd);
+    junctionDistances(road, ss[i], p.halfWidths, jd, shapes);
     const span = spanAt(road, ss[i]);
     const Wi = road.spans ? ribbonHalf(road, ss[i], W) : W;
     if (overlap && !span) {

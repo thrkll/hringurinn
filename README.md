@@ -31,8 +31,9 @@ is to make the whole of Iceland explorable, including the seabed.
   night. Lawns, gardens, car parks and yards from OSM on the ground around them.
 - Real roads from Vegagerðin, from the Ring Road to F-road tracks, with town streets and motorway
   ramps from OpenStreetMap. Asphalt carries Icelandic markings, patches, cracks and worn paint;
-  gravel roads and tracks have their own look. At junctions and merges sidewalks open with
-  rounded kerbs and markings break; no kerb or line crosses another carriageway. Yellow edge posts line rural
+  gravel roads and tracks have their own look. Junctions and roundabout entries are drawn as one
+  shape each, with rounded kerbs and sidewalks round the corners; at merges sidewalks open and
+  markings break; no kerb or line crosses another carriageway. Yellow edge posts line rural
   roads, their reflectors catching the headlights at night, and Vegagerðin's surveyed guard rails
   (W-beam, wire rope, pipe) stand beside the roads, never across them, with median barriers on
   divided roads, and stop the car. Rivers and lower

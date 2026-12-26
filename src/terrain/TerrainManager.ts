@@ -345,6 +345,10 @@ export class TerrainManager {
         lifts: this.roadHalfWidths.map(() => lift),
         spacing: Math.max(r.minSpacing, r.spacingPerCell * info.cellSize),
         drivenHalf: (this.index.manifest.roads?.classes ?? []).map((c) => c.width / 2),
+        junctions:
+          r.junctions.on && info.level <= r.junctions.maxLevel
+            ? { ...r.junctions, skip: (this.index.manifest.roads?.classes ?? []).map((c) => c.surface === 'track') }
+            : null,
       },
     };
   }

@@ -56,9 +56,10 @@ elevation data at true scale. Read [README.md](README.md) and
   sun shadow (`SunShadow`) also patches the directional light call in `lights_fragment_begin`, in
   `Atmosphere.ts` and `VehicleView.ts`; both throw if that call changes.
 - **Road ribbons take their heights from the tile they are drawn on** (`roads.ts`, built in the
-  worker with the tile mesh), so they match every level of detail. Road corridors are flattened
+  worker with the tile mesh), so they match every level of detail. Junction patches (`junctions.ts`)
+  are clipped to the tile's grid triangles, and a ribbon ends exactly on its junction's mouth. Road corridors are flattened
   in the pipeline before the pyramid is built, so physics, mesh and ribbons share them.
-- `heightGrid.ts`, `roads.ts` and `VehiclePhysics.ts` must not import Three.js or DOM APIs. The worker and the
+- `heightGrid.ts`, `roads.ts`, `junctions.ts` and `VehiclePhysics.ts` must not import Three.js or DOM APIs. The worker and the
   Node tests use them.
 - TypeScript is erasable-only (Node runs the tests with type stripping): no `enum`, no
   `namespace`, no constructor parameter properties. Use `.ts` extensions in relative imports.

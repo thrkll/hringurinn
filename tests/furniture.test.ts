@@ -221,6 +221,15 @@ test('no edge posts in junctions, near line ends, in towns or on water', () => {
   for (const [, z] of dry) assert.ok(z < 80);
 });
 
+test('no edge posts on a stretch inside a junction shape (RoadLine.cuts)', () => {
+  const h = flat();
+  const rs = roads([[0, [[-100, 80], [300, 80]]]]);
+  const index = new RoadIndex(rs, DRIVEN);
+  // Posts at x = 0, 50, 100, 150 (s = 100 … 250); a shape over s 140–160 (x 40–60), 8 m gap.
+  rs[0].cuts = [140, 160, 0];
+  assert.deepEqual(posts(buildFurniture(rs, index, null, h, null, params())).map(([x]) => x), [0, 0, 100, 100, 150, 150]);
+});
+
 test('guard rails stand on the tile surface, face the road and replace the posts beside them', () => {
   const rs = roads([[0, [[-100, 80], [300, 80]]]]);
   const index = new RoadIndex(rs, DRIVEN);

@@ -224,6 +224,15 @@ export const config = {
      *  road joins, with kerbs rounded to this radius (m); the corner is filled with the surface. */
     junctionCorner: 2.5,
     /**
+     * Junction shapes (junctions.ts, after osm2streets): where roads meet, each leg is cut back
+     * until its edges clear its neighbours', plus a kerb of `cornerRadius` metres (at most
+     * `maxTrim` m), and the junction is drawn as one patch with kerb or shoulder strips round its
+     * corners. Legs closer than `mergeAngle` degrees meet at a sharp nose; gaps wider than
+     * `openAngle` get no rounded corner. Drawn on tiles up to `maxLevel` (coarser tiles keep the
+     * ribbons' junction zones); `?junctions=0` turns them off.
+     */
+    junctions: { on: num('junctions', 1) > 0, cornerRadius: 6, maxTrim: 30, mergeAngle: 30, openAngle: 150, maxLevel: 1 },
+    /**
      * Wear. Every road gets its own age from its id (0 new – 1 old): tone = brightness spread
      * between roads; patches = share of 2 × 5 m cells of repaired asphalt on the oldest roads;
      * cracks = darkness of tar-sealed cracks; markings = how patchy the paint gets; crumble = how

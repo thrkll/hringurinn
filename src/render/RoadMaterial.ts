@@ -11,6 +11,8 @@
  *
  * The `join` attribute (roads.ts findJunctions) opens the shoulder or sidewalk where another road
  * joins, with a rounded kerb, breaks the edge lines there and stops centre lines in crossings.
+ * Junction patches (junctions.ts) carry class + 64 and plane coordinates in `road`: the class's
+ * surface with its wear, opaque, with no shoulder, markings or wheel tracks.
  *
  * Every edge fades into the terrain over a few decimetres (blending, no hard cut-out). Lines
  * are antialiased with screen-space derivatives and fade to their average when thinner than a
@@ -108,7 +110,10 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
         '#include <color_fragment>',
         /* glsl */ `#include <color_fragment>
         {
-          int ci = int(vRoad.w + 0.5);
+          // Junction patches (junctions.ts) carry class + 64 and plane coordinates: plain surface.
+          float patchMode = step(63.5, vRoad.w);
+          float notPatch = 1.0 - patchMode;
+          int ci = int(vRoad.w + 0.5 - 64.0 * patchMode);
           vec4 rc = uRoadClass[ci];
           float shoulder = uRoadShoulder[ci];
           float a = vRoad.x;
@@ -136,7 +141,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
           float v = aa - hwE;
           float R = uRoadWear.x;
           float sd = (u < R && v < R) ? R - length(vec2(R) - vec2(u, v)) : min(u, v);
-          float onShoulder = smoothstep(-0.5 * fa, 0.5 * fa, sd) * step(0.01, shoulder);
+          float onShoulder = smoothstep(-0.5 * fa, 0.5 * fa, sd) * step(0.01, shoulder) * notPatch;
           // Inside the zone the joining road is drawn: open up, but fill the rounded corner.
           alpha *= mix(smoothstep(-0.7, -0.2, u), 1.0, smoothstep(-0.5 * fa, 0.5 * fa, -v));
           vec3 shoulderCol = uShoulder * (1.0 + 0.5 * grain);
@@ -153,7 +158,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             // Wheel tracks polished slightly lighter, two per carriageway half.
             float lane = hw > 2.5 ? 0.5 * hw : hw;
             float wt = 1.0 - smoothstep(0.2, 0.5, abs(abs(mod(aa, lane) - 0.5 * lane) - 0.75));
-            col = uPaved * (1.0 + 0.5 * grain) * (1.0 + 0.07 * wt);
+            col = uPaved * (1.0 + 0.5 * grain) * (1.0 + 0.07 * wt * notPatch);
             col *= 1.0 + uRoadWear.y * (fract(age * 7.31) - 0.5);
             // Repaired patches: some 2 × 5 m cells of darker (fresh) or greyer asphalt, faded
             // out where a cell gets small on screen.
@@ -164,7 +169,8 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             vec2 hi = vec2(0.9, 0.95) - 0.3 * vec2(roadHash(cell + 19.0), roadHash(cell + 23.0));
             vec2 pw = vec2(fa * 0.5, fs * 0.2);
             vec2 inP = clamp((f - lo) / pw + 0.5, 0.0, 1.0) * clamp((hi - f) / pw + 0.5, 0.0, 1.0);
-            float repair = inP.x * inP.y * step(1.0 - uRoadWear.z * worn, ph) * (1.0 - smoothstep(0.08, 0.3, fs));
+            // Not on junction patches, whose plane coordinates would square them to the map.
+            float repair = inP.x * inP.y * step(1.0 - uRoadWear.z * worn, ph) * (1.0 - smoothstep(0.08, 0.3, fs)) * notPatch;
             col *= 1.0 - repair * (ph > 1.0 - 0.5 * uRoadWear.z * worn ? 0.22 : -0.08);
             // Sealed cracks: a wavy one along the road and transverse ones every 7–15 m, in
             // stretches; thinner than a pixel they fade to a faint darkening.
@@ -174,7 +180,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             float period = 7.0 + 8.0 * fract(age * 3.7);
             float ts = s + 0.35 * sin(a * 1.9 + age * 9.0) + 0.15 * sin(a * 5.3);
             cr = max(cr, roadLine(mod(ts, period), 0.5 * period, 0.012, fs) * step(0.45, roadHash(vec2(floor(ts / period), 31.0 + age * 77.0))));
-            col *= 1.0 - uRoadWear.w * worn * cr;
+            col *= 1.0 - uRoadWear.w * worn * cr * notPatch;
             int marks = int(rc.z + 0.5);
             float lw = 0.06; // 12 cm lines
             // Edge lines break where a road joins (at the start of the kerb's curve).
@@ -193,6 +199,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             m *= smoothstep(3.0, 9.0, vRoad.z); // no markings at line ends
             // Worn paint: patchy on old roads (fades to its average at a distance).
             m *= 1.0 - uRoadMarkWear * worn * smoothstep(0.35, 0.7, fine.r) * (1.0 - smoothstep(0.05, 0.4, fs));
+            m *= notPatch;
             col = mix(col, uMarking, 0.9 * m);
             mark = m;
           } else if (surface == 1) {
@@ -200,7 +207,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             float t1 = hw > 2.5 ? 0.3 * hw : 0.45 * hw;
             float t2 = hw > 2.5 ? 0.72 * hw : t1;
             float tracks = max(1.0 - smoothstep(0.2, 0.5, abs(aa - t1)), 1.0 - smoothstep(0.2, 0.5, abs(aa - t2)));
-            col = uGravel * (1.0 + 0.45 * grain) * (1.0 - 0.13 * tracks);
+            col = uGravel * (1.0 + 0.45 * grain) * (1.0 - 0.13 * tracks * notPatch);
             col *= 1.0 + 0.7 * uRoadWear.y * (fract(age * 7.31) - 0.5);
           } else {
             float rut = 1.0 - smoothstep(0.18, 0.42, abs(aa - 0.75));
@@ -214,7 +221,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
           diffuseColor.rgb = mix(diffuseColor.rgb, uHaze, uWet * 0.5 * pow(graze, 8.0));
           // Snow: packed and grey-white on the road, cleared where the wheels run.
           diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColour * 0.85, uSnow * 0.6);
-          diffuseColor.a = alpha;
+          diffuseColor.a = mix(alpha, 1.0, patchMode);
         }`,
       ],
     ]);

@@ -681,8 +681,15 @@ function emitPosts(
   }
 }
 
-/** Whether arc length s on the road's side (LEFT or RIGHT) lies within `gap` of a junction zone. */
+/**
+ * Whether arc length s on the road's side (LEFT or RIGHT) lies within `gap` of a junction zone, or
+ * of a stretch inside a junction shape (RoadLine.cuts, set when the tile's roads were built).
+ */
 function inJunction(road: RoadLine, s: number, side: number, gap: number): boolean {
+  const c = road.cuts;
+  for (let k = 0; c && k < c.length; k += 3) {
+    if (s > c[k] - gap && s < c[k + 1] + gap) return true;
+  }
   const j = road.joins;
   if (!j) return false;
   for (let k = 0; k < j.length; k += 4) {
