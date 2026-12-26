@@ -13,6 +13,7 @@ import { crunchNoise, rumbleNoise, whiteNoise } from './buffers.ts';
 import { Gearbox } from './Gearbox.ts';
 import { Radio } from './Radio.ts';
 import { VehicleSound } from './VehicleSound.ts';
+import { WaterSound } from './WaterSound.ts';
 
 export class AudioEngine {
   ctx: AudioContext | null = null;
@@ -32,11 +33,18 @@ export class AudioEngine {
   private suspendTimer = 0;
   private readonly unlock = () => this.start();
   private noise: AudioBuffer | null = null;
+  private waterSound: WaterSound | null = null;
+  private falls = 0;
 
   constructor() {
     window.addEventListener('keydown', this.unlock, true);
     window.addEventListener('pointerdown', this.unlock, true);
     document.addEventListener('visibilitychange', () => this.applyRunning());
+  }
+
+  /** How loud falls are at the car (0–1, TerrainManager.fallLoudness). */
+  setFalls(loudness: number): void {
+    this.falls = loudness;
   }
 
   /** Surface names by index (SurfaceModel.keys), to pick the tyre sound for each wheel. */
@@ -55,6 +63,7 @@ export class AudioEngine {
     if (this.timer < config.audio.updateInterval) return;
     const step = this.timer;
     this.timer = 0;
+    this.waterSound?.set(this.paused ? 0 : this.falls);
     if (this.paused) return;
     if (!vehicle) {
       if (this.vehicleActive) vs.silence();
@@ -272,6 +281,7 @@ export class AudioEngine {
       { white, crunch: crunchNoise(ctx, 3, 2), rumble: rumbleNoise(ctx, 3, 3) },
     );
     this.vehicleSound.setSurfaceKeys(this.surfaceKeys);
+    this.waterSound = new WaterSound(ctx, bus(v.water), white, rumbleNoise(ctx, 3, 7));
     this.radioBus = bus(v.radio * (this.paused ? 0.4 : 1), master);
     this.radio = new Radio(ctx, this.radioBus, (text) => this.onMessage(this.muted ? `${text} · sound off (N)` : text));
     ctx.addEventListener('statechange', () => {

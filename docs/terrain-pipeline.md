@@ -270,11 +270,24 @@ regions have several root tiles, which the game handles as a quadtree forest.
    cover is known and before the pyramid). ÍslandsDEM gives lake and river surfaces, not beds,
    and the sea has no data. The sea is the low (≤ sea level + `sea_margin_m`) area that is missing
    or has a sea material; inland water is the rest of the `water` material. The inland surface
-   is the DEM smoothed over 5×5 cells within the water (at least `min_above_sea_m` above the sea),
-   and the bed goes down by `shore_slope` (6 cm) per metre from the shore, at most `max_depth_m`
-   (4 m), except in road corridors (fords; not under bridge decks). Missing sea
+   is the DEM within the water, median-filtered (the 10 m DEM holds whole metres, so rivers come
+   in 1 m terraces) and smoothed over 9×9 cells (at least `min_above_sea_m` above the sea), and
+   the bed goes down by `shore_slope` (6 cm) per metre from the shore, at most `max_depth_m`
+   (4 m), except in road corridors (fords; not under bridge decks). **Falls** keep their drop:
+   within `fall_radius_m` of an OpenStreetMap waterfall node, where neighbouring water samples
+   differ by `fall_drop_m` (3 m), and on bridged gaps, the surface is smoothed over 3×3 cells only
+   (feathered into the wide smoothing), and the ground under it goes down just 0.3–0.8 m, so the
+   drop shows as water over the rock. The 10 m DEM spreads a fall over a ramp of a few cells:
+   where the water drops 3 m within `fall_cells` (2), each sample takes the nearer of the levels
+   above and below, which gathers the drop into a step (on drops taller than `fall_full_m`, 10 m,
+   only samples within `fall_snap_m`, 2 m, of a level move, so a tall cascade is not lifted far
+   above its gorge); the ground is carved under the lowered samples. The land cover often calls a fall or a gorge rock, which
+   would cut the river there: OSM river and stream lines **bridge** gaps of up to `bridge_cells`
+   (8) samples whose ends both touch water (or one end, at a fall). The OSM ways come from the
+   country extract (cached as `data/cache/osm-water-*.json`) and are credited in the manifest's
+   `water.sources`. Missing sea
    gets a shelf falling `sea_slope` (5 cm) per metre from the coast to the fallback depth. The
-   sea surface is sea level; one ring of cells beyond the shore takes the neighbours' surface, so
+   sea surface is sea level; one ring of cells beyond the shore takes the neighbours' surface (never above its own ground), so
    the water mesh meets the bank. The surface is filtered down the pyramid with a masked tent.
    The beds are estimates (Þingvallavatn is 114 m deep, not 4 m), until real bathymetry exists.
 
@@ -380,7 +393,7 @@ whole in every root tile its bounding box (± 5 m) touches. Parsing: `parseRailF
 | `rails` | absent, or the guard-rail dataset, attribution, licence, `downloaded`, `path`, `kinds`, `roots` (`[x, y, count]`) and `count` |
 | `elevation.min/max` | Range over all levels |
 | `seaLevel`, `fallbackElevation` | Sea plane height and the value used for missing data |
-| `water` | absent, or how the beds were estimated: `beds` note, `shoreSlope`, `maxDepth`, `seaSlope` |
+| `water` | absent, or how the beds were estimated: `beds` note, `shoreSlope`, `maxDepth`, `seaSlope`, and `sources` (OSM's rivers and waterfalls: dataset, attribution, licence, `downloaded`) |
 | `spawn.x/y/elevation/headingDeg` | Spawn point in projected coordinates |
 | `roots` | `[x, y, minHeight, maxHeight, filledFraction, roads]` per available root. The last field indicates a road file. |
 | `tiling.rootPath` | Template for fetching each root index on demand |

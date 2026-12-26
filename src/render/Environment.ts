@@ -55,6 +55,7 @@ export class Environment {
 
     this.terrainMaterial = createTerrainMaterial(this.atmosphere, this.renderer);
     this.water = createWaterMaterials(this.atmosphere);
+    this.water.setViewport(window.innerHeight * this.renderer.getPixelRatio(), this.camera.fov);
     this.scene.add(this.atmosphere.sky);
 
     this.gpuTimer = new GpuTimer(this.renderer);
@@ -68,10 +69,10 @@ export class Environment {
   addWater(level: number): void {
     const size = config.render.renderDistance * 2.5;
     const geometry = new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2);
-    // Deep and still: depth, flow x, flow z per vertex, as on the tiles.
-    const flow = new Float32Array(geometry.attributes.position.count * 3);
-    for (let k = 0; k < flow.length; k += 3) flow[k] = 100;
-    geometry.setAttribute('flow', new THREE.BufferAttribute(flow, 3));
+    // Deep, still and flat: depth, flow x, flow z and steepness per vertex, as on the tiles.
+    const flow = new Float32Array(geometry.attributes.position.count * 4);
+    for (let k = 0; k < flow.length; k += 4) flow[k] = 100;
+    geometry.setAttribute('flow', new THREE.BufferAttribute(flow, 4));
     this.seaPlane = new THREE.Mesh(geometry, this.water.sea);
     this.seaPlane.position.y = level;
     this.seaPlane.name = 'sea';
@@ -102,5 +103,6 @@ export class Environment {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.water.setViewport(window.innerHeight * this.renderer.getPixelRatio(), this.camera.fov);
   }
 }

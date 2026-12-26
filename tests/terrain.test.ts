@@ -176,19 +176,20 @@ test('buildWaterMesh draws the cells with water above the ground, with depth and
   const at = (i: number, j: number) => (j + A) * n + (i + A);
   for (let j = 0; j <= 10; j++) for (let i = 0; i <= 10; i++) [h[at(i, j)], w[at(i, j)]] = [48, 50];
   for (let j = 60; j <= 62; j++) for (let i = -A; i <= T + A; i++) [h[at(i, j)], w[at(i, j)]] = [20 - i * 0.1 - 1, 20 - i * 0.1];
-  const mesh = buildWaterMesh(h, w, { tileCells: T, apron: A, cellSize: 10, speedPerSlope: 100, maxSpeed: 2 })!;
+  const mesh = buildWaterMesh(h, w, { tileCells: T, apron: A, cellSize: 10, speedPerSlope: 100, maxSpeed: 2, steepSpeed: 0, mistSteep: 0.35, mistParticles: 3 })!;
   assert.equal(mesh.indices.length / 6, 10 * 10 + 2 * T, 'pond and river cells');
   const v = mesh.positions.length / 3;
   for (let q = 0; q < v; q++) {
     const [x, y, z] = [mesh.positions[q * 3], mesh.positions[q * 3 + 1], mesh.positions[q * 3 + 2]];
-    const [depth, fx, fz] = [mesh.flow[q * 3], mesh.flow[q * 3 + 1], mesh.flow[q * 3 + 2]];
+    const [depth, fx, fz, steep] = mesh.flow.subarray(q * 4, q * 4 + 4);
     if (z <= 100) {
       assert.equal(y, 50);
       assert.equal(depth, 2);
-      assert.deepEqual([fx, fz], [0, 0], 'a pond is still');
+      assert.deepEqual([fx, fz, steep], [0, 0, 0], 'a pond is still and flat');
     } else {
       assert.ok(Math.abs(depth - 1) < 1e-4);
       assert.ok(Math.abs(fx - 1) < 1e-3 && Math.abs(fz) < 1e-6, `the river flows east at 1 m/s: ${fx}, ${fz} at ${x}`);
+      assert.ok(Math.abs(steep - 0.01) < 1e-4, 'a gentle river is 1 % steep');
     }
   }
   for (let t = 0; t < mesh.indices.length; t += 3) {
@@ -197,7 +198,38 @@ test('buildWaterMesh draws the cells with water above the ground, with depth and
     const vx = mesh.positions[c] - mesh.positions[a], vz = mesh.positions[c + 2] - mesh.positions[a + 2];
     assert.ok(uz * vx - ux * vz > 0, 'water faces up');
   }
-  assert.equal(buildWaterMesh(h.fill(80), w, { tileCells: T, apron: A, cellSize: 10, speedPerSlope: 100, maxSpeed: 2 }), null, 'all under the banks');
+  assert.equal(mesh.mist, null, 'no falls, no mist');
+  assert.equal(buildWaterMesh(h.fill(80), w, { tileCells: T, apron: A, cellSize: 10, speedPerSlope: 100, maxSpeed: 2, steepSpeed: 0, mistSteep: 0.35, mistParticles: 3 }), null, 'all under the banks');
+});
+
+test('buildWaterMesh marks a fall as steep, speeds it up and puts mist over it', () => {
+  // A river flowing south down rows, dropping 12 m between rows 40 and 41.
+  const h = new Float32Array(n * n).fill(200);
+  const w = new Float32Array(n * n).fill(NaN);
+  const at = (i: number, j: number) => (j + A) * n + (i + A);
+  for (let j = -A; j <= T + A; j++) for (let i = 20; i <= 23; i++) {
+    const s = 100 - (j > 40 ? 12 : 0) - j * 0.02;
+    [h[at(i, j)], w[at(i, j)]] = [s - 1, s];
+  }
+  const mesh = buildWaterMesh(h, w, { tileCells: T, apron: A, cellSize: 10, speedPerSlope: 500, maxSpeed: 2.5, steepSpeed: 9, mistSteep: 0.35, mistParticles: 3 })!;
+  const v = mesh.positions.length / 3;
+  let top = -1, calm = -1;
+  for (let q = 0; q < v; q++) {
+    if (mesh.positions[q * 3] !== 210) continue;
+    const z = mesh.positions[q * 3 + 2];
+    if (z === 400) top = q;
+    if (z === 100) calm = q;
+  }
+  assert.ok(Math.abs(mesh.flow[top * 4 + 3] - 1.202) < 1e-3, `the fall's lip drops 12 m in 10 m: ${mesh.flow[top * 4 + 3]}`);
+  assert.ok(mesh.flow[calm * 4 + 3] < 0.01, 'upstream the river is calm');
+  assert.ok(mesh.flow[top * 4 + 2] > 5, `the fall runs fast: ${mesh.flow[top * 4 + 2]} m/s south`);
+  assert.ok(mesh.flow[calm * 4 + 2] <= 2.5 + 9 * 0.002 + 1e-6, 'the river at its usual pace');
+  assert.ok(mesh.mist && mesh.mist.length > 0 && mesh.mist.length % 5 === 0, 'mist over the fall');
+  for (let k = 0; k < mesh.mist!.length; k += 5) {
+    const mz: number = mesh.mist![k + 2];
+    assert.ok(mz === 400 || mz === 410, `mist rises from the lip and the foot only: ${mz}`);
+    assert.ok(mesh.mist![k + 3] >= 0 && mesh.mist![k + 3] < 1 && mesh.mist![k + 4] > 0 && mesh.mist![k + 4] <= 1);
+  }
 });
 
 test('ground under water is tinted by depth and wet just above it', () => {

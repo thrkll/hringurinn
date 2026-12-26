@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demtiles import FORMAT_VERSION  # noqa: E402
 from demtiles.config import load_region  # noqa: E402
 from demtiles.pyramid import build_pyramid, downsample_mask  # noqa: E402
-from demtiles.water import load_water, surface_pyramid, water_manifest, water_step  # noqa: E402
+from demtiles.water import load_water, osm_waterways, surface_pyramid, water_manifest, water_step, window_ways  # noqa: E402
 from demtiles.writer import APRON, ROOT_PATH, TILE_PATH, decode_tile, verify_tiles, write_root_manifest, write_root_tiles  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -166,6 +166,10 @@ def main() -> None:
     roads, decks = load_roads(out, manifest)
     frame = SimpleNamespace(tile_cells=T, levels=levels)
     print(f"World '{cfg.name}': {len(manifest['roots'])} root tiles, {len(roads)} roads, {len(decks)} bridge decks")
+    lines, falls, osm_date = [], np.zeros((0, 2)), ""
+    if water_cfg.osm:
+        b = grid["bounds"]
+        lines, falls, osm_date = osm_waterways(water_cfg, manifest["crs"]["code"], (b[0] - pad * res, b[1] - pad * res, b[2] + pad * res, b[3] + pad * res), ROOT / "data" / "cache")
 
     entries = []
     lowest = math.inf
@@ -189,7 +193,8 @@ def main() -> None:
         stamp(under, decks, 5.0, j0, i0, res, keep)
         keep &= ~under
         before = cur.copy()
-        surface = water_step(cur, mats0, missing, keep, names, res, sea_level, fallback, water_cfg)
+        ways = window_ways(lines, falls, grid["originX"] + i0 * res, grid["originY"] - j0 * res, res, cur.shape)
+        surface = water_step(cur, mats0, missing, keep, names, res, sea_level, fallback, water_cfg, ways)
         core = (slice(pad, -pad), slice(pad, -pad))
         stats += [int((cur[core] < before[core] - 0.05).sum()), int((cur[core] > before[core] + 0.05).sum()), int((~np.isnan(surface[core])).sum())]
         lowest = min(lowest, float(cur[core].min()))
@@ -217,7 +222,7 @@ def main() -> None:
     manifest["tiling"]["layers"] = manifest["tiling"]["layers"] + ["water"]
     manifest["elevation"] = {"min": round(lo, 2), "max": round(hi, 2)}
     manifest["roots"] = entries
-    manifest["water"] = water_manifest(water_cfg)
+    manifest["water"] = water_manifest(water_cfg, osm_date)
     (out / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
     verify_tiles(out, manifest)
     print(f"Done: {stats[0]:.0f} samples lowered, {stats[1]:.0f} raised (sea fill), {stats[2]:.0f} with a water surface, {time.time() - t0:.1f} s")

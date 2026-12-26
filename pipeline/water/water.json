@@ -1,12 +1,30 @@
 {
-  "$comment": "Lakes, rivers and the sea (demtiles/water.py). ÍslandsDEM holds the water surface of lakes and rivers and nothing below sea level, so their beds are estimated: the ground under inland water is lowered by shore_slope per metre from the shore, at most max_depth_m (the same rule the game used for the car's water depth), and the open sea's fill slopes down from the coast by sea_slope per metre until it reaches the fallback elevation. The water surface is written as its own tile layer: the DEM surface smoothed over smooth_cells, never below sea level + min_above_sea_m (the sea plane takes over there), and carried ring_cells beyond the shore so that the drawn shoreline is where the surface meets the banks. Road corridors (fords) are not lowered.",
+  "$comment": "Lakes, rivers and the sea (demtiles/water.py). ÍslandsDEM holds the water surface of lakes and rivers and nothing below sea level, so their beds are estimated: the ground under inland water is lowered by shore_slope per metre from the shore, at most max_depth_m (the same rule the game used for the car's water depth), and the open sea's fill slopes down from the coast by sea_slope per metre until it reaches the fallback elevation. The water surface is written as its own tile layer: the DEM surface (median-filtered) smoothed over smooth_cells, never below sea level + min_above_sea_m (the sea plane takes over there), and carried ring_cells beyond the shore so that the drawn shoreline is where the surface meets the banks. Road corridors (fords) are not lowered. Falls (OSM waterfall nodes within fall_radius_m, and drops of fall_drop_m between neighbouring water samples) keep the DEM's drop: near them the surface is smoothed over one cell only, a drop of fall_drop_m within fall_cells is sharpened into a step (the 10 m DEM spreads falls over ramps): each sample takes the nearer of the levels above and below, or on drops taller than fall_full_m only the samples within fall_snap_m of one, and the ground is lowered by fall_film_m to fall_depth_m below the surface. OSM river and stream lines (osm.bridge) bridge gaps of up to bridge_cells samples between stretches of the land cover's water, which often calls falls and gorges rock.",
   "inland_materials": ["water"],
   "sea_materials": ["none", "shore", "water"],
   "sea_margin_m": 0.1,
   "shore_slope": 0.06,
   "max_depth_m": 4.0,
   "sea_slope": 0.05,
-  "smooth_cells": 2,
+  "smooth_cells": 4,
   "ring_cells": 1,
-  "min_above_sea_m": 0.1
+  "min_above_sea_m": 0.1,
+  "fall_drop_m": 3.0,
+  "fall_cells": 2,
+  "fall_full_m": 10.0,
+  "fall_snap_m": 2.0,
+  "fall_radius_m": 40.0,
+  "fall_depth_m": 0.8,
+  "fall_film_m": 0.3,
+  "bridge_cells": 8,
+  "osm": {
+    "dataset": "OpenStreetMap waterways (river and stream lines, waterfall nodes)",
+    "attribution": "Rivers and waterfalls © OpenStreetMap contributors",
+    "license": "ODbL 1.0",
+    "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+    "url": "https://www.openstreetmap.org/copyright",
+    "extract": "https://download.geofabrik.de/europe/iceland-latest.osm.pbf",
+    "bridge": ["river", "stream"],
+    "falls": ["waterfall"]
+  }
 }

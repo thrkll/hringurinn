@@ -36,6 +36,7 @@ interface CachedTile {
 interface TileMesh {
   mesh: THREE.Mesh;
   water: THREE.Mesh | null;
+  mist: THREE.Points | null;
   roads: THREE.Mesh | null;
   furniture: THREE.Mesh | null;
   gpuBytes: number;
@@ -66,6 +67,9 @@ export class TerrainManager {
   private readonly roadMaterial: THREE.Material | null;
   private readonly furnitureMaterial: THREE.Material | null;
   private readonly waterMaterial: THREE.Material | null;
+  private readonly mistMaterial: THREE.Material | null;
+  /** Tiles with mist over falls (for fallLoudness, without iterating the map). */
+  private readonly mistTiles: TileMesh[] = [];
   /** Furniture parameters shared by every tile (the per-tile fields are filled in per request). */
   private readonly furnitureBase: FurnitureParams | null;
   /** Bridge drawing parameters (null: the region has no bridges). */
@@ -101,12 +105,14 @@ export class TerrainManager {
     roadMaterial: THREE.Material | null = null,
     furnitureMaterial: THREE.Material | null = null,
     waterMaterial: THREE.Material | null = null,
+    mistMaterial: THREE.Material | null = null,
   ) {
     this.index = index;
     this.geo = geo;
     this.material = material;
     const m = index.manifest;
     this.waterMaterial = m.tiling.layers.includes('water') ? waterMaterial : null;
+    this.mistMaterial = this.waterMaterial ? mistMaterial : null;
     this.roadMaterial = m.roads ? roadMaterial : null;
     const r = config.roads;
     this.roadHalfWidths = (m.roads?.classes ?? []).map(
@@ -145,6 +151,29 @@ export class TerrainManager {
     const c = this.cache.get(key);
     if (c) c.lastUsed = this.frame;
     return c?.heights;
+  }
+
+  /**
+   * How loud falls are at scene position (x, z), 0–1: each mist sample over a fall within
+   * `config.water.roar.radius` adds its strength / (1 + (distance / roar.distance)²).
+   */
+  fallLoudness(x: number, z: number): number {
+    const r = config.water.roar;
+    const step = 5 * config.water.flow.mistParticles; // one entry per sample
+    let sum = 0;
+    for (let t = 0; t < this.mistTiles.length; t++) {
+      const tm = this.mistTiles[t];
+      const ox = tm.mesh.position.x, oz = tm.mesh.position.z;
+      const size = tm.mesh.geometry.boundingBox!.max.x;
+      const dx = Math.max(ox - x, 0, x - ox - size), dz = Math.max(oz - z, 0, z - oz - size);
+      if (dx * dx + dz * dz > r.radius * r.radius) continue;
+      const a = (tm.mist!.geometry.getAttribute('position') as THREE.InterleavedBufferAttribute).data.array as Float32Array;
+      for (let k = 0; k < a.length; k += step) {
+        const ex = ox + a[k] - x, ez = oz + a[k + 2] - z;
+        sum += a[k + 4] / (1 + (ex * ex + ez * ez) / (r.distance * r.distance));
+      }
+    }
+    return 1 - Math.exp(-sum * r.gain);
   }
 
   /** Water surface heights of a tile (NaN: none), if cached and the region has a water layer. */
@@ -423,7 +452,11 @@ export class TerrainManager {
       water: cached?.water ? cached.water.slice() : undefined,
       mesh: this.meshParams(info),
       waterMesh: this.waterMaterial
-        ? { tileCells: this.index.manifest.tiling.tileCells, apron: this.index.manifest.tiling.apron, cellSize: info.cellSize, ...config.water.flow }
+        ? {
+            tileCells: this.index.manifest.tiling.tileCells, apron: this.index.manifest.tiling.apron, cellSize: info.cellSize, ...config.water.flow,
+            // Mist only on the finest level: it fades out before the next one takes over.
+            mistParticles: this.mistMaterial && info.level === 0 ? config.water.flow.mistParticles : 0,
+          }
         : null,
       roads: this.roadParams(info),
       furniture: this.furnitureRequest(info),
@@ -470,7 +503,9 @@ export class TerrainManager {
     while (budget > 0 && this.uploads.length > 0) {
       const { info, arrays, water, roads, furniture } = this.uploads.shift()!;
       if (this.meshes.has(info.key) || !this.wantedMeshes.has(info.key)) continue;
-      this.meshes.set(info.key, this.createMesh(info, arrays, water, roads, furniture));
+      const tm = this.createMesh(info, arrays, water, roads, furniture);
+      this.meshes.set(info.key, tm);
+      if (tm.mist) this.mistTiles.push(tm);
       this.dirty = true;
       budget--;
     }
@@ -503,7 +538,7 @@ export class TerrainManager {
       const g = new THREE.BufferGeometry();
       g.setIndex(new THREE.BufferAttribute(w.indices, 1).onUpload(release));
       g.setAttribute('position', new THREE.BufferAttribute(w.positions, 3).onUpload(release));
-      g.setAttribute('flow', new THREE.BufferAttribute(w.flow, 3).onUpload(release));
+      g.setAttribute('flow', new THREE.BufferAttribute(w.flow, 4).onUpload(release));
       g.boundingBox = geometry.boundingBox;
       g.boundingSphere = geometry.boundingSphere;
       water = new THREE.Mesh(g, this.waterMaterial);
@@ -512,6 +547,21 @@ export class TerrainManager {
       water.renderOrder = 2; // transparent: after the terrain, roads and the sea plane's stencil test
       mesh.add(water);
       gpuBytes += w.positions.byteLength + w.flow.byteLength + w.indices.byteLength;
+    }
+    let mist: THREE.Points | null = null;
+    if (w?.mist && this.mistMaterial) {
+      const g = new THREE.InterleavedBuffer(w.mist, 5);
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', new THREE.InterleavedBufferAttribute(g, 3, 0));
+      pg.setAttribute('aMist', new THREE.InterleavedBufferAttribute(g, 2, 3));
+      pg.boundingBox = geometry.boundingBox;
+      pg.boundingSphere = geometry.boundingSphere;
+      mist = new THREE.Points(pg, this.mistMaterial);
+      mist.name = `mist ${info.key}`;
+      mist.matrixAutoUpdate = false;
+      mist.renderOrder = 4; // after the water and the sea plane
+      mesh.add(mist);
+      gpuBytes += w.mist.byteLength;
     }
 
     let roads: THREE.Mesh | null = null;
@@ -551,7 +601,7 @@ export class TerrainManager {
       mesh.add(furniture);
       gpuBytes += f.positions.byteLength + f.normals.byteLength + f.colours.byteLength + f.glow.byteLength + f.indices.byteLength;
     }
-    return { mesh, water, roads, furniture, gpuBytes };
+    return { mesh, water, mist, roads, furniture, gpuBytes };
   }
 
   private disposeMesh(key: string, tm: TileMesh): void {
@@ -559,6 +609,11 @@ export class TerrainManager {
     tm.mesh.geometry.setIndex(null);
     tm.mesh.geometry.dispose();
     tm.water?.geometry.dispose();
+    if (tm.mist) {
+      tm.mist.geometry.dispose();
+      const k = this.mistTiles.indexOf(tm);
+      if (k >= 0) this.mistTiles.splice(k, 1);
+    }
     tm.roads?.geometry.dispose();
     tm.furniture?.geometry.dispose();
     this.meshes.delete(key);

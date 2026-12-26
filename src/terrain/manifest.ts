@@ -57,7 +57,14 @@ export interface TerrainManifest {
   } | null;
   /** Lakes, rivers and the sea (pipeline/demtiles/water.py): the tiles' water layer holds the
    *  water surface; the beds under it are estimates, carved into the heights. */
-  water?: { beds: string; shoreSlope: number; maxDepth: number; seaSlope: number } | null;
+  water?: {
+    beds: string;
+    shoreSlope: number;
+    maxDepth: number;
+    seaSlope: number;
+    /** OSM's rivers and waterfalls, which bridge gaps in the land cover's water and mark falls. */
+    sources?: { dataset: string; attribution: string; license: string; licenseUrl: string; url: string; downloaded: string }[];
+  } | null;
   /** Road lines (pipeline/demtiles/roads.py): one file per root tile listed in `files`. */
   roads?: {
     dataset: string;

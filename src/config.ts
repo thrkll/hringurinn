@@ -523,13 +523,19 @@ export const config = {
   water: {
     /** Water surfaces on the tiles (?water=0 leaves them out, to compare; the sea plane stays). */
     draw: num('water', 1) > 0,
-    /** River flow (heightGrid.ts buildWaterMesh): m/s = min(maxSpeed, speedPerSlope × slope). */
-    flow: { speedPerSlope: 500, maxSpeed: 2.5 },
+    /**
+     * River flow (heightGrid.ts buildWaterMesh): m/s = min(maxSpeed, speedPerSlope × slope) +
+     * steepSpeed × min(1, slope). Mist rises from samples steeper than mistSteep (the drop to a
+     * neighbour per metre), mistParticles per sample.
+     */
+    flow: { speedPerSlope: 500, maxSpeed: 2.5, steepSpeed: 9, mistSteep: 0.35, mistParticles: 4 },
     /**
      * Look (src/render/WaterMaterial.ts): body colour (sRGB, lit like the terrain), alpha at the
      * shore and in deep water and the depth (m) where it is reached, sky reflection (0–1, times
      * the Fresnel term), sun glint strength and sharpness, wind drift of the ripples (m/s along
-     * x and z), and the slope of the large and small ripples.
+     * x and z), and the slope of the large and small ripples. Whitewater: the steepness (drop
+     * per metre, see flow) where rapids and falls begin and are full, the foam's colour (sRGB),
+     * its pattern size (m) and flow cycle (s).
      */
     look: {
       colour: [0.1, 0.2, 0.22],
@@ -541,7 +547,20 @@ export const config = {
       glintPower: 220,
       wind: [0.35, 0.2],
       rippleStrength: [0.07, 0.05],
+      rapids: [0.015, 0.08],
+      falls: [0.25, 0.6],
+      foamColour: [0.92, 0.94, 0.95],
+      foamScale: 13,
+      foamCycle: 1.5,
     },
+    /**
+     * Spray over falls (WaterMaterial.ts): particle life (s), rise (m), spread (m) and size (m)
+     * at full strength, the distance (m) over which it fades out, and its opacity.
+     */
+    mist: { life: 8, rise: 16, spread: 9, size: 15, near: 900, far: 1500, alpha: 0.24 },
+    /** The roar of falls (TerrainManager.fallLoudness, audio/WaterSound.ts): falloff distance and
+     *  reach (m), and how fast the mist samples add up to full loudness. */
+    roar: { distance: 45, radius: 900, gain: 0.25 },
     /** Below this depth water only changes the surface. */
     minDepth: 0.05,
     /** Extra rolling resistance (in g) at the car's full wading depth; scales with depth. */
@@ -1099,7 +1118,7 @@ export const config = {
    * muted).
    */
   audio: {
-    volume: { master: num('volume', 0.6), effects: 1, engine: 0.32, tyres: 0.28, wind: 0.15, radio: 0.55 },
+    volume: { master: num('volume', 0.6), effects: 1, engine: 0.32, tyres: 0.28, wind: 0.15, water: 0.5, radio: 0.55 },
     muted: params.get('mute') === '1',
     /**
      * Horn (H, or the left stick pressed): two tones like a car's twin electric horns, buzzy

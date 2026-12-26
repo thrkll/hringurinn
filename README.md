@@ -42,7 +42,8 @@ is to make the whole of Iceland explorable, including the seabed.
   the terrain, grip depends on the surface under each wheel (asphalt, gravel, moss, sand,
   glacier …), and the HUD shows the road you are on.
 - Rivers, lakes and the sea with flowing ripples, sky reflections and a bed you can see in the
-  shallows. Water you can ford or drown in: streams are shallow, lakes deep (beds estimated from
+  shallows; whitewater on rapids, and waterfalls (Gullfoss, Öxarárfoss, Urriðafoss …) with mist
+  and a roar you hear as you get close. Water you can ford or drown in: streams are shallow, lakes deep (beds estimated from
   the distance to the shore); each car has its own wading depth (the Pajero 70 cm, the Polo 25 cm). The Pajero has
   a snorkel: it fords any lake or river, and the sea up to 1.9 m. Spray in water,
   dust on gravel and tracks. A soft stop at the edge of the map.
@@ -187,7 +188,8 @@ Náttúrufræðistofnun Íslands (the Natural Science Institute of Iceland, form
 Íslands** (habitat types, 5 m), also by Náttúrufræðistofnun Íslands, fetched from its WCS
 service. Roads come from **Vegagerðin** (the Icelandic Road and Coastal Administration): the
 public road network and the register of roads in nature, fetched from its WFS service.
-Town streets (which Vegagerðin does not cover) and buildings come from **OpenStreetMap**, read
+Town streets (which Vegagerðin does not cover), buildings, and the river lines and waterfall
+nodes that join rivers across their falls come from **OpenStreetMap**, read
 from Geofabrik's daily Iceland extract (`iceland-latest.osm.pbf`, downloaded once into
 `data/cache/osm/` and decoded by `pipeline/demtiles/osmpbf.py`; without an `extract` in the
 config the pipeline queries the Overpass API instead). Buildings are footprints and, where tagged,

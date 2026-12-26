@@ -79,6 +79,7 @@ export class App {
   // Interpolation state (previous and current physics poses).
   private readonly prevPos = new THREE.Vector3();
   private readonly currPos = new THREE.Vector3();
+  private roarTimer = 0;
   private readonly prevRot = new THREE.Quaternion();
   private readonly currRot = new THREE.Quaternion();
   private readonly vehiclePos = new THREE.Vector3();
@@ -187,7 +188,7 @@ export class App {
     this.geo = new GeoReference(m, saved ? { x: saved.x, y: saved.y } : undefined);
     const roadMaterial = m.roads ? createRoadMaterial(this.env.atmosphere, m.roads.classes, this.env.terrainMaterial.userData.detail) : null;
     const furnitureMaterial = m.roads ? createFurnitureMaterial(this.env.atmosphere) : null;
-    this.terrain = new TerrainManager(index, this.geo, this.env.terrainMaterial, roadMaterial, furnitureMaterial, config.water.draw ? this.env.water.tiles : null);
+    this.terrain = new TerrainManager(index, this.geo, this.env.terrainMaterial, roadMaterial, furnitureMaterial, config.water.draw ? this.env.water.tiles : null, this.env.water.mist);
     this.warmMaterials.push(this.env.water.tiles, this.env.water.sea);
     if (roadMaterial) this.warmMaterials.push(roadMaterial);
     if (furnitureMaterial) this.warmMaterials.push(furnitureMaterial);
@@ -446,6 +447,12 @@ export class App {
 
     if (this.physics && this.vehicle) this.updateVehicle(dt);
     this.audio.setPaused(this.menu.mode === 'pause'); // vehicle sound stops, the radio ducks
+    this.roarTimer -= dt;
+    if (this.roarTimer <= 0 && this.terrain) {
+      this.roarTimer = 0.25;
+      const at = this.state === 'driving' && !this.free.enabled ? this.currPos : this.env.camera.position;
+      this.audio.setFalls(this.terrain.fallLoudness(at.x, at.z));
+    }
     this.audio.update(dt, this.state === 'driving' && !this.paused && this.menu.mode !== 'pause' ? this.vehicle : null, this.drive, this.wheelSurface);
 
     if (this.free.enabled) this.free.update();

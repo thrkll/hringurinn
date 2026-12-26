@@ -196,6 +196,7 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     if (materials) transfer.push(materials.buffer);
     if (water) transfer.push(water.buffer);
     if (waterMesh) transfer.push(waterMesh.positions.buffer, waterMesh.flow.buffer, waterMesh.indices.buffer);
+    if (waterMesh?.mist) transfer.push(waterMesh.mist.buffer);
     if (mesh) transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colours.buffer, mesh.detail.buffer);
     if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.join.buffer, roads.indices.buffer);
     if (furniture) transfer.push(furniture.positions.buffer, furniture.normals.buffer, furniture.colours.buffer, furniture.glow.buffer, furniture.indices.buffer);

@@ -19,7 +19,8 @@
 - **No floating origin yet.** It is not needed within 20 km. The architecture is ready for it (see
   [architecture.md](architecture.md#coordinate-systems)).
 - **Water beds are estimated** from the distance to the shore (at most 4 m deep; the sea shelf
-  falls to −20 m). No waterfalls or rapids: rivers are a sloping surface with flowing ripples.
+  falls to −20 m). Falls are as steep as the 10 m DEM shows them (a 30 m drop spreads over two
+  or three cells), and falls on streams the land cover does not map as water are not drawn.
 - **No tunnels.** Bridges are drawn and solid, but tunnels (Hvalfjarðargöng is outside the
   current regions) are not handled yet. Bridge structures are generic by type: no individual
   models, and no footbridges.

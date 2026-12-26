@@ -414,18 +414,28 @@ export interface WaterMeshParams {
   tileCells: number;
   apron: number;
   cellSize: number;
-  /** River flow (m/s) = min(maxSpeed, speedPerSlope × slope of the water surface); lakes are still. */
+  /** River flow (m/s) = min(maxSpeed, speedPerSlope × slope of the water surface) + steepSpeed ×
+   *  min(1, slope): lakes are still, rivers flow at up to maxSpeed, rapids and falls faster. */
   speedPerSlope: number;
   maxSpeed: number;
+  steepSpeed: number;
+  /** Mist rises from water at least this steep (see WaterMeshArrays.steep), in this many particles
+   *  per sample (0: none). */
+  mistSteep: number;
+  mistParticles: number;
 }
 
 /** A tile's water surface: vertices relative to its north-west corner, like the tile mesh. */
 export interface WaterMeshArrays {
   positions: Float32Array;
-  /** Per vertex: water depth (m; negative where the surface lies under the bank) and the flow
-   *  velocity (m/s) along x and z. */
+  /** Per vertex: water depth (m; negative where the surface lies under the bank), the flow
+   *  velocity (m/s) along x and z, and the steepness: the largest drop of the surface to a
+   *  neighbouring sample with water above the ground, per metre (rapids from a few per cent,
+   *  falls from about 0.3). */
   flow: Float32Array;
   indices: Uint16Array | Uint32Array;
+  /** Mist particles over falls (x, y, z, seed 0–1, strength 0–1 per particle), or null. */
+  mist: Float32Array | null;
 }
 
 /**
@@ -467,7 +477,8 @@ export function buildWaterMesh(h: Float32Array, water: Float32Array, p: WaterMes
     }
   }
   const positions = new Float32Array(count * 3);
-  const flow = new Float32Array(count * 3);
+  const flow = new Float32Array(count * 4);
+  const mist: number[] = [];
   const slopeAt = (k: number, step: number) => {
     const lo = water[k - step], hi = water[k + step];
     if (lo === lo && hi === hi) return (hi - lo) / (2 * cs);
@@ -486,10 +497,29 @@ export function buildWaterMesh(h: Float32Array, water: Float32Array, p: WaterMes
       // Downhill along the water surface.
       const gx = slopeAt(k, 1), gz = slopeAt(k, n);
       const slope = Math.hypot(gx, gz);
-      const speed = slope > 1e-4 ? Math.min(p.maxSpeed, p.speedPerSlope * slope) / slope : 0;
-      flow[q * 3] = water[k] - h[k];
-      flow[q * 3 + 1] = speed > 0 ? -gx * speed : 0;
-      flow[q * 3 + 2] = speed > 0 ? -gz * speed : 0;
+      const speed = slope > 1e-4 ? (Math.min(p.maxSpeed, p.speedPerSlope * slope) + p.steepSpeed * Math.min(1, slope)) / slope : 0;
+      // The steepest drop to a wet neighbour (not to the surface hidden under a bank); the
+      // apron keeps it equal on shared tile edges.
+      let steep = 0;
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          const w = water[k + dj * n + di];
+          if (w > h[k + dj * n + di]) steep = Math.max(steep, Math.abs(w - water[k]) / (cs * (di !== 0 && dj !== 0 ? Math.SQRT2 : 1)));
+        }
+      }
+      const depth = water[k] - h[k];
+      flow[q * 4] = depth;
+      flow[q * 4 + 1] = speed > 0 ? -gx * speed : 0;
+      flow[q * 4 + 2] = speed > 0 ? -gz * speed : 0;
+      flow[q * 4 + 3] = steep;
+      // Mist over falls: from the samples of the tile proper (edge samples belong to one tile).
+      if (p.mistParticles > 0 && steep >= p.mistSteep && depth > 0 && i < T && j < T) {
+        const strength = Math.min(1, (steep - p.mistSteep) / p.mistSteep + 0.3);
+        for (let m = 0; m < p.mistParticles; m++) {
+          const seed = fract(Math.sin((i * 127.1 + j * 311.7 + m * 74.7) * 0.01) * 43758.5453);
+          mist.push(i * cs, water[k], j * cs, seed, strength);
+        }
+      }
     }
   }
   const indices = count > 65535 ? new Uint32Array(cells * 6) : new Uint16Array(cells * 6);
@@ -503,7 +533,11 @@ export function buildWaterMesh(h: Float32Array, water: Float32Array, p: WaterMes
       indices[o++] = b; indices[o++] = c; indices[o++] = d; // prettier-ignore
     }
   }
-  return { positions, flow, indices };
+  return { positions, flow, indices, mist: mist.length ? new Float32Array(mist) : null };
+}
+
+function fract(x: number): number {
+  return x - Math.floor(x);
 }
 
 /**

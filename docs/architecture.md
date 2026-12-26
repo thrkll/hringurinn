@@ -630,10 +630,18 @@ stores the car's projected position and heading every 5 s when it is dry and int
   (`config.water.flow`). The patched Lambert shader scrolls a generated 128² ripple normal map
   along the flow in two phases (8 m and 32 m scales, calmed with distance), reflects the sky
   dome's colour by Fresnel, adds a sun glint and fades in with depth, so the tinted bed shows
-  through at the shore. The sea plane at `seaLevel` (added only when the terrain reaches that
-  level) uses the same shader with a fixed depth; tile water writes 1 to the stencil and the sea
+  through at the shore. The fourth `flow` component is the surface's steepness (largest drop to
+  a neighbouring sample per metre): rapids (from 1.5 %) get choppier ripples and foam patches
+  carried by the current, falls (from 25 %) a white curtain streaked by their fast flow and lit
+  along their own slope (`config.water.look.rapids`, `falls`). Over falls the worker also emits
+  mist particles (finest level only), drawn as points by a shader-animated material that rises,
+  spreads and drifts with the wind and fades out before the level changes (`config.water.mist`),
+  and `TerrainManager.fallLoudness` sums them into the roar heard at the car
+  (`audio/WaterSound.ts`, `config.water.roar`). The sea plane at `seaLevel` (added only when the
+  terrain reaches that level) uses the same shader with a fixed depth; tile water writes 1 to the stencil and the sea
   plane draws only elsewhere, so the two never double up. `?water=0` leaves the tile surfaces
-  out, for comparison (about 0.5 ms or less of GPU time in `npm run perf`).
+  out, for comparison: on the RX 580 they cost about 0.3 ms of GPU time on average in `npm run perf`,
+  and 0.8 ms looking down on Gullfoss (foam and mist included).
 - The device pixel ratio is capped (`render.maxPixelRatio`). The near plane is 1 m, for depth
   precision at a 14 km view distance.
 
