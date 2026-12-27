@@ -18,6 +18,9 @@
   streaming.
 - **No floating origin yet.** It is not needed within 20 km. The architecture is ready for it (see
   [architecture.md](architecture.md#coordinate-systems)).
+- **The DEM is a 2012 surface model.** In towns it holds roofs and tree crowns and misses newer
+  roads: measured against Reykjavík's 2023 lidar, half the ground is over 1 m too high. See
+  [research/terrain-truth-and-imagery.md](research/terrain-truth-and-imagery.md).
 - **Water beds are estimated** from the distance to the shore (at most 4 m deep; the sea shelf
   falls to −20 m). Falls are as steep as the 10 m DEM shows them (a 30 m drop spreads over two
   or three cells), and falls on streams the land cover does not map as water are not drawn.
