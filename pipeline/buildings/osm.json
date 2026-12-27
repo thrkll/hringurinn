@@ -1,5 +1,5 @@
 {
-  "$comment": "Building footprints from OpenStreetMap (Overpass API, fetched once and cached; the game reads the preprocessed file and never calls OSM). Official Icelandic open data has address points and the IS 50V structures layer, but no footprints for this area, so OSM is the source. Heights: the height tag, else building:levels x level_m + roof, else a default per kind (all estimates). Kinds: house, cabin (summer houses), farm (barns, sheds, garages), industrial (commercial, public, power plants), greenhouse, apartments, church.",
+  "$comment": "Building footprints from OpenStreetMap (Overpass API, fetched once and cached; the game reads the preprocessed file and never calls OSM). Official Icelandic open data has address points and the IS 50V structures layer, but no footprints for this area, so OSM is the source. Heights: the height tag, else building:levels x level_m + roof, else a default per kind (all estimates). Kinds: house, cabin (summer houses), farm (barns, sheds, garages), industrial (commercial, public, power plants), greenhouse, apartments, church. road_reach_m: a footprint reaching more than this into a drawn road's driven width, or over its centreline (a building over a tunnel or an underpass, a canopy, one mapped off), is left out: it would stand on the road as a solid wall. Service roads and tracks (road_reach_skip: parking aisles, yards and loading bays, often mapped into or along large buildings) do not count.",
   "dataset": "OpenStreetMap buildings (way and multipolygon outer rings with a building tag)",
   "attribution": "Buildings © OpenStreetMap contributors",
   "license": "ODbL 1.0",
@@ -10,6 +10,8 @@
   "overpass_mirrors": ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"],
   "simplify_m": 0.4,
   "min_area_m2": 8,
+  "road_reach_m": 1.0,
+  "road_reach_skip": ["street_service", "track", "track_rough"],
   "level_m": 2.8,
   "kinds": ["house", "cabin", "farm", "industrial", "greenhouse", "apartments", "church"],
   "tags": {

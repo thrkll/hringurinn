@@ -124,8 +124,37 @@ and cached like the roads.
 **Bridges** (`bridges` in the region config, `pipeline/bridges/vegagerdin.json`, built by
 `build_terrain.py` with the roads; `pipeline/demtiles/bridges.py`):
 - *Spans* (abutment to abutment) are OpenStreetMap ways tagged `bridge` on a motor highway, from
-  the regional extract (cached in `data/cache/osm-bridges-*.json`), where at least 80 % of a
-  way's points lie within the road's half width + 3 m of one of our road lines.
+  the regional extract (cached in `data/cache/osm-bridges-*.json`). A street line takes the
+  bridge ways it was made of (by OSM id); other lines take a way where at least 80 % of its
+  points lie within the road's half width + 3 m and run along the line (`match_angle_deg`)
+  at a steady offset (`match_drift_m`, `match_drift`), so a short bridge crossing over a road, or a
+  slip road's bridge drifting off over it, is never taken for a piece of it. Each span keeps its
+  OSM `layer`.
+- *Underpasses* mapped as the lower road's short tunnel (`tunnel=yes`, layer < 0, up to
+  `tunnel_max_m`; the streets keep such ways as roads) give each road crossing over them a deck
+  (layer 0, drawn as a slab), merged across a median. Any deck with a road passing under it is
+  lengthened to reach `under_reach_m` (25 m) beyond that road's edges, on along the line
+  running straight on where its own line ends: on the 10 m terrain grid the lower road's flat dip
+  (a cell beyond its shoulders) and the ground seated at the abutments (up to a cell and a half
+  inside each, as the road beyond the end lies on triangles reaching that far back) must lie on
+  different samples.
+  A deck end near a junction, where a side road joins or the line ends on a road running through
+  (a roundabout's ring), is pulled back until that road clears the deck, so the junction lies on
+  the held ground beyond the abutment, not under or against the deck; a piece left shorter than
+  `min_length_m` goes. A node on the bridge as mapped (where other bridge ways start or end, as
+  OSM splits an interchange on a bridge at every node) is never such a junction, nor is a road
+  passing under it.
+  A slip road whose line starts or ends on a deck (OSM often draws its bridge into the main
+  road's way) gets a deck as far as the main deck runs on in its direction; one merging where a
+  deck ends gets one while it lies within that deck's footprint.
+- *Tunnels* up to `tunnel_max_m` that a road line runs through (matched by geometry) keep its
+  profile under the line between the portals; its corridor applies in full there, so the road
+  does not ride over the tunnel's roof in the DEM.
+- *Structures*: decks on one layer that touch (an interchange whose ramps join on the bridge,
+  split by OSM at every node) are solved together. An end is an *abutment* unless the road runs
+  on onto another deck of the structure (1.5 m and 5.5 m beyond it lie on one, so carriageway decks
+  side by side that end together both have abutments); edge stretches lying on
+  another deck are *open* (no kerb, railing or parapet).
 - Vegagerðin's **bridge register**, WFS layer `gis:bru_bryr_2024_1` (points; same service, CRS
   and licence), gives each span its name, structure type (`GERD_VIRKIS`: girder, slab, frame,
   arch, suspension, truss), material (`EFNI_VIRKIS`) and deck width (`HEILDARBREIDD`, at most
@@ -133,9 +162,13 @@ and cached like the roads.
   of its length centred on its point. Footbridges, culverts and underpasses, and old bridges
   beside the road (`SERLYSING` G, R, X) are skipped.
 - ÍslandsDEM mostly holds the deck itself (a river meets an earth dam under the road), but sags
-  on some long spans and overpasses. The deck profile is a straight line between the ground
-  1–8 m beyond each end, raised towards the DEM where it holds the deck higher (at most 4 % of
-  the distance to the nearer end).
+  on some long spans and overpasses. Deck heights are fixed at the abutments (the ground 1–8 m
+  beyond each, carried on straight past the end of its line) and interpolated harmonically over
+  the structure's decks (on a single deck: a straight line), raised towards the DEM where it
+  holds the deck higher (at most 4 % of the distance to the nearest abutment).
+- *Headroom*: a terrain model often fills the gap under an overpass. A road passing under a deck
+  keeps its profile `underpass_clearance_m` (5 m) below it, ramping at `underpass_grade` (8 %);
+  where the dip still reaches a road end, the roads meeting it there dip too.
 
 > Bridges: **Bridges © Vegagerðin (Icelandic Road and Coastal Administration)**, CC BY 4.0;
 > **Bridge spans © OpenStreetMap contributors**, ODbL
@@ -215,10 +248,20 @@ regions have several root tiles, which the game handles as a quadtree forest.
    Samples within one grid cell of a span end only come down to the deck height (an abutment):
    lowered further they would drag the surface just beyond the end below the deck.
    Rivers then run on under the bridge and a lower road passes beneath at its own level. Samples
-   are only lowered. After the corridors each deck is tilted linearly so its ends meet the road
-   surface just beyond them (where a corridor fades back to the DEM in a gully, the ends would
-   otherwise be steps), and the ground under it is kept `clearance_m` below once more (a road
-   beside the bridge may have raised it). The DEM is often off around roads: embankments, ditches and cuttings are
+   are only lowered, and never by another deck beyond an abutment. The ground from half a cell
+   inside each abutment to a cell beyond it is held against the corridors (a lower road's side
+   slopes would sink the approach). After the corridors, the ground along each road dipping under
+   a deck is lowered to its dip once more, with walls a cell wide; each structure is then tilted
+   so its abutments meet the road surface just beyond them (where a corridor fades back to the
+   DEM in a gully, the ends would otherwise be steps), the ground under it is kept `clearance_m`
+   below once more (a road beside the bridge may have raised it; beside the deck only at most at
+   its height, or a carriageway running alongside would get a ditch in its edge), and roads under a deck that
+   came down are lowered again. Last, the samples within half a cell of each abutment are set to
+   its height, blending back over two cells beyond and a cell beside the deck, and those up to a
+   cell and a half inside are raised to just under the deck, except on a lower road's flat zone:
+   the game interpolates the grid in triangles, and the road leaving the deck lies on triangles
+   reaching that far back. Seated samples are held, so a lake bed under the bridge is not lowered
+   there. The log reports the largest end corrections and the headroom. The DEM is often off around roads: embankments, ditches and cuttings are
    blurred into the 10 m samples. So the **road corridors are rebuilt** in the base grid, one
    class at a time, major roads first (on a span the profile follows the deck heights, and no
    corridor or verge is applied; the game draws the deck and makes it solid):
@@ -364,7 +407,9 @@ is stored whole in every root tile its bounding box overlaps; the game clips it 
 `bridges` (if configured) are the spans of those roads: `r` the road id, `k` and `m` indices into
 `manifest.roads.bridges.kinds` and `materials`, `w` the deck width in decimetres, `n` the name,
 and `p` deck centreline points every 4 m (decimetres, and the deck height in centimetres), delta
-coded. Parsing: `parseRoadFile()` in `src/terrain/roads.ts`.
+coded. Optional: `g` the structure (decks with the same `g` touch), `o` open edge stretches
+(`side, from, to`…: side +1 left / −1 right of the road's direction, from and to in decimetres
+from the deck's start) and `e` inner ends (bit 1 the start, bit 2 the end: no abutment). Parsing: `parseRoadFile()` in `src/terrain/roads.ts`.
 
 **Rail files** (`rails/<x>_<y>.json`, plain JSON, a few kB per root tile):
 `{"version": 1, "units": "dm", "kinds": ["beam", …], "rails": [[id, kind, median, x0, z0, x1, z1, …]]}`

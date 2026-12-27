@@ -26,7 +26,7 @@
  */
 import earcut from 'earcut';
 import { sampleGrid } from './heightGrid.ts';
-import { isRing, pointAt, roadAge, type RoadLine, type RoadMeshOut, type RoadMeshParams } from './roads.ts';
+import { deckLevel, isRing, pointAt, roadAge, type RoadLine, type RoadMeshOut, type RoadMeshParams } from './roads.ts';
 
 export interface JunctionOptions {
   /** Kerb radius of the corners between legs (metres). */
@@ -54,6 +54,9 @@ export interface Junction {
   /** Outline (grid metres), not closed. */
   xs: number[];
   zs: number[];
+  /** On a bridge deck (every road in it on one structure): the deck height at each outline point
+   *  (metres above sea level); the patch takes its heights from these instead of the terrain. */
+  ys?: number[];
   /** 1 when the outline's signed area in (x, z) is positive, else -1. */
   orient: number;
   kerbs: Kerb[];
@@ -112,6 +115,11 @@ const MEDIAN_MIN = 1;
 const NOSE_MEDIAN_MAX = 12;
 /** Junctions whose cuts overlap are merged when their centres are this close (metres). */
 const MERGE_DISTANCE = 15;
+/** On a bridge deck: the corner radius (metres; a wider fillet would reach past the decks' edges)
+ *  and the patch's lift above the deck's ribbon level (metres; the patch is planar between its
+ *  vertices, the deck may crest). */
+const DECK_CORNER = 1;
+const DECK_LIFT = 0.04;
 
 /** Arc length on a closed road (roundabout ring) wrapped into [0, length). */
 function wrap(road: RoadLine, s: number): number {
@@ -300,6 +308,14 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
   }
   cx /= ms.length;
   cz /= ms.length;
+  // A junction on a bridge (an interchange whose ramps meet on the deck): every road on a deck
+  // through its stretch here.
+  let deck = true;
+  for (const [r, sp] of spans) {
+    const road = roads[r];
+    if (!Number.isFinite(deckLevel(road, wrap(road, sp.lo), 0.5)) || !Number.isFinite(deckLevel(road, wrap(road, sp.hi), 0.5))) deck = false;
+  }
+  const radius = deck ? Math.min(o.cornerRadius, DECK_CORNER) : o.cornerRadius;
   let hMax = 0;
   for (const r of spans.keys()) hMax = Math.max(hMax, half(r));
   const reach = o.maxTrim + 2;
@@ -369,7 +385,7 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
     if (gap >= merge) {
       const [ax, az] = legDir(a, ta), [bx, bz] = legDir(b, tb);
       const theta = Math.acos(Math.max(-1, Math.min(1, ax * bx + az * bz)));
-      T = Math.max(0, Math.min(o.cornerRadius / Math.tan(Math.max(0.05, theta) / 2), o.maxTrim - Math.max(ta, tb)));
+      T = Math.max(0, Math.min(radius / Math.tan(Math.max(0.05, theta) / 2), o.maxTrim - Math.max(ta, tb)));
     }
     Object.assign(c, { kind: T > 0 ? 'fillet' : 'sharp', ta, tb, x, z, T });
     need[i] = Math.max(need[i], ta + T);
@@ -567,9 +583,39 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
       if (l.dir < 0) lo = l.s0 - l.trim;
       else hi = l.s0 + l.trim;
     }
-    // Bridge decks keep their own ribbon.
-    for (const sp of road.spans ?? []) if (sp.s0 < hi + 1 && sp.s1 > lo - 1) return null;
+    if (deck) {
+      // The whole cut stretch on the deck, or the ribbons are left to it.
+      if (!Number.isFinite(deckLevel(road, wrap(road, lo), 0.5)) || !Number.isFinite(deckLevel(road, wrap(road, hi), 0.5))) return null;
+    } else {
+      // A road on a deck and one on the ground: decks keep their own ribbon.
+      for (const sp of road.spans ?? []) if (sp.s0 < hi + 1 && sp.s1 > lo - 1) return null;
+    }
     cuts.push(r, lo, hi);
+  }
+  let ys: number[] | undefined;
+  if (deck) {
+    // Each outline point takes the deck height of the nearest road (its stretch here, sampled).
+    ys = [];
+    for (let v = 0; v < xs.length; v++) {
+      let best = Infinity, y = NaN;
+      for (let c = 0; c < cuts.length; c += 3) {
+        const road = roads[cuts[c]];
+        for (let s = cuts[c + 1] - 2; s <= cuts[c + 2] + 2; s += 0.5) {
+          const q = at(road, s);
+          const d = (q[0] - xs[v]) ** 2 + (q[1] - zs[v]) ** 2;
+          if (d >= best) continue;
+          const yl = deckLevel(road, wrap(road, s), 2);
+          if (Number.isFinite(yl)) {
+            best = d;
+            y = yl;
+          }
+        }
+      }
+      if (!Number.isFinite(y)) return null;
+      ys.push(y);
+    }
+    // The decks draw their own kerbs and parapets.
+    kerbs.length = 0;
   }
   let major = legs[0];
   for (const l of legs) if (l.h > major.h || (l.h === major.h && l.road.cls < major.road.cls)) major = l;
@@ -581,7 +627,7 @@ function buildOne(roads: RoadLine[], meets: number[], ms: number[], drivenHalf: 
     maxZ = Math.max(maxZ, zs[i]);
   }
   return {
-    junction: { xs, zs, orient: area > 0 ? 1 : -1, kerbs, classes: [...classes], cls: major.road.cls, age: major.road.age ?? roadAge(major.road.id), cx, cz, minX, minZ, maxX, maxZ },
+    junction: { xs, zs, ...(ys ? { ys } : {}), orient: area > 0 ? 1 : -1, kerbs, classes: [...classes], cls: major.road.cls, age: major.road.age ?? roadAge(major.road.id), cx, cz, minX, minZ, maxX, maxZ },
     cuts,
   };
 }
@@ -819,7 +865,25 @@ export function emitJunctions(junctions: Junction[], drawn: Uint8Array, h: Float
   const inv = 1 / c;
   const e = c * 0.5;
   const height = (x: number, z: number) => sampleGrid(h, T, p.apron, x * inv, z * inv);
+  // On a deck: the outline's heights, inverse-distance weighted (tile-local x, z).
+  let deckYs: number[] | undefined, deckXs: number[] = [], deckZs: number[] = [];
+  const deckHeight = (x: number, z: number) => {
+    let sw = 0, sy = 0;
+    for (let i = 0; i < deckXs.length; i++) {
+      const d2 = (deckXs[i] - x) ** 2 + (deckZs[i] - z) ** 2;
+      if (d2 < 1e-6) return deckYs![i];
+      const w = 1 / d2;
+      sw += w;
+      sy += w * deckYs![i];
+    }
+    return sy / sw;
+  };
   const vertex = (x: number, z: number, lift: number) => {
+    if (deckYs) {
+      out.pos.push(x, deckHeight(x, z) + lift + DECK_LIFT, z);
+      out.nrm.push(0, 1, 0);
+      return;
+    }
     out.pos.push(x, height(x, z) + lift, z);
     const gx = (height(x + e, z) - height(x - e, z)) / (2 * e);
     const gz = (height(x, z + e) - height(x, z - e)) / (2 * e);
@@ -840,6 +904,11 @@ export function emitJunctions(junctions: Junction[], drawn: Uint8Array, h: Float
     const j = junctions[k];
     if (j.maxX < p.offsetX - maxHalf || j.minX > p.offsetX + size + maxHalf || j.maxZ < p.offsetZ - maxHalf || j.minZ > p.offsetZ + size + maxHalf) continue;
     const lift = p.lifts[j.cls] ?? 0.03;
+    deckYs = j.ys;
+    if (deckYs) {
+      deckXs = j.xs.map((x) => x - p.offsetX);
+      deckZs = j.zs.map((z) => z - p.offsetZ);
+    }
     // The patch, cell by cell and triangle by triangle of the height grid.
     const poly: number[] = [];
     for (let i = 0; i < j.xs.length; i++) poly.push(j.xs[i] - p.offsetX, j.zs[i] - p.offsetZ);

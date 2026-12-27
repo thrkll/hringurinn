@@ -462,7 +462,8 @@ class CarriagewayConfig:
     """The two carriageways lie at least this far apart (else they have merged)."""
     max_angle_deg: float = 30.0
     min_run_m: float = 60.0
-    """Shorter stretches of the register's line with carriageways on both sides are kept."""
+    """Shorter stretches of the register's line with carriageways on both sides are kept (at the
+    line's ends, those shorter than a quarter of this)."""
     close_gap_m: float = 80.0
     """Shorter gaps between such stretches (junctions, bridges) are replaced as well."""
     snap_m: float = 80.0
@@ -496,6 +497,9 @@ class StreetsConfig:
     downloaded: str = ""
     """Date of the data (set when the streets are read)."""
     keep_bridges: bool = False
+    keep_tunnels_m: float = 0.0
+    """Keep tunnels (tunnel=yes, below ground) up to this long: underpasses, which the bridges
+    step covers with a deck on each road crossing over them (demtiles/bridges.py)."""
     """Keep streets on bridges (the region draws bridges: demtiles/bridges.py); tunnels are always left out."""
     roundabout_highway: set[str] = field(default_factory=set)
     """Highway values whose `junction=roundabout` ways are taken whole as roundabout rings."""
@@ -524,6 +528,7 @@ def load_streets(path: str | Path) -> StreetsConfig:
         margin_m=float(d["margin_m"]), min_run_m=float(d["min_run_m"]), step_m=float(d["step_m"]), classes=classes,
         simplify_m=float(raw.get("simplify_m", 0.3)), join_tolerance_m=float(raw.get("join_tolerance_m", 0.5)),
         extract=raw.get("extract"), keep_bridges=bool(raw.get("keep_bridges", False)),
+        keep_tunnels_m=float(raw.get("keep_tunnels_m", 0.0)),
         roundabout_highway=set(rb.get("highway", [])), roundabout_classes=list(rb.get("classes", [])),
         keep_whole=set(d.get("keep_whole", [])),
         carriageways=CarriagewayConfig(
@@ -696,6 +701,34 @@ def _drop_duplicates(xy: np.ndarray, tree, half: np.ndarray, cfg: StreetsConfig,
     return parts
 
 
+def _paired_carriageways(lines: list[np.ndarray], cw: CarriagewayConfig, share: float = 0.5, offset: float = 25.0) -> set[int]:
+    """Indices of one-way lines (drawn in their direction of travel) of which at least `share`
+    runs beside another line travelling the other way (within `offset`, parallel within
+    max_angle_deg): the two carriageways of a divided road, not one-way streets a block apart."""
+    from scipy.spatial import cKDTree
+
+    if len(lines) < 2:
+        return set()
+    pts, dirs, own = [], [], []
+    for i, xy in enumerate(lines):
+        p, _ = _densify(xy, cw.step_m)
+        d = np.gradient(p, axis=0)
+        pts.append(p)
+        dirs.append(d / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None])
+        own.append(np.full(len(p), i))
+    P, D, O = np.concatenate(pts), np.concatenate(dirs), np.concatenate(own)
+    tree = cKDTree(P)
+    cos = math.cos(math.radians(cw.max_angle_deg))
+    out = set()
+    for i in range(len(lines)):
+        sel = np.nonzero(O == i)[0]
+        hits = tree.query_ball_point(P[sel], offset)
+        beside = [any(O[h] != i and float(D[h] @ D[k]) <= -cos for h in hs) for k, hs in zip(sel, hits)]
+        if np.mean(beside) >= share:
+            out.add(i)
+    return out
+
+
 def _oneway(cw: CarriagewayConfig, tags: dict) -> int:
     """1 if a way is a carriageway drawn along its direction of travel, -1 if against it, else 0."""
     hw = tags.get("highway", "")
@@ -856,7 +889,10 @@ def replace_divided(existing: list[Road], cways: list[np.ndarray], cw: Carriagew
             j = i
             while j + 1 < len(p) and paired[j + 1]:
                 j += 1
-            if s[j] - s[i] >= cw.min_run_m:
+            # A run reaching an end of the line counts from a quarter of the length: the register
+            # splits a road into short lines at junctions and bridges, and such a line lying
+            # wholly between the carriageways would otherwise be drawn as a third road there.
+            if s[j] - s[i] >= cw.min_run_m or ((i == 0 or j == len(p) - 1) and s[j] - s[i] >= cw.min_run_m / 4):
                 runs.append((i, j))
             i = j + 1
         if not runs:
@@ -1034,16 +1070,42 @@ def osm_streets(cfg: StreetsConfig, crs, rect: tuple[float, float, float, float]
         xy = xy[np.concatenate([[True], d > 1e-3])]
         if len(xy) < 2:
             continue
+        if (tags.get("tunnel") == "yes" and float(d.sum()) <= cfg.keep_tunnels_m and tags.get("covered") != "yes"
+                and tags.get("highway") != "service"):
+            # Perhaps an underpass: kept as a road if another road crosses over it (below).
+            tags = {**{k: v for k, v in tags.items() if k != "tunnel"}, "_underpass": "yes"}
         ow = _oneway(cfg.carriageways, tags) if cfg.carriageways else 0
         if ow < 0:
             xy = xy[::-1]
         items.append((w, tags, xy, ow))
+
+    # An underpass is kept only where a road (not in a tunnel itself) crosses over it; a short
+    # tunnel under a building (a passage through a mall) is left out as before.
+    under = [n for n, it in enumerate(items) if it[1].get("_underpass")]
+    if under:
+        boxes = np.array([[it[2][:, 0].min(), it[2][:, 1].min(), it[2][:, 0].max(), it[2][:, 1].max()] for it in items])
+        drop = set()
+        for n in under:
+            xy = items[n][2]
+            b = boxes[n]
+            cand = np.nonzero((boxes[:, 0] <= b[2]) & (boxes[:, 2] >= b[0]) & (boxes[:, 1] <= b[3]) & (boxes[:, 3] >= b[1]))[0]
+            if not any(m != n and not items[m][1].get("_underpass") and items[m][1].get("tunnel", "no") == "no"
+                       and len(_crossings(items[m][2], xy)) for m in cand):
+                drop.add(n)
+        items = [it for n, it in enumerate(items) if n not in drop]
+        print(f"  underpasses: {len(under) - len(drop)} short tunnels kept as roads ({len(drop)} with no road over them left out)")
 
     used_arcs: dict[int, np.ndarray] = {}
     if cfg.carriageways:
         cand = [n for n, it in enumerate(items) if it[3] != 0 and _carriageway_class(cfg, it[1]) is not None]
         existing, arcs = replace_divided(existing, [items[n][2] for n in cand], cfg.carriageways)
         used_arcs = {n: a for n, a in zip(cand, arcs) if len(a)}
+        # A divided street the register leaves out (its carriageways only in OSM) is drawn one-way
+        # wide (by lanes) too, not as two two-way streets a few metres apart, overlapping.
+        paired = {cand[k] for k in _paired_carriageways([items[n][2] for n in cand], cfg.carriageways)} - set(used_arcs)
+        print(f"  carriageways: {len(paired)} one-way ways of divided streets outside the register drawn one-way wide")
+    else:
+        paired = set()
 
     pts, half = [], []
     for r in existing:
@@ -1058,7 +1120,7 @@ def osm_streets(cfg: StreetsConfig, crs, rect: tuple[float, float, float, float]
     kept = cut = 0
     for n, (w, tags, xy, ow) in enumerate(items):
         exempt = used_arcs.get(n)
-        cls = _carriageway_class(cfg, tags) if exempt is not None else _street_class(cfg, tags)
+        cls = _carriageway_class(cfg, tags) if exempt is not None or n in paired else _street_class(cfg, tags)
         if cls is None:
             continue
         # Roundabout rings are taken whole: the register runs its road along part of a ring
@@ -1198,16 +1260,25 @@ class Profile:
     """(chunks, 4) bounding box (min_x, min_y, max_x, max_y) of each chunk, grown by `reach`."""
     deck: np.ndarray | None = None
     """True at points on a bridge span (no corridor and no verge there)."""
+    dip: np.ndarray | None = None
+    """True at points where the profile dips under a deck (road_profile `ceilings`): cut_under
+    lowers the ground to it there after all corridors."""
 
 
-def road_profile(rc: RoadClass, road: Road, res: float, sample, spans: list | None = None) -> Profile:
+def road_profile(rc: RoadClass, road: Road, res: float, sample, spans: list | None = None,
+                 ceilings: list[tuple[float, float, float]] | None = None, grade: float = 0.08) -> Profile:
     """Profile of one road: `sample(pts)` returns the current surface height at (n, 2) points.
     On bridge `spans` (demtiles/bridges.py) the profile holds the deck heights and the corridor is
-    not applied; the spans' deck heights are updated to the fitted profile, so deck and road meet."""
+    not applied; the spans' deck heights are updated to the fitted profile, so deck and road meet
+    (not on decks of a structure of several, whose heights are solved together). Under a deck
+    (`ceilings`: arc length, highest road height, half length; demtiles/bridges.py underpasses)
+    the profile stays below the ceiling, coming down to it at `grade` and applied in full there,
+    so the road dips under the bridge."""
     hw = rc.width / 2
     inner = hw + rc.shoulder + rc.cover * res
     step = res / 4
     pts, t = _densify(road.xy, step)
+    dipped = None
     deck = np.zeros(len(pts), dtype=bool)
     for sp in spans or []:
         deck |= (t >= sp.s0) & (t <= sp.s1)
@@ -1222,8 +1293,34 @@ def road_profile(rc: RoadClass, road: Road, res: float, sample, spans: list | No
         lam = (rc.wavelength / (2 * math.pi * step)) ** 4
         prof = _whittaker(dem, lam, w0, below=1.0, above=2.5)
         keep = np.clip(1.0 - (np.abs(prof - dem) - rc.max_change) / 2.0, 0.0, 1.0)
+        if ceilings:
+            cap = np.full(len(t), np.inf)
+            under = np.zeros(len(t), dtype=bool)
+            for sc, top, half in ceilings:
+                cap = np.minimum(cap, top + grade * np.maximum(0.0, np.abs(t - sc) - half))
+                under |= np.abs(t - sc) <= half
+            # Under a deck or through a tunnel the corridor applies in full even where the smoothed
+            # profile already passes below the cap: there the DEM holds the structure above (a
+            # tunnel's roof), which the road must not ride over.
+            held = under & ~deck & (prof < dem - rc.max_change)
+            keep[held] = 1.0
+            if held.any():
+                dipped = held.copy()
+            low = (prof > cap) & ~deck
+            if low.any():
+                # Smooth the corners of the dip a little, then keep it under the cap.
+                dip = np.minimum(prof, cap)
+                k = max(1, int(round(4.0 / step)))
+                pad = np.concatenate([np.full(k, dip[0]), dip, np.full(k, dip[-1])])
+                dip = np.minimum(np.convolve(pad, np.ones(2 * k + 1) / (2 * k + 1), mode="valid"), cap)
+                changed = (dip < prof - 0.02) & ~deck
+                prof = np.where(changed, dip, prof)
+                keep[changed] = 1.0
+                dipped = changed if dipped is None else (dipped | changed)
         keep[deck] = 0.0
         for sp in spans or []:
+            if getattr(sp, "shared", False):
+                continue
             sp.h = np.interp(sp.s, t, prof)
         reach = inner + rc.blend + rc.slope * rc.max_change
     else:
@@ -1236,7 +1333,60 @@ def road_profile(rc: RoadClass, road: Road, res: float, sample, spans: list | No
     for s0 in range(0, len(pts) - 1, CHUNK):
         p = pts[s0 : s0 + CHUNK + 1]
         boxes.append((p[:, 0].min() - reach, p[:, 1].min() - reach, p[:, 0].max() + reach, p[:, 1].max() + reach))
-    return Profile(pts, prof, keep, reach, np.array(boxes).reshape(-1, 4), deck if deck.any() else None)
+    return Profile(pts, prof, keep, reach, np.array(boxes).reshape(-1, 4), deck if deck.any() else None,
+                   dipped if dipped is not None and dipped.any() else None)
+
+
+def cut_under(cur: np.ndarray, locked: np.ndarray, grid: RegionGrid, pad: int, cuts: list[tuple[Profile, float]],
+              abutments: list[tuple[np.ndarray, np.ndarray, float, float]], wall: float = 2.0) -> int:
+    """Lowers the window's ground to the dips of roads passing under decks (Profile.dip; `cuts`:
+    profile and half width of the flat zone each), after all corridors, which blend where
+    corridors overlap and so could fill a dip near the upper road's abutments: within the flat
+    zone to the profile, beyond it rising at `wall` (m per m, like an underpass's retaining walls)
+    where no other road's corridor holds the ground (`locked`). Only ever lowers, and never below
+    an abutment's height on the road leaving it (`abutments`: end point, outward direction, half
+    width, height): a short deck's approach stays at its level, the cut ending in a wall under the
+    deck's end. Returns the number of samples lowered."""
+    res = grid.resolution
+    rows, cols = cur.shape
+    lowered = 0
+    reach_beyond = 10.0
+    for pr, half in cuts:
+        sel = np.nonzero(pr.dip)[0]
+        if not len(sel):
+            continue
+        # The dipped stretches, each with a point of margin either side.
+        idx = np.unique(np.clip(np.concatenate([sel - 1, sel, sel + 1]), 0, len(pr.pts) - 1))
+        p, h = pr.pts[idx], pr.h[idx]
+        reach = half + 6.0 / wall
+        x0, y0 = p.min(axis=0) - reach
+        x1, y1 = p.max(axis=0) + reach
+        i0 = max(0, int(math.floor((x0 - grid.origin_x) / res)) + pad)
+        i1 = min(cols - 1, int(math.ceil((x1 - grid.origin_x) / res)) + pad)
+        j0 = max(0, int(math.floor((grid.origin_y - y1) / res)) + pad)
+        j1 = min(rows - 1, int(math.ceil((grid.origin_y - y0) / res)) + pad)
+        if i1 < i0 or j1 < j0:
+            continue
+        ii, jj = np.meshgrid(np.arange(i0, i1 + 1), np.arange(j0, j1 + 1))
+        ii, jj = ii.ravel(), jj.ravel()
+        q = np.column_stack([grid.origin_x + (ii - pad) * res, grid.origin_y - (jj - pad) * res])
+        d2 = ((q[:, None, :] - p[None, :, :]) ** 2).sum(axis=2)
+        k = np.argmin(d2, axis=1)
+        dist = np.sqrt(d2[np.arange(len(q)), k])
+        target = h[k] + np.maximum(0.0, dist - half) * wall
+        hit = (dist <= reach) & ((dist <= half) | (locked[jj, ii] < 0.5))
+        for a, u, hw, ha in abutments:
+            if abs(a[0] - (x0 + x1) / 2) > (x1 - x0) / 2 + reach_beyond + hw or abs(a[1] - (y0 + y1) / 2) > (y1 - y0) / 2 + reach_beyond + hw:
+                continue
+            along = (q - a) @ u
+            lat = np.abs((q[:, 0] - a[0]) * u[1] - (q[:, 1] - a[1]) * u[0])
+            zone = (along > -0.5 * res) & (along < reach_beyond) & (lat <= hw)
+            target = np.where(zone, np.maximum(target, ha), target)
+        rr, cc, tg = jj[hit], ii[hit], target[hit]
+        before = cur[rr, cc].copy()
+        np.minimum.at(cur, (rr, cc), tg)
+        lowered += int((cur[rr, cc] < before - 0.05).sum())
+    return lowered
 
 
 def class_touches(profiles: list[Profile], bounds: tuple[float, float, float, float]) -> bool:
@@ -1269,6 +1419,7 @@ def apply_class(cur: np.ndarray, locked: np.ndarray, roadside: np.ndarray, grid:
             h = pr.h[s0 : s0 + CHUNK + 1]
             kp = pr.keep[s0 : s0 + CHUNK + 1]
             dk = pr.deck[s0 : s0 + CHUNK + 1] if pr.deck is not None else None
+            dp = pr.dip[s0 : s0 + CHUNK + 1] if pr.dip is not None else None
             a, bb = p[:-1], p[1:]
             reach = pr.reach
             i0 = max(0, int(math.floor((p[:, 0].min() - reach - grid.origin_x) / res)) + pad)
@@ -1303,6 +1454,11 @@ def apply_class(cur: np.ndarray, locked: np.ndarray, roadside: np.ndarray, grid:
             kk = kp[k] * (1 - tk) + kp[k + 1] * tk
             dev = np.abs(ph - cur[jj, ii])
             blend = np.minimum(np.maximum(rc.blend, rc.slope * dev), rc.blend + rc.slope * rc.max_change)
+            if dp is not None:
+                # Dipping under a deck: walls a cell wide (as an underpass's retaining walls), not
+                # embankment slopes, which would dig into the upper road's approach beyond a deck
+                # often little longer than the lower road is wide.
+                blend = np.where(dp[k] | dp[k + 1], res, blend)
             x = np.clip((inner + blend - dist) / blend, 0.0, 1.0)
             w = x * x * (3 - 2 * x) * kk
             sel = w > 0
@@ -1415,7 +1571,18 @@ def _bridge_item(sp, frame: RegionGrid, step: float, name_of) -> dict:
     h = np.interp(s, sp.s, sp.h)
     q = np.rint(np.stack([(x - frame.origin_x) * 10, (frame.origin_y - y) * 10, h * 100], axis=1)).astype(np.int64)
     d = np.vstack([q[:1], np.diff(q, axis=0)])
-    return {"r": sp.road, "k": sp.kind, "m": sp.material, "w": int(round(sp.width * 10)), "n": name_of(sp.name), "p": d.ravel().tolist()}
+    item = {"r": sp.road, "k": sp.kind, "m": sp.material, "w": int(round(sp.width * 10)), "n": name_of(sp.name), "p": d.ravel().tolist()}
+    # The structure (decks that touch, demtiles/bridges.py structures()): its id, the edge
+    # stretches lying on another of its decks (side +1 left / -1 right, from, to in decimetres
+    # from the span's start) and the ends lying on another deck (bit 1 start, bit 2 end).
+    if getattr(sp, "group", -1) >= 0:
+        item["g"] = int(sp.group)
+    if getattr(sp, "open", None):
+        item["o"] = [int(v) for side, a, b in sp.open for v in (side, round(a * 10), round(b * 10))]
+    ends = (0 if sp.abut[0] else 1) | (0 if sp.abut[1] else 2) if hasattr(sp, "abut") else 0
+    if ends:
+        item["e"] = ends
+    return item
 
 
 def roads_manifest(cfg: RoadsConfig, downloaded: str, streets: StreetsConfig | None = None, streets_downloaded: str = "") -> dict:

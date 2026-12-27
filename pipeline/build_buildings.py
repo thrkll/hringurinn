@@ -18,6 +18,7 @@ are the tagged building:colour and roof:colour as 0xRRGGBB, or -1.
 from __future__ import annotations
 
 import argparse
+import gzip
 import datetime
 import json
 import sys
@@ -25,6 +26,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial import cKDTree
 from pyproj import CRS, Transformer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -221,6 +223,50 @@ def classify(tags: dict, a: float, cfg: dict) -> tuple[int, float]:
     return kinds.index(kind), height
 
 
+def road_points(out_dir: Path, manifest: dict, skip: set[str], step: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+    """The drawn roads (the region's road files, built by build_terrain.py) as points every `step`
+    metres along their centrelines (grid metres, x east, z south) and each point's driven half
+    width, leaving out the classes in `skip`. Empty when the region has no roads."""
+    classes = (manifest.get("roads") or {}).get("classes") or []
+    pts, half = [], []
+    for path in sorted((out_dir / "roads").glob("*.bin")):
+        for r in json.loads(gzip.decompress(path.read_bytes()))["roads"]:
+            if classes[r["c"]]["name"] in skip:
+                continue
+            xy = np.cumsum(np.asarray(r["p"], float).reshape(-1, 2), axis=0) / 10
+            for a, b in zip(xy[:-1], xy[1:]):
+                n = max(1, int(np.hypot(*(b - a)) / step))
+                t = np.arange(n)[:, None] / n
+                pts.append(a + (b - a) * t)
+                half.append(np.full(n, classes[r["c"]]["width"] / 2))
+    if not pts:
+        return np.zeros((0, 2)), np.zeros(0)
+    return np.concatenate(pts), np.concatenate(half)
+
+
+def on_road(xy: np.ndarray, tree: cKDTree, pts: np.ndarray, half: np.ndarray, reach: float) -> bool:
+    """Whether a footprint (closed ring, grid metres) reaches more than `reach` metres into a
+    road's driven width, or covers its centreline."""
+    c = xy.mean(0)
+    r = float(np.hypot(*(xy - c).T).max())
+    idx = tree.query_ball_point(c, r + float(half.max()))
+    if not idx:
+        return False
+    q, h = pts[idx], half[idx]
+    a, b = xy, np.roll(xy, -1, axis=0)
+    # Inside the ring (even-odd rule).
+    xi, zi = q[:, 0:1], q[:, 1:2]
+    cross = ((a[:, 1] > zi) != (b[:, 1] > zi)) & (xi < (b[:, 0] - a[:, 0]) * (zi - a[:, 1]) / np.where(b[:, 1] == a[:, 1], 1e-12, b[:, 1] - a[:, 1]) + a[:, 0])
+    if (cross.sum(axis=1) % 2 == 1).any():
+        return True
+    # Distance to the ring's edges.
+    d = b - a
+    l2 = np.maximum((d ** 2).sum(axis=1), 1e-12)
+    t = np.clip(((q[:, None, :] - a[None]) * d[None]).sum(axis=2) / l2[None], 0.0, 1.0)
+    dist = np.hypot(*(q[:, None, :] - (a[None] + t[..., None] * d[None])).transpose(2, 0, 1)).min(axis=1)
+    return bool((dist < h - reach).any())
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("region", help="Region JSON file (already built by build_terrain.py)")
@@ -254,6 +300,9 @@ def main() -> None:
     stamp = data.get("osm3s", {}).get("timestamp_osm_base", "")[:10] or datetime.date.today().isoformat()
 
     ox, oy = grid["originX"], grid["originY"]
+    rpts, rhalf = road_points(out_dir, manifest, set(cfg["road_reach_skip"]))
+    rtree = cKDTree(rpts) if len(rpts) else None
+    on_roads = 0
     out = []
     seen = set()
     counts = np.zeros(len(cfg["kinds"]), int)
@@ -280,6 +329,11 @@ def main() -> None:
             if key in seen:
                 continue
             seen.add(key)
+            # A footprint over a road (a building over a tunnel or an underpass, a canopy, or one
+            # mapped a little off) would stand on the road as a solid wall: left out.
+            if rtree is not None and on_road(xy, rtree, rpts, rhalf, cfg["road_reach_m"]):
+                on_roads += 1
+                continue
             kind, height = classify(tags, a, cfg)
             roof = 0.0
             g = cfg["gable"]
@@ -345,7 +399,7 @@ def main() -> None:
     }
     manifest_path.write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
     print(f"  {len(out)} buildings ({', '.join(f'{k} {c}' for k, c in zip(cfg['kinds'], counts))}), "
-          f"{skipped} skipped, {sum(1 for b in out if b[2] > 0)} gable roofs, {shop_buildings} with shops ({len(shops)} shop points), "
+          f"{skipped} skipped, {on_roads} over a road left out, {sum(1 for b in out if b[2] > 0)} gable roofs, {shop_buildings} with shops ({len(shops)} shop points), "
           f"{sum(1 for b in out if b[4] >= 0)} wall and {sum(1 for b in out if b[5] >= 0)} roof colours, {len(roots)} files, {size / 1e3:.0f} kB, {time.time() - t0:.1f} s")
 
 

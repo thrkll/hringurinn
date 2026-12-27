@@ -291,8 +291,10 @@ export const config = {
     /** Guard rails (furniture.ts placeRails): sample step, gap to the driven edge, the deepest a
      *  surveyed point inside a carriageway is pushed out (deeper ones are dropped), shortest piece
      *  kept, half width from which a road is a divided one drawn as one line (median rails go on
-     *  its centreline) (metres); physics radius and rebuild distance. */
-    rails: { step: 2, clearance: 0.6, maxPush: 2.5, minPiece: 4, medianHalf: 6, collideRadius: 60, rebuildDistance: 10 },
+     *  its centreline) (metres); physics radius and rebuild distance. `oneWay`: classes that carry
+     *  one direction (a carriageway of a divided road, a ramp): a median rail is never put on their
+     *  centreline, it is kept off them like any rail. */
+    rails: { step: 2, clearance: 0.6, maxPush: 2.5, minPiece: 4, medianHalf: 6, collideRadius: 60, rebuildDistance: 10, oneWay: ['oneway_1', 'oneway_2', 'oneway_3', 'ramp', 'roundabout', 'roundabout_2'] },
     /** Brightness of a reflector in the headlights, relative to the lit post. */
     reflectorGain: 40,
     colours: {

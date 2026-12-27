@@ -10,7 +10,7 @@ import type * as RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { config } from '../config.ts';
 import type { GeoReference } from '../geo/GeoReference.ts';
-import { parseRailFile, placeRails, type RailLine } from '../terrain/furniture.ts';
+import { parseRailFile, placeRails, RAIL_DECK_MARGIN, type RailLine } from '../terrain/furniture.ts';
 import type { HeightSampler } from '../terrain/HeightSampler.ts';
 import { rootDistance, type TileIndex } from '../terrain/manifest.ts';
 import type { RoadNetwork } from '../terrain/RoadNetwork.ts';
@@ -96,7 +96,8 @@ export class RailColliders {
         return true;
       }, {
         ...config.furniture.rails,
-        skip: (px, pz) => Number.isFinite(roads.deckAt(px - roads.offsetX, pz - roads.offsetZ, 2)),
+        oneWay: (this.index.manifest.roads?.classes ?? []).map((c) => config.furniture.rails.oneWay.includes(c.name)),
+        skip: (px, pz) => Number.isFinite(roads.deckAt(px - roads.offsetX, pz - roads.offsetZ, RAIL_DECK_MARGIN)),
         onOther: (px, pz) => {
           const sx = px - roads.offsetX, sz = pz - roads.offsetZ;
           if (!roads.query(sx, sz, 20)) return false;
@@ -139,7 +140,7 @@ export class RailColliders {
           const sx0 = this.geo.localX(grid.originX + x0), sz0 = this.geo.localZ(grid.originY - z0);
           const sx1 = this.geo.localX(grid.originX + x1), sz1 = this.geo.localZ(grid.originY - z1);
           // On a bridge the parapet is the rail (BridgeColliders), as in the drawn furniture.
-          if (Number.isFinite(this.roads.deckAt((sx0 + sx1) / 2, (sz0 + sz1) / 2, 1.5))) continue;
+          if (Number.isFinite(this.roads.deckAt((sx0 + sx1) / 2, (sz0 + sz1) / 2, RAIL_DECK_MARGIN))) continue;
           const y0 = this.sampler.heightAt(sx0, sz0), y1 = this.sampler.heightAt(sx1, sz1);
           if (y0 === null || y1 === null || this.sampler.lastLevel > 0) {
             missing = true; // the fine ground is not loaded yet: next time

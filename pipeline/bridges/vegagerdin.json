@@ -1,5 +1,5 @@
 {
-  "$comment": "Bridges (pipeline/demtiles/bridges.py). Spans come from OpenStreetMap bridge ways on the road lines (abutment to abutment); Vegagerðin's bridge register (points with name, length, width and structure) gives the structure and deck width, and a span of its length where OSM has no way. Register SERLYSING codes in `skip` are left out: G footbridges, R culverts and underpasses, X old bridges beside the road. `structures` maps GERD_VIRKIS (B girder, P slab, R frame, O culvert, A arch, H suspension, G truss) to the kinds the game draws; `materials` maps EFNI_VIRKIS (S concrete, F prestressed concrete, J steel, T timber). params: min_length_m shortest span; register_min_length_m shortest register bridge given a span without an OSM way; match_m and match_share how close (beyond the half width) and how much of an OSM way must lie along a road line; register_match_m how far a register point may lie from the span's road; side_margin_m how far beyond the deck edge the ground is lowered; deck_edge_m deck width beyond the road's driven width when the register has none; crest the steepest crest above the straight line between the abutments; width_slack_m most a register deck width may exceed the road's deck width; clearance_m least gap between the ground and the deck mid-span; step_m and out_step_m point spacing in the pipeline and in the road files.",
+  "$comment": "Bridges (pipeline/demtiles/bridges.py). Spans come from OpenStreetMap bridge ways on the road lines (abutment to abutment); Vegagerðin's bridge register (points with name, length, width and structure) gives the structure and deck width, and a span of its length where OSM has no way. Register SERLYSING codes in `skip` are left out: G footbridges, R culverts and underpasses, X old bridges beside the road. `structures` maps GERD_VIRKIS (B girder, P slab, R frame, O culvert, A arch, H suspension, G truss) to the kinds the game draws; `materials` maps EFNI_VIRKIS (S concrete, F prestressed concrete, J steel, T timber). params: min_length_m shortest span; register_min_length_m shortest register bridge given a span without an OSM way; match_m and match_share how close (beyond the half width) and how much of an OSM way must lie along a road line, match_drift_m plus match_drift per metre of it how much its offset from the line may change (a slip road's bridge drifting off over a road passing under it is not that road's); register_match_m how far a register point may lie from the span's road; side_margin_m how far beyond the deck edge the ground is lowered; deck_edge_m deck width beyond the road's driven width when the register has none; crest the steepest crest above the straight line between the abutments; width_slack_m most a register deck width may exceed the road's deck width; clearance_m least gap between the ground and the deck mid-span; step_m and out_step_m point spacing in the pipeline and in the road files; match_angle_deg the widest angle between an OSM bridge way and a road line it is matched to by place (a street line takes the bridge ways it was made of); join_m the gap up to which decks on one layer touch and form one structure (an interchange on a bridge: heights solved together, no railings where one deck lies on another); tunnel_max_m the longest OSM tunnel taken for an underpass, whose crossing roads get a deck reaching tunnel_margin_m beyond the lower road's edges (such decks less than underpass_merge_m apart, over two carriageways, make one); under_reach_m how far at least a deck reaches beyond the edges of a road passing under it (on the 10 m terrain grid the lower road's flat dip reaches a cell beyond its shoulders, and the ground is seated at the deck's height up to a cell and a half inside each abutment, since the road beyond the end lies on triangles reaching that far back: they must lie on different samples; OSM bridges are lengthened to it); underpass_clearance_m the least height from a deck's top down to a road passing under it (the DEM, a terrain model, often fills the gap under an overpass: the lower road's profile dips to keep this headroom, with ramps at underpass_grade).",
   "register": {
     "dataset": "Vegagerðin: bru_bryr_2024_1 (bridge register)",
     "attribution": "Bridges © Vegagerðin (Icelandic Road and Coastal Administration)",
@@ -26,6 +26,8 @@
     "register_min_length_m": 10,
     "match_m": 3,
     "match_share": 0.8,
+    "match_drift_m": 1.5,
+    "match_drift": 0.15,
     "register_match_m": 15,
     "side_margin_m": 4,
     "deck_edge_m": 1,
@@ -33,6 +35,14 @@
     "width_slack_m": 4,
     "clearance_m": 1.5,
     "step_m": 2,
-    "out_step_m": 4
+    "out_step_m": 4,
+    "match_angle_deg": 30,
+    "join_m": 0.5,
+    "tunnel_max_m": 300,
+    "tunnel_margin_m": 3,
+    "underpass_merge_m": 10,
+    "under_reach_m": 25,
+    "underpass_clearance_m": 5.0,
+    "underpass_grade": 0.08
   }
 }

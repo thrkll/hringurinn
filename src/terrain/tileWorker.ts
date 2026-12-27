@@ -6,7 +6,7 @@
 import { buildTileMesh, buildWaterMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays, type WaterMeshArrays, type WaterMeshParams } from './heightGrid.ts';
 import { buildRoadMesh, dropInside, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshOut, type RoadMeshParams } from './roads.ts';
 import { BridgeIndex, emitBridges, type BridgeParams } from './bridges.ts';
-import { finishArrays, furnitureInto, parseRailFile, placeRails, RoadIndex, type FurnitureArrays, type PlaceRailOptions, type FurnitureParams, type RailFile } from './furniture.ts';
+import { finishArrays, furnitureInto, parseRailFile, placeRails, RAIL_DECK_MARGIN, RoadIndex, type FurnitureArrays, type PlaceRailOptions, type FurnitureParams, type RailFile } from './furniture.ts';
 import { Builder } from './meshBuilder.ts';
 import { buildJunctions, emitJunctions, junctionsDrawn, type Junction, type JunctionOptions } from './junctions.ts';
 
@@ -135,7 +135,7 @@ function railFile(url: string, roads: RoadFile, drivenHalf: number[], options: O
       f.rails = placeRails(f.rails, index.closestRoad(), {
         ...options,
         onOther: index.onOtherRoad(),
-        skip: (x, z) => Number.isFinite(decks.heightAt(x, z, 2)),
+        skip: (x, z) => Number.isFinite(decks.heightAt(x, z, RAIL_DECK_MARGIN)),
       });
       return f;
     });
@@ -171,7 +171,7 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         const drawn = junctionsDrawn(js, rp.halfWidths);
         shapes = { drawn, emit: (out) => emitJunctions(js, drawn, heights, rp, out) };
       }
-      roads = buildRoadMesh(file.roads, heights, rp, (x, z, road, centre) => ri.clearOf(x, z, road, rp.halfWidths, centre ? road.cls : Infinity, centre), shapes);
+      roads = buildRoadMesh(file.roads, heights, rp, (x, z, road, centre, level) => ri.clearOf(x, z, road, rp.halfWidths, centre ? road.cls : Infinity, centre, level), shapes);
       const f = req.furniture;
       if (f) {
         const out = new Builder();

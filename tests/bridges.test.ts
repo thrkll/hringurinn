@@ -144,7 +144,7 @@ test('BridgeIndex: deck heights, overlapping decks by reference height and by ro
 test('emitBridges: deck on its heights, faces wound to their normals, piers down to the ground', () => {
   const f = file();
   const h = new Float32Array(n * n);
-  const colours = { concrete: [0.7, 0.7, 0.7], steel: [0.4, 0.5, 0.5], railing: [0.7, 0.7, 0.7], timber: [0.4, 0.3, 0.2], cable: [0.3, 0.3, 0.3] };
+  const colours = { concrete: [0.7, 0.7, 0.7], deck: [0.3, 0.3, 0.3], steel: [0.4, 0.5, 0.5], railing: [0.7, 0.7, 0.7], timber: [0.4, 0.3, 0.2], cable: [0.3, 0.3, 0.3] };
   for (const kind of [0, 1, 2, 3, 4]) {
     for (const material of [0, 1]) {
       const b = { ...f.bridges[0], kind, material };
@@ -181,7 +181,7 @@ test('emitBridges: deck on its heights, faces wound to their normals, piers down
 test('emitBridges: no piers on another road', () => {
   const f = file();
   const h = new Float32Array(n * n);
-  const colours = { concrete: [0.7, 0.7, 0.7], steel: [0.4, 0.5, 0.5], railing: [0.7, 0.7, 0.7], timber: [0.4, 0.3, 0.2], cable: [0.3, 0.3, 0.3] };
+  const colours = { concrete: [0.7, 0.7, 0.7], deck: [0.3, 0.3, 0.3], steel: [0.4, 0.5, 0.5], railing: [0.7, 0.7, 0.7], timber: [0.4, 0.3, 0.2], cable: [0.3, 0.3, 0.3] };
   const p: BridgeParams = { tileCells: T, apron: A, cellSize: cell, offsetX: 0, offsetZ: 0, detail: false, colours };
   const low = (out: Builder) => {
     let k = 0;

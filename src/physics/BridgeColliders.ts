@@ -2,7 +2,8 @@
  * Solid bridge decks near the car: for every loaded bridge (RoadNetwork.bridges) within
  * config.bridges.collideRadius, a triangle-mesh strip across the deck at its heights (the deck
  * stands above the carved ground, so the terrain heightfield alone would drop the car into the
- * river) and thin boxes along both parapets. Rebuilt after the car moves rebuildDistance metres or
+ * river) and thin boxes along both parapets (not where a parapet lies on another deck of the same
+ * structure). Rebuilt after the car moves rebuildDistance metres or
  * when bridges load.
  */
 import type * as RAPIER from '@dimforge/rapier3d-compat';
@@ -10,10 +11,13 @@ import * as THREE from 'three';
 import { config } from '../config.ts';
 import { KERB_WIDTH, RAILING_HEIGHT } from '../terrain/bridges.ts';
 import type { RoadNetwork } from '../terrain/RoadNetwork.ts';
-import type { Bridge } from '../terrain/roads.ts';
+import { edgeOpen, type Bridge } from '../terrain/roads.ts';
 
 /** Parapet box length (metres). */
 const PIECE = 4;
+/** Approach slab beyond each abutment: length and how far it sinks (m). */
+const SLAB_LENGTH = 3;
+const SLAB_DROP = 0.3;
 
 export class BridgeColliders {
   private readonly roads: RoadNetwork;
@@ -81,7 +85,7 @@ export class BridgeColliders {
       const l = Math.hypot(tx, tz) || 1;
       tx /= l;
       tz /= l;
-      lx[k] = tz; // a normal across the deck (which side is which does not matter here)
+      lx[k] = tz; // the left normal (side 1 below)
       lz[k] = -tx;
       const x = b.xs[k] - ox, z = b.zs[k] - oz, y = b.ys[k];
       verts.set([x + lx[k] * half, y, z + lz[k] * half, x - lx[k] * half, y, z - lz[k] * half], k * 6);
@@ -94,7 +98,27 @@ export class BridgeColliders {
     const out: RAPIER.Collider[] = [];
     const deck = R.ColliderDesc.trimesh(verts, idx, R.TriMeshFlags.FIX_INTERNAL_EDGES).setFriction(0.9);
     out.push(world.createCollider(deck));
-    // Parapets: boxes over the kerb, from the deck to the railing's top.
+    // Approach slabs: at each abutment the deck runs on SLAB_LENGTH, sinking SLAB_DROP, under the
+    // ground (which the pipeline seats at the deck's height there), so a wheel arriving a little
+    // low on the coarse terrain grid rides up onto the deck instead of slipping under its edge.
+    for (const [k, k1, bit] of [[0, 1, 1], [n - 1, n - 2, 2]]) {
+      if (b.inner & bit) continue;
+      let tx = b.xs[k] - b.xs[k1], tz = b.zs[k] - b.zs[k1];
+      const l = Math.hypot(tx, tz) || 1;
+      tx /= l;
+      tz /= l;
+      const x = b.xs[k] - ox, z = b.zs[k] - oz, y = b.ys[k];
+      const fx = x + tx * SLAB_LENGTH, fz = z + tz * SLAB_LENGTH, fy = y - SLAB_DROP;
+      const sv = new Float32Array([
+        x + lx[k] * half, y, z + lz[k] * half, x - lx[k] * half, y, z - lz[k] * half,
+        fx + lx[k] * half, fy, fz + lz[k] * half, fx - lx[k] * half, fy, fz - lz[k] * half,
+      ]);
+      // Counter-clockwise seen from above: the slab's outward direction flips the winding.
+      const si = bit === 2 ? new Uint32Array([0, 1, 2, 1, 3, 2]) : new Uint32Array([0, 2, 1, 1, 2, 3]);
+      out.push(world.createCollider(R.ColliderDesc.trimesh(sv, si).setFriction(0.9)));
+    }
+    // Parapets: boxes over the kerb, from the deck to the railing's top, except where the edge lies
+    // on another deck of the structure (a ramp joining on the bridge).
     const lateral = half - KERB_WIDTH / 2;
     for (const side of [1, -1]) {
       for (let k = 0; k + 1 < n; k++) {
@@ -102,6 +126,7 @@ export class BridgeColliders {
         const pieces = Math.max(1, Math.ceil(len / PIECE));
         for (let j = 0; j < pieces; j++) {
           const t0 = j / pieces, t1 = (j + 1) / pieces;
+          if (edgeOpen(b, side, b.cum[k] + len * (t0 + t1) / 2)) continue;
           const nx0 = lx[k] + (lx[k + 1] - lx[k]) * t0, nz0 = lz[k] + (lz[k + 1] - lz[k]) * t0;
           const nx1 = lx[k] + (lx[k + 1] - lx[k]) * t1, nz1 = lz[k] + (lz[k + 1] - lz[k]) * t1;
           const x0 = b.xs[k] + (b.xs[k + 1] - b.xs[k]) * t0 - ox + side * lateral * nx0;

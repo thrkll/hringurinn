@@ -92,6 +92,21 @@ export interface Bridge {
   minZ: number;
   maxX: number;
   maxZ: number;
+  /** The structure this deck belongs to (decks that touch on one level, e.g. an interchange whose
+   *  ramps join on the bridge; -1 alone): the same id on every deck of it, in every road file. */
+  group: number;
+  /** Edge stretches lying on another deck of the structure, which have no kerb, railing or parapet:
+   *  side (1 left, -1 right of the direction of travel), from, to (metres along the deck) each. */
+  open: number[];
+  /** Ends lying on another deck of the structure (no abutment): bit 1 start, bit 2 end. */
+  inner: number;
+}
+
+/** Whether the deck's edge on `side` (1 left, -1 right) at arc length s lies on another deck. */
+export function edgeOpen(b: Bridge, side: number, s: number): boolean {
+  const o = b.open;
+  for (let i = 0; i < o.length; i += 3) if (o[i] === side && s >= o[i + 1] && s <= o[i + 2]) return true;
+  return false;
 }
 
 export const BRIDGE_KINDS = ['girder', 'slab', 'arch', 'suspension', 'truss'];
@@ -107,8 +122,9 @@ export interface RawRoadFile {
   names: string[];
   roads: { id: number; c: number; n: number; p: number[] }[];
   /** Bridge spans: road id, kind, material, width (dm), name, deck points as delta-coded x, z
-   *  (decimetres) and height (centimetres). */
-  bridges?: { r: number; k: number; m: number; w: number; n: number; p: number[] }[];
+   *  (decimetres) and height (centimetres); the structure id, open edge stretches (side, from, to
+   *  in decimetres from the deck's start) and inner ends (bit 1 start, bit 2 end). */
+  bridges?: { r: number; k: number; m: number; w: number; n: number; p: number[]; g?: number; o?: number[]; e?: number }[];
 }
 
 // Replace each corner with a tangent circular arc. Work on whole lines so overlapping
@@ -482,6 +498,7 @@ function parseBridges(raw: NonNullable<RawRoadFile['bridges']>, roads: RoadLine[
       road, span, kind: b.k, material: b.m, width: b.w / 10, name: b.n,
       xs: new Float64Array(dx), zs: new Float64Array(dz), ys: new Float64Array(dy), cum, length: cum[cum.length - 1],
       minX: Math.min(...dx), minZ: Math.min(...dz), maxX: Math.max(...dx), maxZ: Math.max(...dz),
+      group: b.g ?? -1, open: (b.o ?? []).map((v, i) => (i % 3 ? v / 10 : v)), inner: b.e ?? 0,
     });
   }
   for (const r of roads) r.spans?.sort((a, b) => a.s0 - b.s0);
@@ -500,6 +517,23 @@ export function spanHeight(span: RoadSpan, s: number): number {
     else hi = mid;
   }
   return span.ys[lo] + ((span.ys[hi] - span.ys[lo]) * (s - ss[lo])) / (ss[hi] - ss[lo]);
+}
+
+/** Roads whose surfaces differ by more than this (metres) where they cross are on different levels. */
+export const LEVEL_GAP = 2;
+
+/** The deck height of road r at arc length s (within `margin` metres of a span's ends), or NaN
+ *  where the road is on the ground. */
+export function deckLevel(r: RoadLine, s: number, margin = 0): number {
+  const sp = spanAt(r, s, margin);
+  return sp ? spanHeight(sp, s) : NaN;
+}
+
+/** Whether two road surfaces (deckLevel: NaN on the ground) are on one level: both on the ground,
+ *  or both on decks of about the same height (an interchange whose ramps join on the bridge). */
+export function sameLevel(ya: number, yb: number): boolean {
+  if (Number.isNaN(ya) || Number.isNaN(yb)) return Number.isNaN(ya) && Number.isNaN(yb);
+  return Math.abs(ya - yb) <= LEVEL_GAP;
 }
 
 /** The span of road r at arc length s (within `margin` metres of its ends), or null. */
@@ -585,7 +619,7 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
         const sa = a.cum[ka] + (a.cum[ka + 1] - a.cum[ka]) * t, sb = b.cum[kb] + (b.cum[kb + 1] - b.cum[kb]) * u;
         const near = 1.5;
         if (sa < near || sa > a.length - near || sb < near || sb > b.length - near) continue; // ends: below
-        if (spanAt(a, sa) || spanAt(b, sb)) continue; // one passes over the other on a bridge
+        if (!sameLevel(deckLevel(a, sa), deckLevel(b, sb))) continue; // one passes over the other on a bridge
         const pair = Math.min(ra, rb) * 1e6 + Math.max(ra, rb) + Math.round(sa) * 1e-3;
         if (seen.has(pair)) continue;
         seen.add(pair);
@@ -604,6 +638,7 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
       // A point a few metres into the joining road, to tell its side and direction.
       const into = Math.min(6, b.length / 2);
       const [qx, qz] = pointAt(b, atEnd ? b.length - into : into);
+      const yb = deckLevel(b, atEnd ? b.length : 0, 0.5);
       const list = hash.get(key(Math.floor(ex / cell), Math.floor(ez / cell)));
       if (!list) continue;
       // The nearest point of every other road near this end.
@@ -624,8 +659,10 @@ export function findJunctions(roads: RoadLine[], drivenHalf: number[], cell = 32
         if (d > half(a) + 0.5) continue;
         // A ring's start is not an end: a road meeting it there is a T.
         const aEnd = isRing(a) ? 0 : s < 1.5 ? 1 : s > a.length - 1.5 ? 2 : 0;
+        // A road ending on a deck meets only roads on that deck; one ending on the ground, only
+        // roads on the ground (not a deck passing over it).
+        if (!sameLevel(deckLevel(a, s, aEnd ? 0.5 : 0), yb)) continue;
         if (!aEnd) {
-          if (spanAt(a, s)) continue; // ends under (or over) a bridge deck
           // A T: an opening on a's side, and the joining road's own sidewalks stop at a's kerb. A
           // road joining at a shallow angle (a ramp merging or splitting off) gets no opening: the
           // overlap mask opens the edges where the two carriageways overlap.
@@ -778,9 +815,10 @@ export interface RoadMeshParams {
  * Overlap with other roads, for ribbons (buildRoadMesh): how far grid point (x, z) lies beyond the
  * driven edge of another drawn road (negative inside its carriageway; 99: none near). `centre`
  * asks about a point on road's centreline: only roads at least as major count, and not roads
- * ending there (see furniture.ts RoadIndex.clearOf).
+ * ending there. `level` is road's deck height there (NaN on the ground): only roads on that level
+ * count (see furniture.ts RoadIndex.clearOf).
  */
-export type RoadOverlap = (x: number, z: number, road: RoadLine, centre: boolean) => number;
+export type RoadOverlap = (x: number, z: number, road: RoadLine, centre: boolean, level: number) => number;
 
 /** An edge this far inside another carriageway opens (metres): touching roads do not. */
 const OVERLAP_MARGIN = 0.4;
@@ -1045,15 +1083,16 @@ function emitRun(
     // class attribute's fraction (metres / 10, under 0.5) and draws the edges and lanes to match.
     const narrow = taperAt(road, ss[i], p.drivenHalf[road.cls] ?? W, p.taper ?? 80);
     const Wi = (road.spans ? ribbonHalf(road, ss[i], W) : W) - narrow;
-    if (overlap && !span) {
-      // Where this road's edge (or centre) lies on another road's carriageway (a merge, a ramp
-      // splitting off, a dual carriageway, an overlapping copy): open the edge and stop the centre
-      // markings there, as in a junction zone.
+    if (overlap) {
+      // Where this road's edge (or centre) lies on another road's carriageway on the same level (a
+      // merge, a ramp splitting off, a dual carriageway, an overlapping copy, roads joining on a
+      // bridge deck): open the edge and stop the centre markings there, as in a junction zone.
       const gx = xs[i] + p.offsetX, gz = zs[i] + p.offsetZ;
       const dh = p.drivenHalf[road.cls] ?? Wi;
-      jd[0] = Math.min(jd[0], overlap(gx + nx * dh, gz + nz * dh, road, false) + OVERLAP_MARGIN);
-      jd[1] = Math.min(jd[1], overlap(gx - nx * dh, gz - nz * dh, road, false) + OVERLAP_MARGIN);
-      jd[2] = Math.min(jd[2], overlap(gx, gz, road, true) + OVERLAP_MARGIN);
+      const level = span ? spanHeight(span, ss[i]) : NaN;
+      jd[0] = Math.min(jd[0], overlap(gx + nx * dh, gz + nz * dh, road, false, level) + OVERLAP_MARGIN);
+      jd[1] = Math.min(jd[1], overlap(gx - nx * dh, gz - nz * dh, road, false, level) + OVERLAP_MARGIN);
+      jd[2] = Math.min(jd[2], overlap(gx, gz, road, true, level) + OVERLAP_MARGIN);
     }
     for (let c = 0; c < 3; c++) {
       const a = (c - 1) * Wi;

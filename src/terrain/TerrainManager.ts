@@ -411,7 +411,7 @@ export class TerrainManager {
       posts,
       railsUrl: posts ? this.index.railFileUrl(rx, ry) : null,
       params: { ...base, cellSize: info.cellSize, offsetX: info.west - grid.originX, offsetZ: grid.originY - info.north },
-      rails: { clearance: config.furniture.rails.clearance, maxPush: config.furniture.rails.maxPush, minPiece: config.furniture.rails.minPiece, medianHalf: config.furniture.rails.medianHalf },
+      rails: { clearance: config.furniture.rails.clearance, maxPush: config.furniture.rails.maxPush, minPiece: config.furniture.rails.minPiece, medianHalf: config.furniture.rails.medianHalf, oneWay: (this.index.manifest.roads?.classes ?? []).map((c) => config.furniture.rails.oneWay.includes(c.name)) },
       bridges,
     };
   }
@@ -663,7 +663,7 @@ function bridgeParams(): NonNullable<FurnitureRequest['bridges']> {
     return [col.r, col.g, col.b];
   };
   const k = config.bridges.colours;
-  return { detail: false, colours: { concrete: linear(k.concrete), steel: linear(k.steel), railing: linear(k.railing), timber: linear(k.timber), cable: linear(k.cable) } };
+  return { detail: false, colours: { concrete: linear(k.concrete), deck: linear(config.roads.colours.paved), steel: linear(k.steel), railing: linear(k.railing), timber: linear(k.timber), cable: linear(k.cable) } };
 }
 
 /** Flattens the configured material colours and detail weights into the manifest's material order. */

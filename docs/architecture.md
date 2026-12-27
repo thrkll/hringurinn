@@ -430,7 +430,10 @@ stores the car's projected position and heading every 5 s when it is dry and int
   pipeline also reads `roof:shape`, `building:material`, `building:colour` and `roof:colour`, and
   marks shop fronts: a building that holds an OSM shop or café point (or is within 6 m of one)
   gets one on the wall nearest the point, which becomes the ring's first wall (three or more
-  points: every wall). A file is fetched when the camera or the car comes
+  points: every wall). A footprint reaching over 1 m into a drawn road's driven width, or over
+  its centreline (over a tunnel or an underpass, or mapped off), is left out, since it would be a
+  wall across the road; service roads and tracks do not count (`road_reach_*` in
+  `pipeline/buildings/osm.json`). A file is fetched when the camera or the car comes
   within `config.buildings.loadRadius` (at least the drawing radius + 1 km) of its root tile;
   rocks and trees wait for the file under them (`Buildings.readyAt`). In the game buildings are
   grouped in 512 m cells (a building belongs to the cell, and so the file, of its first point); a cell becomes one merged, vertex-coloured Lambert mesh when the ground
@@ -482,7 +485,9 @@ stores the car's projected position and heading every 5 s when it is dry and int
   and dashed lane lines; edge posts on the right only, the median being on the left). The register
   line's cut ends move to the node where the carriageways meet; side roads surveyed to the old
   centreline end on the carriageway they cross. Carriageways keep their direction of travel (they
-  are joined only end to start). 162 km of the sw region's register lines, Hellisheiði and the
+  are joined only end to start). A divided street the register leaves out (both carriageways only
+  in OSM, within 25 m of each other) gets the same one-way classes, not two overlapping two-way
+  streets. 162 km of the sw region's register lines, Hellisheiði and the
   capital's main roads among them, became carriageways. A road meeting a carriageway at a shallow
   angle (a ramp; OSM ends it on the centreline) has its end moved out to that carriageway's edge on
   its side, bent back over 40 m (`offset_merges`), so the two lie side by side like an acceleration
@@ -535,6 +540,10 @@ stores the car's projected position and heading every 5 s when it is dry and int
     own cross-section there, and the ribbon keeps a vertex exactly at each cut end. Edge posts
     stay out of cut stretches. About 17,000 shapes in the sw region, built once per root file and
     worker (0.3 s for Reykjavík's 8,400 roads); clusters with tracks or that fail are left to the ribbons' junction zones below.
+    A junction whose roads are all on decks (an interchange on a bridge) is drawn at the decks'
+    heights (each outline point the nearest road's deck level, interpolated across), with a 1 m
+    corner radius and no kerb strips (the decks draw their own); one with roads both on a deck
+    and on the ground is left to the ribbons.
     `?junctions=0` turns them off.
   - It clips the centrelines to the tile and resamples them every 2 m (level 0) to 8 m
     (level 2), with three vertices across (left edge, centre, right edge), plus a vertex at each
@@ -608,10 +617,13 @@ stores the car's projected position and heading every 5 s when it is dry and int
       changes sides, the median widens at interchanges), which put it in a lane. A surveyed
       median counts as on one line when most of it lies over 1 m inside a road of one class;
       points more than 2 m beyond that road's edge are dropped. A median between two
-      carriageways stays put. A rail lying mostly deep inside a road with a driven half width
+      carriageways, or mostly inside a one-way road (`rails.oneWay` classes: one carriageway of a
+      divided road, whose line is off the real one), is not moved to a centreline; it is only
+      pushed out of the driven width like a side rail. A rail lying mostly deep inside a road with a driven half width
       ≥ `medianHalf` (6 m: motorways, 2+1 roads) is taken for an unmarked median;
     - splits rails where points were dropped (pieces under 4 m go) and sets each rail's road
-      side by majority vote. Points under or on a bridge deck are left alone.
+      side by majority vote. Points under or on a bridge deck (within `RAIL_DECK_MARGIN`, 1.5 m,
+      of one; the worker and `RailColliders` use the same test) are left alone.
     W-beams have four tilted rows (lit like the real profile) and posts every 2 m on the far side;
     wire rope, pipe and New Jersey concrete profiles are drawn too. Heights come from the tile's
     height grid like the ribbons. Posts and rails leave out bridge decks.
@@ -621,8 +633,13 @@ stores the car's projected position and heading every 5 s when it is dry and int
   deck centreline every 2 m.
   - On a span the ribbon takes the deck heights (flat normals) instead of the tile's grid, and
     narrows to the deck between its kerbs, tapering in at 0.3 m per metre; vertices are added at
-    the span and taper ends. `findJunctions` ignores crossings and T-junctions on spans, so an
-    overpass does not open the road below.
+    the span and taper ends. Junctions are level-aware: `findJunctions` joins roads only where
+    both are on the ground or both on decks within `LEVEL_GAP` (2 m) of each other
+    (`deckLevel`, `sameLevel`), so an overpass does not open the road below while a ramp joining
+    on the bridge does join; the overlap mask for furniture is level-aware the same way.
+  - Decks of one structure (`Bridge.group`) leave out kerbs, fascia, railings, posts and parapet
+    colliders along their open edges (`Bridge.open`, `edgeOpen`, where the edge lies on another
+    deck) and abutment walls at inner ends (`Bridge.inner`).
   - The worker builds the bridges into the furniture mesh, first, and records their index count
     (`bridgeIndices`): tiles beyond the furniture draw distance draw that range only, so bridges
     stay visible from afar. They are built on every level with roads (≤ `roads.maxLevel`), with

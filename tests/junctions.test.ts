@@ -264,3 +264,37 @@ test('a ramp leaving a carriageway at a shallow angle is left to the ribbons; a 
   assert.equal(shapes([[80, 80], [120, 88], [160, 100]]).length, 0, 'a split: no shape');
   assert.equal(shapes([[80, 80], [80, 120], [80, 160]]).length, 1, 'a T: a shape');
 });
+
+test('a junction on a bridge deck is drawn at the deck\'s height, without kerbs; one half on a deck is not drawn', () => {
+  const deck = (r: RoadLine, s0: number, s1: number, y0: number, y1: number) => {
+    const ss: number[] = [], ys: number[] = [];
+    for (let s = s0; s <= s1 + 1e-9; s += 2) {
+      ss.push(s);
+      ys.push(y0 + ((y1 - y0) * (s - s0)) / (s1 - s0));
+    }
+    r.spans = [{ s0, s1, ss, ys, half: 5 }];
+  };
+  let rs = roads([0, [[0, 80], [160, 80]]], [1, [[80, 80], [80, 150]]]);
+  deck(rs[0], 20, 140, 30, 32);
+  deck(rs[1], 0, 60, 31, 31);
+  const js = build(rs);
+  assert.equal(js.length, 1);
+  const j = js[0];
+  assert.ok(j.ys && j.ys.length === j.xs.length, 'deck heights on the outline');
+  assert.equal(j.kerbs.length, 0, 'the decks draw their own kerbs');
+  for (let i = 0; i < j.xs.length; i++) assert.ok(Math.abs(j.ys![i] - 31) < 0.3, `outline ${j.ys![i].toFixed(2)} m at the deck's height`);
+  const p = params();
+  const drawn = junctionsDrawn(js, p.halfWidths);
+  const m = buildRoadMesh(rs, flat, p, undefined, { drawn, emit: (out) => emitJunctions(js, drawn, flat, p, out) })!;
+  let patch = 0;
+  for (let v = 0; v < m.road.length / 4; v++) {
+    if (m.road[v * 4 + 3] < 64) continue;
+    patch++;
+    assert.ok(Math.abs(m.positions[v * 3 + 1] - 31) < 0.4, `patch vertex at ${m.positions[v * 3 + 1].toFixed(2)} m on the deck, not the ground`);
+  }
+  assert.ok(patch > 0, 'the patch is drawn');
+  // The side road on the ground: ribbons only.
+  rs = roads([0, [[0, 80], [160, 80]]], [1, [[80, 80], [80, 150]]]);
+  deck(rs[0], 20, 140, 30, 32);
+  assert.equal(build(rs).length, 0);
+});

@@ -11,7 +11,7 @@
  */
 import { sampleGrid } from './heightGrid.ts';
 import { clipLine, type Builder, type Samples } from './meshBuilder.ts';
-import { BRIDGE_KINDS, BRIDGE_MATERIALS, type Bridge, type RoadLine } from './roads.ts';
+import { BRIDGE_KINDS, BRIDGE_MATERIALS, edgeOpen, type Bridge, type RoadLine } from './roads.ts';
 
 /** Kerb width and height on each deck edge (the ribbon stops at the kerb, see roads.ts). */
 export const KERB_WIDTH = 0.5;
@@ -122,8 +122,8 @@ export interface BridgeParams {
   offsetZ: number;
   /** Small parts too: railing posts, mid rails, hangers (the base level). */
   detail: boolean;
-  /** Linear RGB colours. */
-  colours: { concrete: number[]; steel: number[]; railing: number[]; timber: number[]; cable: number[] };
+  /** Linear RGB colours; `deck` the paved top between the kerbs (the road colour). */
+  colours: { concrete: number[]; deck: number[]; steel: number[]; railing: number[]; timber: number[]; cable: number[] };
 }
 
 /** Where piers may not stand: on another road's carriageway (the roads' index and its query). */
@@ -213,6 +213,61 @@ function band(out: Builder, q: Samples, o0: number, y0: (i: number) => number, o
   }
 }
 
+/**
+ * The stretches of q along which the deck's edge on side sd is closed (not lying on another deck
+ * of the structure, see Bridge.open), with samples added exactly where the open stretches start
+ * and end.
+ */
+function closedRuns(q: Samples, b: Bridge, sd: number): Samples[] {
+  const o = b.open;
+  const n = q.s.length;
+  const cuts: number[] = [];
+  for (let i = 0; i < o.length; i += 3) {
+    if (o[i] === sd && o[i + 2] > q.s[0] && o[i + 1] < q.s[n - 1]) cuts.push(o[i + 1], o[i + 2]);
+  }
+  if (!cuts.length) return [q];
+  cuts.sort((a, c) => a - c);
+  const r: Samples = { x: [], z: [], y: [], s: [], tx: [], tz: [] };
+  const add = (i: number, t: number) => {
+    const j = Math.min(n - 1, i + 1);
+    r.x.push(q.x[i] + (q.x[j] - q.x[i]) * t);
+    r.z.push(q.z[i] + (q.z[j] - q.z[i]) * t);
+    r.y.push(q.y[i] + (q.y[j] - q.y[i]) * t);
+    r.s.push(q.s[i] + (q.s[j] - q.s[i]) * t);
+    r.tx.push(q.tx[i]);
+    r.tz.push(q.tz[i]);
+  };
+  for (let i = 0; i < n; i++) {
+    add(i, 0);
+    if (i + 1 < n) {
+      for (const c of cuts) if (c > q.s[i] && c < q.s[i + 1]) add(i, (c - q.s[i]) / (q.s[i + 1] - q.s[i]));
+    }
+  }
+  const runs: Samples[] = [];
+  let cur: Samples | null = null;
+  const copy = (k: number, into: Samples) => {
+    into.x.push(r.x[k]);
+    into.z.push(r.z[k]);
+    into.y.push(r.y[k]);
+    into.s.push(r.s[k]);
+    into.tx.push(r.tx[k]);
+    into.tz.push(r.tz[k]);
+  };
+  for (let k = 0; k + 1 < r.s.length; k++) {
+    if (edgeOpen(b, sd, (r.s[k] + r.s[k + 1]) / 2)) {
+      cur = null;
+      continue;
+    }
+    if (!cur) {
+      cur = { x: [], z: [], y: [], s: [], tx: [], tz: [] };
+      runs.push(cur);
+      copy(k, cur);
+    }
+    copy(k + 1, cur);
+  }
+  return runs;
+}
+
 function emitDeck(out: Builder, b: Bridge, q: Samples, p: BridgeParams): void {
   const col = p.colours;
   const H = b.width / 2;
@@ -222,19 +277,25 @@ function emitDeck(out: Builder, b: Bridge, q: Samples, p: BridgeParams): void {
   const sideCol = mat === 'steel' ? col.steel : deckCol;
   const railCol = mat === 'timber' ? col.timber : col.railing;
   const y = (dy: number) => (i: number) => q.y[i] + dy;
-  // Deck top between the kerbs (just under the road ribbon), kerbs, outer faces and underside.
-  band(out, q, -(H - KERB_WIDTH), y(-0.01), H - KERB_WIDTH, y(-0.01), 0, 1, deckCol);
+  // Deck top between the kerbs (just under the road ribbon), paved: where ribbons part on the
+  // deck (a ramp leaving at a shallow angle) the gap reads as asphalt, not bare concrete.
+  band(out, q, -(H - KERB_WIDTH), y(-0.01), H - KERB_WIDTH, y(-0.01), 0, 1, mat === 'timber' ? col.timber : col.deck);
+  // Kerbs, outer faces and railings, except where the edge lies on another deck of the structure
+  // (a ramp joining on the bridge): there the decks run into each other.
   for (const sd of [1, -1]) {
-    band(out, q, sd * (H - KERB_WIDTH), y(KERB_HEIGHT), sd * H, y(KERB_HEIGHT), 0, 1, col.concrete);
-    band(out, q, sd * (H - KERB_WIDTH), y(-0.01), sd * (H - KERB_WIDTH), y(KERB_HEIGHT), -sd, 0, col.concrete);
-    band(out, q, sd * H, y(-D), sd * H, y(KERB_HEIGHT), sd, 0, sideCol);
-    // Railing: a top rail (and a mid rail on the base level) facing both ways.
-    const o = sd * (H - 0.2);
-    for (const [lo, hi] of p.detail ? [[RAILING_HEIGHT - 0.07, RAILING_HEIGHT], [0.6, 0.66]] : [[RAILING_HEIGHT - 0.08, RAILING_HEIGHT]]) {
-      band(out, q, o, y(lo), o, y(hi), 1, 0, railCol);
-      band(out, q, o, y(lo), o, y(hi), -1, 0, railCol);
+    for (const r of closedRuns(q, b, sd)) {
+      const yr = (dy: number) => (i: number) => r.y[i] + dy;
+      band(out, r, sd * (H - KERB_WIDTH), yr(KERB_HEIGHT), sd * H, yr(KERB_HEIGHT), 0, 1, col.concrete);
+      band(out, r, sd * (H - KERB_WIDTH), yr(-0.01), sd * (H - KERB_WIDTH), yr(KERB_HEIGHT), -sd, 0, col.concrete);
+      band(out, r, sd * H, yr(-D), sd * H, yr(KERB_HEIGHT), sd, 0, sideCol);
+      // Railing: a top rail (and a mid rail on the base level) facing both ways.
+      const o = sd * (H - 0.2);
+      for (const [lo, hi] of p.detail ? [[RAILING_HEIGHT - 0.07, RAILING_HEIGHT], [0.6, 0.66]] : [[RAILING_HEIGHT - 0.08, RAILING_HEIGHT]]) {
+        band(out, r, o, yr(lo), o, yr(hi), 1, 0, railCol);
+        band(out, r, o, yr(lo), o, yr(hi), -1, 0, railCol);
+      }
+      band(out, r, o - 0.04, yr(RAILING_HEIGHT), o + 0.04, yr(RAILING_HEIGHT), 0, 1, railCol);
     }
-    band(out, q, o - 0.04, y(RAILING_HEIGHT), o + 0.04, y(RAILING_HEIGHT), 0, 1, railCol);
   }
   band(out, q, -H, y(-D), H, y(-D), 0, -1, sideCol);
   // Railing posts every 2.5 m of the bridge's own length (so tiles agree).
@@ -245,6 +306,7 @@ function emitDeck(out: Builder, b: Bridge, q: Samples, p: BridgeParams): void {
         const x = q.x[i] + (q.x[i + 1] - q.x[i]) * t, z = q.z[i] + (q.z[i + 1] - q.z[i]) * t;
         const yy = q.y[i] + (q.y[i + 1] - q.y[i]) * t;
         for (const sd of [1, -1]) {
+          if (edgeOpen(b, sd, s)) continue;
           const o = sd * (H - 0.2);
           out.box(x + q.tz[i] * o, z - q.tx[i] * o, yy + KERB_HEIGHT, yy + RAILING_HEIGHT, q.tx[i], q.tz[i], 0.05, 0.05, railCol, false);
         }
@@ -355,8 +417,10 @@ function emitSupports(out: Builder, b: Bridge, size: number, ground: (x: number,
   const mat = MATERIAL(b);
   const pierCol = mat === 'timber' ? col.timber : col.concrete;
   const inside = (x: number, z: number) => x >= 0 && x < size && z >= 0 && z < size;
-  // Abutments: a wall across each end, under the deck down into the ground.
-  for (const [s, f] of [[0, 1], [b.length, -1]]) {
+  // Abutments: a wall across each end, under the deck down into the ground (not at an end lying on
+  // another deck of the structure).
+  for (const [s, f, bit] of [[0, 1, 1], [b.length, -1, 2]]) {
+    if (b.inner & bit) continue;
     const [x, y, z, tx, tz] = deckAt(b, s);
     const lx = x - p.offsetX, lz = z - p.offsetZ;
     if (!inside(lx, lz)) continue;

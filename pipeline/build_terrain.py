@@ -24,12 +24,14 @@ from pyproj import CRS, Transformer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from demtiles.bridges import bridges_manifest, carve, deck_profiles, end_points, find_spans, load_bridges, match_ends, span_samples, spans_by_road  # noqa: E402
+from demtiles.bridges import KINDS, abutment_ends, bridges_manifest, carve, deck_profiles, end_points, find_spans, load_bridges, lock_abutments, match_ends, seat_abutments, span_samples, spans_by_road, spread_ceilings, tunnel_stretches, underpasses  # noqa: E402
 from demtiles.config import load_region  # noqa: E402
 from demtiles.grid import build_grid  # noqa: E402
 from demtiles.landcover import fine_materials, load_landcover, material_pyramid  # noqa: E402
 from demtiles.pyramid import build_pyramid, downsample_mask  # noqa: E402
 from demtiles.roads import (  # noqa: E402
+    cut_under,
+    Profile,
     _densify,
     apply_class,
     apply_roadside,
@@ -79,6 +81,11 @@ def choose_encoding(lo: float, hi: float, scales: list[float]) -> tuple[float, f
         if (hi - offset) / scale <= NODATA_CODE - 1:
             return scale, offset
     raise ValueError(f"Elevation range {lo}..{hi} does not fit in 16 bits with scales {scales}")
+
+
+def _point_at(xy: np.ndarray, s: float) -> tuple[float, float]:
+    cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    return float(np.interp(s, cum, xy[:, 0])), float(np.interp(s, cum, xy[:, 1]))
 
 
 def main() -> None:
@@ -186,13 +193,42 @@ def main() -> None:
             tb = time.time()
             bridges_cfg = load_bridges(Path(__file__).resolve().parent / cfg.bridges)
             spans = find_spans(roads, [c.width for c in roads_cfg.classes], bridges_cfg, frame.crs, bounds, cache)
-            deck_profiles(spans, [sample_cur(p) for p in span_samples(spans, roads, bridges_cfg)], bridges_cfg)
+            deck_profiles(spans, [sample_cur(p) for p in span_samples(spans, roads, bridges_cfg)], bridges_cfg,
+                          [(r.xy, roads_cfg.classes[r.cls].width / 2) for r in roads])
             lowered = carve_roots(False)
             print(f"  bridges: ground lowered under the decks at {lowered} samples (with overlaps), {time.time() - tb:.1f} s")
         by_road = spans_by_road(spans)
+        # Roads passing under a deck dip to leave headroom (the DEM often fills the gap).
+        ceilings = underpasses(roads, spans, bridges_cfg) if spans else {}
+        if bridges_cfg:
+            # A road through a short tunnel (the DEM holds what lies over it) stays under the line
+            # between its portals, so its corridor cuts through.
+            tunnels = tunnel_stretches(roads, bridges_cfg, frame.crs, bounds, cache)
+            for ri, lst in tunnels.items():
+                cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(roads[ri].xy, axis=0).T))])
+                for s0, s1 in lst:
+                    a, b = max(0.0, s0 - 5.0), min(float(cum[-1]), s1 + 5.0)
+                    ha, hb = sample_cur(np.array([_point_at(roads[ri].xy, a), _point_at(roads[ri].xy, b)]))
+                    for t in np.arange(s0, s1 + 0.1, 4.0):
+                        top = float(ha + (hb - ha) * (t - a) / max(b - a, 1e-6)) + 0.3
+                        ceilings.setdefault(ri, []).append((float(t), top, 2.0))
+            if tunnels:
+                print(f"  bridges: {sum(len(v) for v in tunnels.values())} tunnel stretches on {len(tunnels)} roads kept under the line between their portals")
+        if ceilings:
+            n, nr = sum(len(v) for v in ceilings.values()), len(ceilings)
+            spread = spread_ceilings(roads, spans, ceilings, bridges_cfg.underpass_grade, sample_cur)
+            print(f"  bridges: {n} road crossings under a deck on {nr} roads (the dip carried on through "
+                  f"junctions onto {spread} roads)")
+        abut = abutment_ends(spans) if spans else []
+        held = 0
         for rx, ry in roots:
-            work.save(rx, ry, "locked", np.zeros(work.load(rx, ry, "base", True).shape, dtype=np.float32))
+            locked = np.zeros(work.load(rx, ry, "base", True).shape, dtype=np.float32)
+            held += lock_abutments(locked, frame.root_grid(rx, ry), pad, abut)
+            work.save(rx, ry, "locked", locked)
             work.save(rx, ry, "roadside", np.full(work.load(rx, ry, "base", True).shape, 1e6, dtype=np.float32))
+        if abut:
+            print(f"  bridges: ground held beyond {len(abut)} abutments at {held} samples")
+        dips: list = []  # (profile, flat half width) of roads dipping under decks
         if cfg.flatten_roads:
             res = frame.resolution
             for ci, rc in enumerate(roads_cfg.classes):
@@ -208,7 +244,10 @@ def main() -> None:
                     samples = np.split(h, np.cumsum([len(d) for d in dense])[:-1])
                 profiles = []
                 for k, (i, r) in enumerate(members):
-                    profiles.append(road_profile(rc, r, res, (lambda p, k=k: samples[k]), by_road.get(i)))
+                    profiles.append(road_profile(rc, r, res, (lambda p, k=k: samples[k]), by_road.get(i), ceilings.get(i),
+                                                 bridges_cfg.underpass_grade if bridges_cfg else 0.08))
+                    if profiles[-1].dip is not None:
+                        dips.append((profiles[-1], rc.width / 2 + rc.shoulder + rc.cover * frame.resolution))
                 touched = 0
                 for rx, ry in roots:
                     rg = frame.root_grid(rx, ry)
@@ -222,10 +261,92 @@ def main() -> None:
                     work.save(rx, ry, "roadside", roadside)
                     touched += 1
                 print(f"  corridors '{rc.name}': {len(members)} lines, {touched} root tiles, {time.time() - tc:.1f} s")
+        if dips:
+            cut = 0
+            for rx, ry in roots:
+                cur = work.load(rx, ry, "cur")
+                n = cut_under(cur, work.load(rx, ry, "locked", True), frame.root_grid(rx, ry), pad, dips, abut)
+                if n:
+                    work.save(rx, ry, "cur", cur)
+                    cut += n
+            print(f"  bridges: {len(dips)} roads dip under decks; ground lowered for them at {cut} samples")
         if spans:
-            worst = match_ends(spans, sample_cur(end_points(spans, roads)))
-            print(f"  bridges: deck ends matched to the roads (at most {worst:.2f} m); "
-                  f"ground kept under the decks after the corridors at {carve_roots(True)} samples")
+            ep = end_points(spans, roads)
+            eh = sample_cur(ep)
+            errs = sorted(((abs(eh[2 * i + e] - sp.h[-e]), i, e) for i, sp in enumerate(spans) for e in (0, 1)
+                           if sp.abut[e] and np.isfinite(eh[2 * i + e])), reverse=True)
+            worst = match_ends(spans, eh)
+            final = abutment_ends(spans)
+            big = [x for x in errs if x[0] > 1.5]
+            print(f"  bridges: deck ends matched to the roads (at most {worst:.2f} m, {len(big)} by more than 1.5 m); "
+                  f"ground kept under the decks after the corridors at {carve_roots(True)} samples"
+                  + "".join(f"\n    {d:.1f} m at {ep[2 * i + e, 0] - frame.origin_x:.0f},{frame.origin_y - ep[2 * i + e, 1]:.0f} "
+                            f"({spans[i].name or 'unnamed'}{', underpass' if spans[i].layer == 0 else ''})" for d, i, e in big[:12]))
+            if ceilings:
+                # Headroom under the decks as they now are (match_ends moves them after the dips
+                # were planned): the deck over each crossing nearest the planned height.
+                clear = bridges_cfg.underpass_clearance_m
+                cross = [(ri, sa, top, half) for ri, lst in ceilings.items() for sa, top, half in lst if half > 0]  # not those spread_ceilings added
+                pts = np.array([np.array(_point_at(roads[ri].xy, sa)) for ri, sa, _, _ in cross])
+                deck, over = [], []
+                for (ri, sa, top, _), q in zip(cross, pts):
+                    cands = []
+                    for n, sp in enumerate(spans):
+                        if sp.road == ri:
+                            continue
+                        d = np.hypot(*(sp.pts - q).T)
+                        k = int(np.argmin(d))
+                        if d[k] <= sp.width / 2 + 2.0:
+                            cands.append((float(sp.h[k]), n))
+                    h, n = min(cands, key=lambda c: abs(c[0] - top - clear)) if cands else (top + clear, -1)
+                    deck.append(h)
+                    over.append(n)
+                keep_k = [k for k, n in enumerate(over) if n >= 0]  # under a deck (not a tunnel's ceiling)
+                cross, pts, over = [cross[k] for k in keep_k], pts[keep_k], [over[k] for k in keep_k]
+                deck = np.array([deck[k] for k in keep_k])
+                # Where a deck came down, lower the road under it once more (cut_under: only lowers,
+                # never beyond an abutment), with the same ramps.
+                short = (deck - sample_cur(pts) < clear - 0.3) if len(pts) else np.zeros(0, dtype=bool)
+                fix: dict[int, list[tuple[float, float, float]]] = {}
+                for k in np.nonzero(short)[0]:
+                    ri, sa, _, half = cross[k]
+                    fix.setdefault(ri, []).append((sa, float(deck[k]) - clear, half))
+                fixes = []
+                for ri, lst in fix.items():
+                    rc = roads_cfg.classes[roads[ri].cls]
+                    q, t = _densify(roads[ri].xy, frame.resolution / 4)
+                    cap = np.min([top + bridges_cfg.underpass_grade * np.maximum(0.0, np.abs(t - sc) - half) for sc, top, half in lst], axis=0)
+                    dip = cap < sample_cur(q) - 0.05
+                    if dip.any():
+                        fixes.append((Profile(q, cap, np.zeros(len(q)), 0.0, np.zeros((0, 4)), None, dip), rc.width / 2 + rc.shoulder + rc.cover * frame.resolution))
+                if fixes:
+                    cut = 0
+                    for rx, ry in roots:
+                        cur = work.load(rx, ry, "cur")
+                        n = cut_under(cur, work.load(rx, ry, "locked", True), frame.root_grid(rx, ry), pad, fixes, final)
+                        if n:
+                            work.save(rx, ry, "cur", cur)
+                            cut += n
+                    print(f"  bridges: {len(fixes)} roads lowered again under decks that came down (match_ends), at {cut} samples")
+                room = deck - sample_cur(pts) if len(pts) else np.full(1, np.inf)
+                low = room < clear - 0.5
+                for k in np.nonzero(low)[0]:
+                    if over[k] >= 0:
+                        spans[over[k]].kind = KINDS.index("slab")  # a thin deck where the gap is tight
+                print(f"  bridges: headroom under decks min {room.min():.1f} m, median {np.median(room):.1f} m; {int(low.sum())} under "
+                      f"{clear - 0.5:.1f} m" + ("".join(f"\n    at {pts[k, 0] - frame.origin_x:.0f},{frame.origin_y - pts[k, 1]:.0f}: {room[k]:.1f} m ({roads[cross[k][0]].name or 'unnamed'})" for k in sorted(np.nonzero(low)[0], key=lambda k: room[k])[:12])))
+            # Last, after every pass that lowers ground: the ground at each abutment at the deck's
+            # end height, so the road leaves the deck level on the coarse grid.
+            seated = 0
+            under = [(pr.pts[pr.dip], hw) for pr, hw in dips if pr.dip is not None and pr.dip.any()]
+            for rx, ry in roots:
+                cur, locked = work.load(rx, ry, "cur"), work.load(rx, ry, "locked")
+                n = seat_abutments(cur, frame.root_grid(rx, ry), pad, final, locked, under)
+                if n:
+                    work.save(rx, ry, "cur", cur)
+                    work.save(rx, ry, "locked", locked)
+                    seated += n
+            print(f"  bridges: ground seated at {seated} samples around {len(final)} abutments")
         changed = total = 0
         for rx, ry in roots:
             base, cur, roadside = work.load(rx, ry, "base"), work.load(rx, ry, "cur"), work.load(rx, ry, "roadside")

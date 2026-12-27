@@ -17,7 +17,7 @@
 import { sampleGrid } from './heightGrid.ts';
 import type { BridgeIndex } from './bridges.ts';
 import { Builder, clipLine, type Samples } from './meshBuilder.ts';
-import type { RoadLine } from './roads.ts';
+import { deckLevel, sameLevel, type RoadLine } from './roads.ts';
 
 /** Rail kinds (pipeline/rails/vegagerdin.json `kinds`). */
 export const RAIL_KINDS = ['beam', 'wire', 'pipe', 'concrete'];
@@ -99,10 +99,17 @@ export interface PlaceRailOptions {
   /** True where (x, z) lies on the carriageway of a road other than the one whose centreline is
    *  nearest: median rails are cut there (a road joining or crossing a divided one). */
   onOther?: (x: number, z: number) => boolean;
-  /** True under or on a bridge deck: such points are left alone (the deck has its own parapets,
-   *  and the road over or under it is another level). */
+  /** True under or on a bridge deck (within RAIL_DECK_MARGIN of it): such points are left alone
+   *  (the deck has its own parapets, and the road over or under it is another level). */
   skip?: (x: number, z: number) => boolean;
+  /** Per class index: one direction of travel (a carriageway of a divided road, a ramp). A median
+   *  rail is never put on such a road's centreline: one mostly inside it is kept off it instead. */
+  oneWay?: boolean[];
 }
+
+/** Rail points within this distance of a bridge deck's edge (metres) belong to the bridge: its
+ *  parapet takes their place, in placement (left alone), drawing and physics alike. */
+export const RAIL_DECK_MARGIN = 1.5;
 
 /** A point this far inside a driven edge is on the carriageway (metres). */
 const ON_CARRIAGEWAY = 0.3;
@@ -125,7 +132,8 @@ const MEDIAN_REACH = 2;
  * centreline, where the markings divide the directions: the survey's median is off our centreline
  * by up to several metres (a 2+1 road's barrier changes sides, the median widens at
  * interchanges), which put it in a lane. Its points near no part of that road are dropped. A
- * median rail between two carriageways stays put. A rail deep inside a road at least
+ * median rail between two carriageways, or mostly inside a one-way one (`oneWay`: our line is
+ * off the real carriageway), is kept off the carriageways like any rail. A rail deep inside a road at least
  * `medianHalf` wide is taken for a median the survey does not mark. Sets each rail's face from
  * the side most of its points see the road on.
  * Returns the placed pieces. Coordinates as the roads'.
@@ -151,6 +159,7 @@ export function placeRails(rails: RailLine[], closest: ClosestRoad, options: Pla
     zs.push(r.zs[r.zs.length - 1]);
     const n = xs.length;
     let median = r.median;
+    let snapped = false; // on a road's centreline
     const keep = new Uint8Array(n).fill(1);
     // A median barrier down the middle of a road drawn as one line: most points inside the road
     // (deep inside a wide one, for a rail the survey does not mark as a median). Its road is of
@@ -160,12 +169,14 @@ export function placeRails(rails: RailLine[], closest: ClosestRoad, options: Pla
       for (let i = 0; i < n; i++) {
         if (o.skip?.(xs[i], zs[i]) || !closest(xs[i], zs[i], out)) continue;
         const d = Math.hypot(xs[i] - out[0], zs[i] - out[1]);
+        if (o.oneWay?.[out[3]]) continue;
         if (median ? d < out[2] - MEDIAN_INSIDE : out[2] >= o.medianHalf! && d < out[2] - maxPush) inside.set(out[3], (inside.get(out[3]) ?? 0) + 1);
       }
       let cls = -1, most = 0;
       for (const [c, count] of inside) if (count > most) [cls, most] = [c, count];
       if (most > n / 2) {
         median = true;
+        snapped = true;
         // On bridge decks too: those parts are not drawn (the parapets are), but they end the
         // drawn rail at the deck where the rest of it runs.
         for (let i = 0; i < n; i++) {
@@ -185,8 +196,9 @@ export function placeRails(rails: RailLine[], closest: ClosestRoad, options: Pla
       // Left normal of the rail = (tz, -tx); the road lies at -d from the point.
       votes += -dx * tz + dz * tx > 0 ? 1 : -1;
       const d = Math.hypot(dx, dz);
-      const need = out[2] + clearance;
-      if (median || d >= need) continue;
+      // A median between carriageways leaves only their driven width: the gap is often narrow.
+      const need = out[2] + (median ? 0 : clearance);
+      if (snapped || d >= need) continue;
       if (need - d > maxPush) keep[i] = 0;
       else if (d > 0.05) {
         xs[i] = out[0] + (dx * need) / d;
@@ -195,10 +207,10 @@ export function placeRails(rails: RailLine[], closest: ClosestRoad, options: Pla
     }
     // Pushed off one road onto another, or crossing a carriageway between two samples: break there.
     const breakAfter = new Uint8Array(n);
-    if (median && o.onOther) {
+    if (snapped && o.onOther) {
       for (let i = 0; i < n; i++) if (keep[i] && !o.skip?.(xs[i], zs[i]) && o.onOther(xs[i], zs[i])) keep[i] = 0;
     }
-    if (!median) {
+    if (!snapped) {
       for (let i = 0; i < n; i++) if (keep[i] && onCarriageway(xs[i], zs[i])) keep[i] = 0;
       for (let i = 0; i + 1 < n; i++) {
         if (keep[i] && keep[i + 1] && onCarriageway((xs[i] + xs[i + 1]) / 2, (zs[i] + zs[i + 1]) / 2)) breakAfter[i] = 1;
@@ -325,12 +337,13 @@ export class RoadIndex {
    * How far (x, z) lies beyond the driven edge of the nearest other drawn road (negative: inside
    * its carriageway), for the ribbons' overlap mask (roads.ts RoadOverlap). Leaves out `self`,
    * roads not drawn (`drawn[class]` ≤ 0), roads more minor than `maxClass` (a larger class index),
-   * the stretch of a road on a bridge deck (another level), and a road whose nearest point is an
+   * roads on another level (`level`: self's deck height there, NaN on the ground; a road on a
+   * deck counts only for a point on a deck of about its height), and a road whose nearest point is an
    * end that meets one of self's ends (the same street split into ways, or a corner: findJunctions
    * handles those). With `interior`, also roads whose nearest point is one of their ends (a road
    * ending on self's centreline is a T, not an overlap of self's centre). 99 when none is near.
    */
-  clearOf(x: number, z: number, self: RoadLine, drawn: number[], maxClass = Infinity, interior = false): number {
+  clearOf(x: number, z: number, self: RoadLine, drawn: number[], maxClass = Infinity, interior = false, level = NaN): number {
     // Only a carriageway that can reach (x, z) matters (the result is used where it is below ~1 m).
     const radius = this.maxHalf + 1;
     const c = FINE_CELL;
@@ -353,11 +366,8 @@ export class RoadIndex {
           if (clear >= best) continue;
           const atEnd = (k === 0 && t === 0) || (k === road.xs.length - 2 && t === 1);
           if (atEnd && (interior || Math.hypot(qx - sx0, qz - sz0) < 1 || Math.hypot(qx - sx1, qz - sz1) < 1)) continue;
-          if (road.spans) {
-            const s = road.cum[k] + Math.sqrt(l2) * t;
-            let onDeck = false;
-            for (const sp of road.spans) if (s >= sp.s0 - 1 && s <= sp.s1 + 1) onDeck = true;
-            if (onDeck) continue;
+          if (road.spans || !Number.isNaN(level)) {
+            if (!sameLevel(level, deckLevel(road, road.cum[k] + Math.sqrt(l2) * t, 1))) continue;
           }
           best = clear;
         }
@@ -494,7 +504,7 @@ export function furnitureInto(
   const size = p.tileCells * p.cellSize;
   const inv = 1 / p.cellSize;
   const height = (x: number, z: number) => sampleGrid(h, p.tileCells, p.apron, x * inv, z * inv);
-  const onDeck = (x: number, z: number) => decks !== null && decks.count > 0 && !Number.isNaN(decks.heightAt(x + p.offsetX, z + p.offsetZ, 1.5));
+  const onDeck = (x: number, z: number) => decks !== null && decks.count > 0 && !Number.isNaN(decks.heightAt(x + p.offsetX, z + p.offsetZ, RAIL_DECK_MARGIN));
 
   // Rails first: posts keep clear of them.
   const railPts: number[] = []; // tile-local x, z of rail samples
