@@ -1,0 +1,20 @@
+{
+  "dataset": "Loftmyndir Náttúrufræðistofnunar 2024–2026 (national orthophoto, 25 cm; 10 cm planned for the capital area), RGB + near infrared",
+  "attribution": "Loftmyndir © Náttúrufræðistofnun Íslands",
+  "license": "CC BY 4.0 (Náttúrufræðistofnun's open-data policy; to be confirmed for the orthophoto)",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "url": "https://natt.is/is/midlun/opin-gogn/loftmyndir",
+  "index": {
+    "wfs": "https://gis.natt.is/geoserver/wfs",
+    "typeName": "loftmyndir:grunnkort_loftmynd_nidurhal",
+    "indexCrs": "EPSG:3857",
+    "note": "one feature per ~1 km tile: path (GeoTIFF, 4000x4000, 4 bands, LZW, one row per strip), dags (capture date), tilbuid (ready), tile_qv (quick-look JPEG)"
+  },
+  "wmts": {
+    "capabilities": "https://gis.natt.is/mapcache/wmts?SERVICE=WMTS&REQUEST=GetCapabilities",
+    "layer": "grunnkort-loftmynd",
+    "note": "tiles came back empty (transparent) over Reykjavík on 2026-12-27; rows count from the bottom"
+  },
+  "cache": "data/cache/imagery",
+  "userAgent": "hringurinn-pipeline (offline attribute extraction)"
+}

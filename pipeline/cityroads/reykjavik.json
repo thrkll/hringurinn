@@ -1,0 +1,33 @@
+{
+  "$comment": "Reykjavík's surveyed road surfaces, kerbs and markings (LUKR open data, OpinGognSamgongur feature services), for pipeline/fetch_cityroads.py. Used with written permission from Reykjavíkurborg, under attribution. Fetched once per bounding box and cached in data/cache/cityroads; the game never calls the service. Geometry comes in the service CRS (EPSG:3057, ISN93) and is converted to the region CRS by the consumer. `areas` are named test boxes (lon/lat, west south east north). Layer notes: Samgonguflakar TEG 11–15 are carriageways (GOTUFLOKKUR 1 stofnbraut, 2 tengibraut, 3 other streets, 4 gravel), 21–23 parking, 31–35 pavements and paths, 41–42 other, 50–51 quays, 60 airfield; SLIT_GERD is the surface (4 asphalt, 6 concrete, 8 pavers…). Samgongulinur FLOKKUR 2141 asphalt edge, 21410 street edge lines, 2145 pavement kerb, 2162 speed humps. Marking TEGUND codes follow the Icelandic road-marking regulation (10xx); their meaning is still to be mapped.",
+  "name": "reykjavik",
+  "attribution": "© Reykjavíkurborg, Landupplýsingar LUKR",
+  "license": "LUKR open data (OpinGogn), used with written permission from Reykjavíkurborg; derived data carries the attribution. Service note: 'Engar takmarkanir á notkun þegar tekið hefur verið tillit til sæmdarréttar' (no restrictions on use, respecting moral rights / attribution).",
+  "licenseUrl": "https://reykjavik.is/upplysingar-um-gagnauttekt-lukr",
+  "url": "https://lukrgatt.reykjavik.is/server/rest/services/OpinGognSamgongur",
+  "crs": "EPSG:3057",
+  "page_size": 2000,
+  "pause_s": 0.5,
+  "layers": [
+    {"name": "surfaces", "service": "Samgonguflakar", "layer": 0, "geometry": "polygon",
+     "where": "1=1", "fields": ["OBJECTID", "TEG", "GOTUFLOKKUR", "VEG_FL_TH", "SLIT_GERD", "SVF", "DAGS_UPPR"]},
+    {"name": "edges", "service": "Samgongulinur", "layer": 0, "geometry": "polyline",
+     "where": "1=1", "fields": ["OBJECTID", "FLOKKUR", "GATALIN", "VINNSLA_F"]},
+    {"name": "centrelines", "service": "Midlinur_gatna", "layer": 0, "geometry": "polyline",
+     "where": "1=1", "fields": ["OBJECTID", "GOTUFLOKKUR", "VEGNR", "STEFNA", "HRADI", "NAFN", "EIGANDI", "UMFERDARTAKMARKANIR"]},
+    {"name": "marking_lines", "service": "Yfirbordsmerkingar_linur", "layer": 0, "geometry": "polyline",
+     "where": "1=1", "fields": ["OBJECTID", "TEGUND", "LINUGERD", "BREIDD", "LITUR"]},
+    {"name": "marking_areas", "service": "Yfirbordsmerkingar_flakar", "layer": 0, "geometry": "polygon",
+     "where": "1=1", "fields": ["OBJECTID", "TEGUND", "LINUGERD", "LITUR"]},
+    {"name": "underpasses", "service": "Undirgong", "layer": 0, "geometry": "point",
+     "where": "1=1", "fields": ["OBJECTID", "HEITI", "LAGPUNKTUR"]},
+    {"name": "steps", "service": "Troppur_i_borgarlandi", "layer": 1, "geometry": "point",
+     "where": "1=1", "fields": ["OBJECTID", "YFIRBORDSGERD", "AR_LAGT"]},
+    {"name": "signals", "service": "Umferdarstyringar", "layer": 1, "geometry": "point",
+     "where": "1=1", "fields": ["OBJECTID", "GERD", "NUMER"]}
+  ],
+  "areas": {
+    "midborg": [-21.962, 64.136, -21.905, 64.152],
+    "miklabraut_kringlumyrarbraut": [-21.900, 64.128, -21.882, 64.136]
+  }
+}
