@@ -42,16 +42,29 @@ takes most of that out; see
 ### Measuring the ground: `check_ground.py`
 
 ```bash
-.venv/Scripts/python pipeline/check_ground.py pipeline/regions/sw.json [--json stats.json]
+.venv/Scripts/python pipeline/check_ground.py pipeline/regions/sw.json [--roads] [--json new.json] [--compare old.json]
 ```
 
 It scores a built region's finest tiles (over the game's triangles) against Reykjavík's contour
 lines from its 2023 lidar survey (LUKR open data, `truth` in `pipeline/bareground/bareground.json`,
 fetched once and cached). It prints, per group (road corridors, near buildings, woodland, open),
 the median and 90th percentile of terrain − truth, the shares over 1 m and 3 m too high and over
-1 m too low, and the RMSE. The contours are used to measure only: LUKR's terms do not allow
-passing them, or data derived from them, to others, so they never go into the tiles. Run it after
-any change to the terrain steps.
+1 m too low, and the RMSE. Where lidar ground is on, the same contours are in the tiles: score
+those areas with a holdout build (see Lidar ground). Run it after
+any change to the terrain steps; `--json` writes every statistic and `--compare` prints the
+differences from an earlier `--json`.
+
+When the tiles hold lidar ground (manifest `bareGround.lidar`), scoring against the same contours
+is circular. A holdout build (`holdout_every` N in the `lidar` section) is scored only against the
+held-out contours; otherwise points within the lidar's reach are reported apart, marked not
+independent. Both are split into lidar-covered and DEM-only points.
+
+`--roads` adds road profiles per class: height error (median, mean and 95th percentile of the
+absolute error), grade error over 20 m, |grade| and bumps over 10 m along the built centrelines,
+against the lidar contours (bridge decks left out) and against Vegagerðin's 3D centreline
+vertices. About a fifth of the public road network carries surveyed heights (the rest has Z = 0),
+mostly outside Reykjavík, so this truth covers the whole region; none of it overlaps the lidar, so
+it is unchecked, and it is a road surface, not ground.
 
 | sw, 3.07 M points | Over 3 m too high | Over 1 m too low | RMSE |
 | --- | --- | --- | --- |
@@ -126,9 +139,10 @@ needs no external assets or licences. Rerun it after changing the patterns.
 `pipeline/roads/vegagerdin.json` holds:
 - the service details and the attribution;
 - the road **classes**: surface, width and corridor settings (`shoulder`, `cover`, `blend`,
-  `slope`, `wavelength`, `max_change`, `max_grade`, `fit_below`, `fit_above`, `roadside`; see
+  `slope`, `wavelength`, `max_change`, `max_grade`, `fit_below`, `fit_above`, `roadside`, `wall_height`; see
   step 4);
 - the verge material (`roadside`);
+- where retaining walls may stand (`walls`: `urban_only`, `building_m`);
 - ordered **rules** that map attributes to a class. The attributes used (confirmed against Vegagerðin's road register and design rules):
 
 - `VEGFLOKKUN`: 1 stofnvegur (main road), 2 tengivegur, 3 héraðsvegur, 4 landsvegur, 8 highland main road.
@@ -283,7 +297,8 @@ regions have several root tiles, which the game handles as a quadtree forest.
      out what is left, such as unmapped buildings, garden trees and the smear beside houses.
      Its slope term is the terrain's own slope where that is steeper than 5%, so hillsides
      near cabins are left alone, and nothing comes down more than 10 m below the
-     footprints-only fill;
+     footprints-only fill. What it takes out is filled relative to a smooth trend of the
+     footprints-only fill (`fill_trend_sigma`, 80 m), so convex ground does not sag;
    - inside OSM woods, the ground is a morphological opening over 90 m, lowered by at most 8 m;
    - ground is only lowered, and natural terrain away from buildings and woods is not touched;
    - road corridors (half width + 5 m) are left to the footprint fill only, because to the
@@ -291,6 +306,20 @@ regions have several root tiles, which the game handles as a quadtree forest.
      (`unprotected_classes`) have no embankments, so they are filtered like any ground, and near
      buildings their ground is at most an opening over 50 m (`street_opening_cells`): between
      houses the 10 m model rarely sees the street.
+
+   **Lidar ground** (`lidar` in `bareground.json`, `demtiles/lidarground.py`; `enabled` is false
+   by default). Where a licence allows, surveyed contour lines then replace the bare ground, still
+   before roads are fitted: Reykjavík's 2023 lidar contours (LUKR, 0.5 m interval, `interval_m`),
+   used with the city's permission. They are fetched once (cached in `data/cache/`), resampled
+   every `step_m` and triangulated once for the whole region, so overlapping root windows get the
+   same heights. A sample is covered inside a triangle whose longest edge is at most `max_edge_m`
+   and within `max_distance_m` of a contour point (no bridging over the sea or past the survey's
+   edge); the lidar's weight rises from 0 at the edge of the coverage to 1 at `feather_m` inside
+   it. `holdout_every` N > 0 leaves out the contours whose level index
+   `round(Z / interval_m) % N == 0`, so that `check_ground.py` can score the result on contours
+   the build never saw: such a build is for measuring only, never ship it. The manifest's
+   `bareGround.lidar` carries the attribution (shown in the HUD and the menu) and the holdout.
+   Root (5, 13), held-out contours (N = 10): RMSE 1.66 → 0.78 m, over 3 m off 5.9% → 1.0%.
 
    The manifest's `bareGround` credits OpenStreetMap for the shapes. With bridges configured, the spans are found and their deck profiles taken from
    the DEM (see 1c), and the **ground under each deck is lowered** first: every sample within
@@ -357,6 +386,15 @@ regions have several root tiles, which the game handles as a quadtree forest.
    | Tracks | 16–20 | 4–8 |
 
    The cross slope is under 0.3 % on paved roads. Measure a region with `python pipeline/check_roads.py <region>`.
+
+   **Retaining walls.** For classes with `wall_height` (urban-scale main roads, town streets),
+   where the ground beside the corridor lies at least that far above (cut) or below (fill) the
+   road, that side ends in a one-cell step instead of a slope (`set_walls`, before the class's
+   corridors; `wall_lines` after all of them keeps the walls that still hold ¾ of the height).
+   The ground is probed just beyond the step and one cell further out, taking the higher, so a
+   cut wall's cap is not below the ground behind it. With `walls.urban_only` (the default) walls
+   stand only within `walls.building_m` (60 m) of a bare-ground building footprint, so rural
+   cuttings and embankments stay slopes; without footprints there are no walls.
 
    **Verges.** The step also returns a "roadside" field: negative within each class's `roadside`
    width beyond the road edge (1.5–4 m) and on cut and fill slopes that changed by more than
@@ -466,6 +504,10 @@ and `p` deck centreline points every 4 m (decimetres, and the deck height in cen
 coded. Optional: `g` the structure (decks with the same `g` touch), `o` open edge stretches
 (`side, from, to`…: side +1 left / −1 right of the road's direction, from and to in decimetres
 from the deck's start) and `e` inner ends (bit 1 the start, bit 2 the end: no abutment). Parsing: `parseRoadFile()` in `src/terrain/roads.ts`.
+Optional `walls` (retaining walls, classes with `wall_height`): `{"r": road id, "k": +1 cut / −1
+fill, "p": [x, z, top, bx, bz, …]}`: the wall face's line (decimetres), its top (centimetres) and
+the far edge of the level cap over the corridor's one-cell step on that side (`set_walls`,
+`wall_lines` in `roads.py`), delta coded. Drawn in `src/terrain/walls.ts` (visual only), whether or not the region has bridges.
 
 **Rail files** (`rails/<x>_<y>.json`, plain JSON, a few kB per root tile):
 `{"version": 1, "units": "dm", "kinds": ["beam", …], "rails": [[id, kind, median, x0, z0, x1, z1, …]]}`

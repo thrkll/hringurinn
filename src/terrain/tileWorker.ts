@@ -9,6 +9,7 @@ import { BridgeIndex, emitBridges, type BridgeParams } from './bridges.ts';
 import { finishArrays, furnitureInto, parseRailFile, placeRails, RAIL_DECK_MARGIN, RoadIndex, type FurnitureArrays, type PlaceRailOptions, type FurnitureParams, type RailFile } from './furniture.ts';
 import { Builder } from './meshBuilder.ts';
 import { buildJunctions, emitJunctions, junctionsDrawn, type Junction, type JunctionOptions } from './junctions.ts';
+import { emitWalls, type WallParams } from './walls.ts';
 
 export interface TileWorkerRequest {
   id: number;
@@ -101,6 +102,8 @@ export interface FurnitureRequest {
   rails: Omit<PlaceRailOptions, 'skip'>;
   /** Bridge drawing, or null (the region has none). Tile fields come from `params`. */
   bridges: Omit<BridgeParams, 'tileCells' | 'apron' | 'cellSize' | 'offsetX' | 'offsetZ'> | null;
+  /** Retaining walls (walls.ts), drawn with the bridges, or null. Tile fields come from `params`. */
+  walls: Omit<WallParams, 'tileCells' | 'apron' | 'cellSize' | 'offsetX' | 'offsetZ'> | null;
 }
 
 /** Deck index per road file. */
@@ -176,12 +179,16 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
       if (f) {
         const out = new Builder();
         const index = roadIndex(file, f.params.drivenHalf);
-        // Bridges first: far away only they are drawn (TerrainManager sets the draw range).
+        // Bridges and walls first: far away only they are drawn (TerrainManager sets the draw range).
         if (f.bridges && file.bridges.length > 0) {
           const p = f.params;
           emitBridges(out, file.bridges, heights, { ...f.bridges, tileCells: p.tileCells, apron: p.apron, cellSize: p.cellSize, offsetX: p.offsetX, offsetZ: p.offsetZ }, {
             onRoad: (x, z, road) => index.closest(x, z, 30, file.roads.indexOf(road)) && index.clear < 1.5,
           });
+        }
+        if (f.walls && file.walls.length > 0) {
+          const p = f.params;
+          emitWalls(out, file.walls, heights, { ...f.walls, tileCells: p.tileCells, apron: p.apron, cellSize: p.cellSize, offsetX: p.offsetX, offsetZ: p.offsetZ });
         }
         const bridgeIndices = out.idx.length;
         if (f.posts) {

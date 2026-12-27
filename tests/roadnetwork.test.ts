@@ -92,7 +92,7 @@ test('road query: on Hringvegur, beside it, and away from roads', async () => {
 });
 
 function nearestOther(file: RoadFile, id: number, x: number, z: number): number {
-  return nearestRoad({ names: file.names, roads: file.roads.filter((r) => r.id !== id), bridges: [] }, x, z);
+  return nearestRoad({ names: file.names, roads: file.roads.filter((r) => r.id !== id), bridges: [], walls: [] }, x, z);
 }
 
 test('surfaces: road surface on the road, land cover beside it', async () => {

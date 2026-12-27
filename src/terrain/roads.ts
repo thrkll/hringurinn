@@ -11,6 +11,7 @@
  */
 import { sampleGrid } from './heightGrid.ts';
 import type { JunctionOptions } from './junctions.ts';
+import { parseWalls, type RawWall, type Wall } from './walls.ts';
 import { config } from '../config.ts';
 
 export interface RoadClassInfo {
@@ -116,6 +117,8 @@ export interface RoadFile {
   names: string[];
   roads: RoadLine[];
   bridges: Bridge[];
+  /** Retaining walls (walls.ts). */
+  walls: Wall[];
 }
 
 export interface RawRoadFile {
@@ -125,6 +128,8 @@ export interface RawRoadFile {
    *  (decimetres) and height (centimetres); the structure id, open edge stretches (side, from, to
    *  in decimetres from the deck's start) and inner ends (bit 1 start, bit 2 end). */
   bridges?: { r: number; k: number; m: number; w: number; n: number; p: number[]; g?: number; o?: number[]; e?: number }[];
+  /** Retaining walls (walls.ts RawWall). */
+  walls?: RawWall[];
 }
 
 // Replace each corner with a tangent circular arc. Work on whole lines so overlapping
@@ -200,7 +205,7 @@ export function parseRoadFile(raw: RawRoadFile): RoadFile {
     roads.push({ id: r.id, cls: r.c, name: r.n, xs, zs, cum, length: cum[n - 1], minX, minZ, maxX, maxZ, age: name ? roadAge(nameHash(name)) : roadAge(r.id) });
   }
   const kept = dropCovered(roads);
-  return { names: raw.names, roads: kept, bridges: parseBridges(raw.bridges ?? [], kept) };
+  return { names: raw.names, roads: kept, bridges: parseBridges(raw.bridges ?? [], kept), walls: parseWalls(raw.walls ?? []) };
 }
 
 /** Roads up to this long (metres) that lie wholly on another road's carriageway are dropped. */

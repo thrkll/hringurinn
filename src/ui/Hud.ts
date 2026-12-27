@@ -72,6 +72,8 @@ export class Hud {
       : br ? tr('Roads and bridges', 'Vegir og brýr')
       : manifest.rails ? tr('Roads and guard rails', 'Vegir og vegrið') : tr('Roads', 'Vegir');
     if (rd) $('attribution').append(` · ${roadsWhat}: `, link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
+    const ld = manifest.bareGround?.lidar;
+    if (ld) $('attribution').append(` · ${tr('Ground survey', 'Landmæling')}: `, link(ld.attribution, ld.url), ', ', link(ld.license, ld.licenseUrl));
     // OpenStreetMap layers (streets, bridge spans, buildings, land use, place names, street lamps, rivers,
     // the ground under buildings and woods) share one credit line.
     const streets = rd?.sources?.find((src) => src.url.includes('openstreetmap.org'));

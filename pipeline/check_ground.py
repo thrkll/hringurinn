@@ -1,7 +1,7 @@
 """Score a built region's ground against surveyed bare ground.
 
 Usage:
-    .venv/Scripts/python pipeline/check_ground.py pipeline/regions/sw.json
+    .venv/Scripts/python pipeline/check_ground.py pipeline/regions/sw.json [--roads] [--json new.json] [--compare old.json]
 
 Truth is Reykjavík's contour lines from its 2023 lidar survey (pipeline/bareground/bareground.json,
 `truth`), fetched once and cached in data/cache (for measuring only: never written to the tiles).
@@ -15,6 +15,16 @@ Points are grouped by what is around them, first match wins:
   open       everything else
 For each group: median and 90th percentile of (terrain − truth), the shares more than 1 m and 3 m
 too high and more than 1 m too low, and the RMSE.
+
+When the tiles hold lidar ground (manifest bareGround.lidar, demtiles/lidarground.py), scoring
+against the same contours is circular: a holdout build (holdout_every N) is scored only against the
+held-out contours, otherwise points inside the lidar coverage are reported separately as not
+independent. Either way the report is split into lidar-covered and DEM-only points.
+
+--roads adds road profiles per class (height error, grade error over 20 m, |grade|, bumps over
+10 m) along the built centrelines, against the lidar contours (Reykjavík; decks left out) and
+against Vegagerðin's 3D road vertices (wherever its layers carry Z: the whole region).
+--json writes every statistic; --compare prints the differences from an earlier --json.
 """
 from __future__ import annotations
 
@@ -156,6 +166,26 @@ def point_groups(out_dir: Path, manifest: dict, pts: np.ndarray, mat: np.ndarray
     return group
 
 
+def lidar_split(manifest: dict, pts: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
+    """(scored, covered, holdout_every) for truth points `pts` when the tiles hold lidar ground
+    (manifest bareGround.lidar, demtiles/lidarground.py). In a holdout build only the held-out
+    contours are scored; `covered` marks points within the lidar's max_distance_m of a contour
+    that went into the tiles (an approximation of its coverage, without the triangle test)."""
+    lidar = (manifest.get("bareGround") or {}).get("lidar")
+    if not lidar:
+        return np.ones(len(pts), bool), np.zeros(len(pts), bool), 0
+    every, interval = int(lidar.get("holdout_every") or 0), float(lidar.get("intervalM") or 0.5)
+    held = (np.rint(pts[:, 2] / interval).astype(np.int64) % every == 0) if every > 0 else np.zeros(len(pts), bool)
+    lcfg = json.loads(CONFIG.read_text(encoding="utf-8")).get("lidar") or {}
+    reach = float(lcfg.get("max_distance_m", 40.0))
+    kept = pts[~held, :2]
+    covered = np.zeros(len(pts), bool)
+    if len(kept):
+        d, _ = cKDTree(kept).query(pts[:, :2], distance_upper_bound=reach)
+        covered = np.isfinite(d)
+    return (held if every > 0 else np.ones(len(pts), bool)), covered, every
+
+
 def report(d: np.ndarray, group: np.ndarray, label: str = "") -> dict:
     """Prints and returns the statistics of differences `d` (terrain − truth) per group."""
     if label:
@@ -174,27 +204,274 @@ def report(d: np.ndarray, group: np.ndarray, label: str = "") -> dict:
     return out
 
 
+STEP = 2.5  # metres between road profile samples
+
+
+def _profile_stats(rows: list[tuple[np.ndarray, np.ndarray]], gap: float = 8.0) -> dict | None:
+    """Statistics of road profiles: rows of (terrain, truth) sampled every STEP along a road, NaN
+    where there is no truth. Height error, grade error over 20 m, |grade| and bumps (second
+    difference over 10 m) of the terrain. Points more than `gap` metres off (decks, tunnels,
+    cuttings) are counted as outliers and left out."""
+    E, GE, GG, B, out = [], [], [], [], 0
+    for gh, tr in rows:
+        e = gh - tr
+        fin = np.isfinite(e)
+        ok = fin & (np.abs(e) < gap)
+        out += int((fin & ~ok).sum())
+        E.append(e[ok])
+        k = 8
+        if len(gh) > k:
+            okg = ok[k:] & ok[:-k]
+            gg, gt = (gh[k:] - gh[:-k]) / (k * STEP), (tr[k:] - tr[:-k]) / (k * STEP)
+            GE.append((gg - gt)[okg]), GG.append(gg[okg])
+        k2 = 4
+        if len(gh) > 2 * k2:
+            b = gh[2 * k2:] - 2 * gh[k2:-k2] + gh[:-2 * k2]
+            B.append(b[ok[2 * k2:] & ok[k2:-k2] & ok[:-2 * k2]])
+    E, GE, GG, B = (np.concatenate(a) if a else np.zeros(0) for a in (E, GE, GG, B))
+    if len(E) < 50:
+        return None
+    return {"n": int(len(E)), "km": len(E) * STEP / 1000, "outliers": out, "median": float(np.median(E)),
+            "mae": float(np.mean(np.abs(E))), "p95": float(np.percentile(np.abs(E), 95)),
+            "grade_err": float(np.mean(np.abs(GE))) if len(GE) else 0.0, "grade_err_gt4": float(np.mean(np.abs(GE) > 0.04)) if len(GE) else 0.0,
+            "grade_p995": float(np.percentile(np.abs(GG), 99.5)) if len(GG) else 0.0, "bump_p99": float(np.percentile(np.abs(B), 99)) if len(B) else 0.0}
+
+
+def _print_profiles(label: str, res: dict) -> None:
+    print(f"--- {label}")
+    for name, s in res.items():
+        print(f"  {name:15s} {s['km']:6.1f} km  median {s['median']:+.2f}  mean abs {s['mae']:.2f}  p95 abs {s['p95']:.2f}  "
+              f"grade err {100 * s['grade_err']:.2f}% (>4% {100 * s['grade_err_gt4']:4.1f}%)  |grade| p99.5 {100 * s['grade_p995']:.1f}%  "
+              f"bump p99 {s['bump_p99']:.2f} m  outliers {s['outliers']}")
+
+
+def _decks(out_dir: Path, manifest: dict) -> cKDTree | None:
+    """Bridge deck centrelines (projected), to leave out the ground under decks."""
+    g, parts = manifest["grid"], []
+    for path in sorted((out_dir / "roads").glob("*.bin")):
+        for b in json.loads(gzip.decompress(path.read_bytes())).get("bridges", []):
+            q = np.cumsum(np.asarray(b["p"], float).reshape(-1, 3), axis=0)
+            parts.append(np.column_stack([q[:, 0] / 10 + g["originX"], g["originY"] - q[:, 1] / 10]))
+    return cKDTree(np.concatenate(parts)) if parts else None
+
+
+def _class_of(out_dir: Path, manifest: dict, x: np.ndarray, y: np.ndarray, reach: float = 6.0) -> np.ndarray:
+    """Game road class of the nearest built centreline within `reach` metres (−1 without one)."""
+    g = manifest["grid"]
+    lines = _lines(out_dir, "roads", 2.0)
+    if not lines:
+        return np.full(len(x), -1)
+    tree = cKDTree(np.concatenate([p for p, _ in lines]))
+    cls = np.concatenate([np.full(len(p), c) for p, c in lines])
+    d, i = tree.query(np.column_stack([x - g["originX"], g["originY"] - y]), distance_upper_bound=reach)
+    out = np.full(len(x), -1)
+    out[np.isfinite(d)] = cls[i[np.isfinite(d)]]
+    return out
+
+
+def _with_terrain(out_dir: Path, manifest: dict, prof: list[tuple]) -> list[tuple]:
+    """(class, px, py, truth) profiles -> (class, terrain, truth), sampling the tiles once."""
+    if not prof:
+        return []
+    h, _ = tile_heights(out_dir, manifest, np.concatenate([p[1] for p in prof]), np.concatenate([p[2] for p in prof]))
+    cut = np.cumsum([len(p[1]) for p in prof])[:-1]
+    return [(p[0], gh, p[3]) for p, gh in zip(prof, np.split(h, cut))]
+
+
+def roads_vs_vegagerdin(cfg, out_dir: Path, manifest: dict, cache: Path) -> dict:
+    """Road profiles against Vegagerðin's 3D centreline vertices (the cached WFS layers of the
+    region's road file whose vertices carry Z; Z = 0 means none). Classes are the game's, from the
+    nearest built centreline. The Z values have not been checked against lidar: none of them lie
+    in Reykjavík's lidar area."""
+    if not cfg.roads:
+        return {}
+    rcfg = json.loads((Path(__file__).resolve().parent / cfg.roads).read_text(encoding="utf-8"))
+    to_grid = Transformer.from_crs(rcfg["wfs"]["crs"], manifest["crs"]["proj4"], always_xy=True)
+    b = manifest["grid"]["bounds"]
+    decks = _decks(out_dir, manifest)
+    feats: dict = {}
+    for layer in rcfg["layers"]:
+        for path in sorted(cache.glob(f"roads-{layer['typeName'].replace(':', '_')}-*.json")):
+            for ft in json.loads(path.read_text(encoding="utf-8")):
+                feats[(layer["typeName"], ft.get("id"))] = ft
+    lines = []
+    for ft in feats.values():
+        geom = ft.get("geometry") or {}
+        coords = geom.get("coordinates") or []
+        for ln in (coords if geom.get("type") == "MultiLineString" else [coords]):
+            a = np.asarray(ln, float)
+            if a.ndim != 2 or a.shape[1] < 3 or not (a[:, 2] != 0).any():
+                continue
+            x, y = to_grid.transform(a[:, 0], a[:, 1])
+            if x.max() < b[0] or x.min() > b[2] or y.max() < b[1] or y.min() > b[3]:
+                continue
+            lines.append((np.asarray(x), np.asarray(y), a[:, 2]))
+    if not lines:
+        print("--- roads vs Vegagerðin 3D vertices: no vertices with heights in the region cache")
+        return {}
+    prof = []
+    for x, y, z in lines:
+        cum = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))])
+        if cum[-1] < 40:
+            continue
+        t = np.arange(0.0, cum[-1] + 1e-9, STEP)
+        px, py = np.interp(t, cum, x), np.interp(t, cum, y)
+        valid = z != 0
+        tr = np.interp(t, cum[valid], z[valid])
+        # No truth across vertices without Z or beyond the first and last vertex with Z.
+        vi = np.interp(t, cum, valid.astype(float))
+        tr[(vi < 1) | (t < cum[valid][0]) | (t > cum[valid][-1])] = np.nan
+        if decks is not None:
+            dd, _ = decks.query(np.column_stack([px, py]), distance_upper_bound=15.0)
+            tr[np.isfinite(dd)] = np.nan
+        prof.append((0, px, py, tr))
+    if prof:
+        c = _class_of(out_dir, manifest, np.concatenate([p[1] for p in prof]), np.concatenate([p[2] for p in prof]))
+        cut = np.cumsum([len(p[1]) for p in prof])[:-1]
+        prof = [(int(np.bincount(cc[cc >= 0]).argmax()) if (cc >= 0).any() else -1, *p[1:]) for p, cc in zip(prof, np.split(c, cut))]
+    rows: dict[int, list] = {}
+    for cl, gh, tr in _with_terrain(out_dir, manifest, prof):
+        rows.setdefault(cl, []).append((gh, tr))
+    classes = manifest["roads"]["classes"]
+    res = {}
+    for cl in sorted(rows):
+        s = _profile_stats(rows[cl], gap=15.0)
+        if s:
+            res[classes[cl]["name"] if cl >= 0 else "(not built)"] = s
+    s = _profile_stats([r for v in rows.values() for r in v], gap=15.0)
+    if s:
+        res["all"] = s
+    _print_profiles(f"{cfg.name}: road profiles − Vegagerðin 3D centreline vertices (outliers: over 15 m)", res)
+    return res
+
+
+def roads_vs_lidar(out_dir: Path, manifest: dict, pts: np.ndarray, label: str) -> dict:
+    """Road centreline profiles of the built roads against the contours `pts`, interpolated over
+    their triangulation, where a contour point is within 12 m; bridge decks (15 m) left out."""
+    from scipy.interpolate import LinearNDInterpolator
+    from scipy.spatial import Delaunay
+    g = manifest["grid"]
+    classes = manifest["roads"]["classes"]
+    x0, y0 = pts[:, :2].min(0)
+    x1, y1 = pts[:, :2].max(0)
+    tree = cKDTree(pts[:, :2])
+    interp = LinearNDInterpolator(Delaunay(pts[:, :2]), pts[:, 2])
+    decks = _decks(out_dir, manifest)
+    prof = []
+    seen = set()
+    for path in sorted((out_dir / "roads").glob("*.bin")):
+        for r in json.loads(gzip.decompress(path.read_bytes()))["roads"]:
+            if r["id"] in seen:
+                continue
+            seen.add(r["id"])
+            xy = np.cumsum(np.asarray(r["p"], float).reshape(-1, 2), axis=0) / 10
+            X, Y = xy[:, 0] + g["originX"], g["originY"] - xy[:, 1]
+            if X.max() < x0 or X.min() > x1 or Y.max() < y0 or Y.min() > y1:
+                continue
+            cum = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(X), np.diff(Y)))])
+            if cum[-1] < 40:
+                continue
+            t = np.arange(0.0, cum[-1] + 1e-9, STEP)
+            px, py = np.interp(t, cum, X), np.interp(t, cum, Y)
+            d, _ = tree.query(np.column_stack([px, py]))
+            tr = interp(px, py)
+            tr[d > 12] = np.nan
+            if np.isfinite(tr).sum() < 16:
+                continue
+            if decks is not None:
+                dd, _ = decks.query(np.column_stack([px, py]), distance_upper_bound=15.0)
+                tr[np.isfinite(dd)] = np.nan
+            prof.append((r["c"], px, py, tr))
+    rows: dict[int, list] = {}
+    for cl, gh, tr in _with_terrain(out_dir, manifest, prof):
+        rows.setdefault(cl, []).append((gh, tr))
+    res = {}
+    for cl in sorted(rows):
+        s = _profile_stats(rows[cl])
+        if s:
+            res[classes[cl]["name"]] = s
+    s = _profile_stats([r for v in rows.values() for r in v])
+    if s:
+        res["all"] = s
+    _print_profiles(label, res)
+    return res
+
+
+def _flatten(d: dict, prefix: str = "") -> dict:
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, dict):
+            out |= _flatten(v, f"{prefix}{k}/")
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[f"{prefix}{k}"] = v
+    return out
+
+
+def compare(old: dict, new: dict) -> None:
+    """Prints new − old for every statistic in both."""
+    if "ground" not in old:  # an older --json: the groups only
+        old = {"ground": {"all": old}}
+    a, b = _flatten(old), _flatten(new)
+    print("--- compared with the old run (new − old)")
+    for k in b:
+        if k in a and k.rsplit("/", 1)[-1] not in ("n", "outliers") and b[k] != a[k]:
+            print(f"  {k:55s} {a[k]:10.3f} -> {b[k]:10.3f}  ({b[k] - a[k]:+.3f})")
+    gone = [k for k in a if k not in b]
+    if gone:
+        print(f"  not in the new run: {', '.join(gone[:10])}{' ...' if len(gone) > 10 else ''}")
+
+
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("region", help="Region JSON file (already built)")
     ap.add_argument("--cache", default=str(ROOT / "data" / "cache"))
+    ap.add_argument("--roads", action="store_true", help="Also score road profiles (height, grade, bumps per class) "
+                    "against the lidar contours and against Vegagerðin's 3D road vertices")
     ap.add_argument("--json", help="Also write the statistics to this file")
+    ap.add_argument("--compare", help="Print the differences from the statistics in this file (an earlier --json)")
     args = ap.parse_args()
     cfg = load_region(args.region)
     out_dir = (ROOT / cfg.output).resolve()
     manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     tcfg = json.loads(CONFIG.read_text(encoding="utf-8"))["truth"]
-    pts = load_truth(tcfg, manifest["crs"]["proj4"], tuple(manifest["grid"]["bounds"]), Path(args.cache))
+    cache = Path(args.cache)
+    pts = load_truth(tcfg, manifest["crs"]["proj4"], tuple(manifest["grid"]["bounds"]), cache)
+    stats: dict = {"region": cfg.name, "ground": {}}
     if len(pts) == 0:
         print("No truth points inside the region.")
-        return
-    h, mat = tile_heights(out_dir, manifest, pts[:, 0], pts[:, 1])
-    ok = np.isfinite(h)
-    pts, h, mat = pts[ok], h[ok], mat[ok]
-    group = point_groups(out_dir, manifest, pts, mat)
-    stats = report(h - pts[:, 2], group, f"{cfg.name}: terrain − {tcfg['dataset']}")
+    else:
+        h, mat = tile_heights(out_dir, manifest, pts[:, 0], pts[:, 1])
+        ok = np.isfinite(h)
+        pts, h, mat = pts[ok], h[ok], mat[ok]
+        group = point_groups(out_dir, manifest, pts, mat)
+        scored, covered, every = lidar_split(manifest, pts)
+        d = h - pts[:, 2]
+        name = f"{cfg.name}: terrain − {tcfg['dataset']}"
+        if every > 0:
+            stats["holdout_every"] = every
+            s = scored
+            stats["ground"]["all"] = report(d[s], group[s], f"{name}, held-out contours only (every {every}th level: independent)")
+            stats["ground"]["lidar_covered"] = report(d[s & covered], group[s & covered], "held-out contours inside the lidar coverage")
+            stats["ground"]["dem_only"] = report(d[s & ~covered], group[s & ~covered], "held-out contours outside the lidar coverage (DEM only)")
+        elif covered.any():
+            stats["ground"]["dem_only"] = report(d[~covered], group[~covered], f"{name}, outside the lidar coverage (DEM only)")
+            stats["ground"]["lidar_covered"] = report(d[covered], group[covered], "inside the lidar coverage: NOT INDEPENDENT (the tiles hold these contours; build with holdout_every)")
+            stats["ground"]["all"] = report(d, group, "all points (not independent)")
+        else:
+            stats["ground"]["all"] = report(d, group, name)
+        if args.roads:
+            lp = pts[scored]
+            tag = ("held-out contours (independent)" if every > 0 else
+                   "lidar contours (NOT INDEPENDENT: the tiles hold them)" if covered.any() else "lidar contours")
+            stats["roads_lidar"] = roads_vs_lidar(out_dir, manifest, lp, f"{cfg.name}: road profiles − {tag}, decks within 15 m left out")
+    if args.roads:
+        stats["roads_vegagerdin"] = roads_vs_vegagerdin(cfg, out_dir, manifest, cache)
     if args.json:
-        Path(args.json).write_text(json.dumps(stats, indent=1), encoding="utf-8", newline="\n")
+        Path(args.json).write_text(json.dumps(stats, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
+    if args.compare:
+        compare(json.loads(Path(args.compare).read_text(encoding="utf-8")), stats)
 
 
 if __name__ == "__main__":

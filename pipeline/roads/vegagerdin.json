@@ -1,5 +1,5 @@
 {
-  "$comment": "Roads from Vegagerðin (Icelandic Road and Coastal Administration): the public road network (ÍST 120) and the register of roads in nature (vegir í náttúru Íslands). Rules are matched in order; the first match sets the class (null = skip). Codes: VEGFLOKKUN 1 stofnvegur, 2 tengivegur, 3 héraðsvegur, 4 landsvegur, 8 stofnvegur um hálendi; VEGTEGUND (Veghönnunarreglur cross-section) A divided 4+ lanes, B 2+1 with median, C two lanes (C7/C8), D one lane (4 m), F0-F3 tracks (Reg. 260/2018); SLITLAG 10 bound, 13 chip seal, 14 asphalt, 15 concrete, 17 paving, 18 timber, 20 unbound, 21 gravel, 22 earth, 23 crushed stone, 24 grass. The data carries no widths (BREIDD is empty), so widths are per-class defaults from the design standards (driven surface in metres). Class corridor settings (see pipeline/demtiles/roads.py): shoulder and cover (flat zone beyond the edge, metres and sample spacings), blend and slope (transition back to the DEM), wavelength (profile smoothing, metres), max_change (metres), roadside (gravel verge width in the land cover, metres).",
+  "$comment": "Roads from Vegagerðin (Icelandic Road and Coastal Administration): the public road network (ÍST 120) and the register of roads in nature (vegir í náttúru Íslands). Rules are matched in order; the first match sets the class (null = skip). Codes: VEGFLOKKUN 1 stofnvegur, 2 tengivegur, 3 héraðsvegur, 4 landsvegur, 8 stofnvegur um hálendi; VEGTEGUND (Veghönnunarreglur cross-section) A divided 4+ lanes, B 2+1 with median, C two lanes (C7/C8), D one lane (4 m), F0-F3 tracks (Reg. 260/2018); SLITLAG 10 bound, 13 chip seal, 14 asphalt, 15 concrete, 17 paving, 18 timber, 20 unbound, 21 gravel, 22 earth, 23 crushed stone, 24 grass. The data carries no widths (BREIDD is empty), so widths are per-class defaults from the design standards (driven surface in metres). Class corridor settings (see pipeline/demtiles/roads.py): shoulder and cover (flat zone beyond the edge, metres and sample spacings), blend and slope (transition back to the DEM), wavelength (profile smoothing, metres), max_change (metres), roadside (gravel verge width in the land cover, metres), wall_height (retaining walls where the ground beside the corridor is this many metres above or below the road; 0 or absent = none; see walls for where they may stand).",
   "dataset": "Vegagerðin: vegakerfi_ist120_2024_1 (road network) and vegirinatturuislands_2022_1 (roads in nature)",
   "attribution": "Road data © Vegagerðin (Icelandic Road and Coastal Administration)",
   "license": "CC BY 4.0",
@@ -12,6 +12,11 @@
   },
   "simplify_m": 0.3,
   "join_tolerance_m": 0.5,
+  "walls": {
+    "$comment": "Retaining walls (classes' wall_height, also the street classes): urban_only keeps them within building_m metres of a building footprint (the bare-ground footprints; none without them), so rural cuttings and embankments stay slopes.",
+    "urban_only": true,
+    "building_m": 60
+  },
   "roadside": {
     "material": "gravel",
     "keep": [
@@ -24,6 +29,7 @@
   "classes": [
     {
       "name": "motorway",
+      "wall_height": 4.0,
       "max_grade": 0.06,
       "surface": "paved",
       "width": 15.0,
@@ -34,6 +40,7 @@
     },
     {
       "name": "trunk_wide",
+      "wall_height": 4.0,
       "max_grade": 0.07,
       "surface": "paved",
       "width": 12.0,

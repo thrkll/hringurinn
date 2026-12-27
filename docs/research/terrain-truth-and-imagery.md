@@ -235,7 +235,16 @@ Everything recommended here is pipeline work: the game keeps its budgets.
    centrelines against the lidar, national roads were already within about 0.3 m and 1% grade.
    Town streets were 3–5 m high in dense blocks, so they are now filtered by the bare-ground
    step, opened near buildings and fitted low: street 95th-percentile error 2.4 → 1.6 m, road
-   corridors' RMSE 1.12 → 0.97 m. Walls are still to come.
+   corridors' RMSE 1.12 → 0.97 m. Retaining walls are in the pipeline and the game (visual only,
+   within 60 m of buildings) but not yet checked on a real build.
+
+   *Status, later the same day:* with the city's permission, lidar ground (`lidarground.py`, off
+   until the next build is checked) takes Reykjavík's error on held-out contours from 1.66 to
+   0.78 m RMSE. Most remaining "too low" ground outside Reykjavík is already low in the 2012
+   model (likely real change since), so a filter cannot meet that target; building pads made
+   scores worse and were dropped. check_ground gained road profiles (lidar and Vegagerðin's
+   surveyed Z), holdout scoring and run comparison. Steps 5 and 6 have groundwork:
+   [city-road-polygons.md](city-road-polygons.md), [imagery-attributes.md](imagery-attributes.md).
 5. **Reykjavík roads from city polygons and markings (L, licence-gated).** Real junction and
    merge shapes, and the existing ribbon renderer fed survey geometry.
 6. **Looks from imagery (M).** An offline pass over Panoramax (then Mapillary) for building colours,

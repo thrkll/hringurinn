@@ -101,6 +101,19 @@ export interface TerrainManifest {
     licenseUrl: string;
     url: string;
     downloaded: string;
+    /** Surveyed ground (pipeline/demtiles/lidarground.py) that replaced the bare ground where
+     * licensed. `holdout_every` > 0: contours left out for scoring (pipeline/check_ground.py). */
+    lidar?: {
+      dataset: string;
+      attribution: string;
+      license: string;
+      licenseUrl: string;
+      url: string;
+      intervalM: number;
+      holdout_every: number;
+      lines: number;
+      heldOut: number;
+    };
   } | null;
   buildings?: {
     dataset: string;

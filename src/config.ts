@@ -327,6 +327,17 @@ export const config = {
   },
 
   /**
+   * Retaining walls beside roads (src/terrain/walls.ts; from pipeline/demtiles/roads.py wall_lines),
+   * drawn in the furniture mesh with the bridges (no extra draw call) on every level that draws
+   * roads, whenever the road files have walls. sink: how far (m) the faces reach below the ground,
+   * so they meet it at every level of detail. colour: sRGB concrete (the cap is drawn darker).
+   */
+  walls: {
+    sink: 0.6,
+    colour: [0.7, 0.7, 0.67],
+  },
+
+  /**
    * Driving surfaces (src/vehicle/Surfaces.ts). A wheel is on a road when its contact point lies
    * within the road's driven half width plus roadMargin; otherwise the land-cover material under
    * it decides. Keys are road surfaces (paved, gravel, track) and land-cover material names; a

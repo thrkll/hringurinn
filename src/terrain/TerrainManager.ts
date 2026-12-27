@@ -74,6 +74,8 @@ export class TerrainManager {
   private readonly furnitureBase: FurnitureParams | null;
   /** Bridge drawing parameters (null: the region has no bridges). */
   private readonly bridgeBase: FurnitureRequest['bridges'];
+  /** Retaining wall drawing parameters (null: the region has no roads). */
+  private readonly wallBase: FurnitureRequest['walls'];
   /** Ribbon half width per road class (driven half width + soft edge). */
   private readonly roadHalfWidths: number[];
   private readonly roadClassMaxLevel: number[];
@@ -122,6 +124,7 @@ export class TerrainManager {
     this.furnitureMaterial = m.roads ? furnitureMaterial : null;
     this.furnitureBase = this.furnitureMaterial ? furnitureParams(index) : null;
     this.bridgeBase = this.furnitureMaterial && m.roads?.bridges ? bridgeParams() : null;
+    this.wallBase = this.furnitureMaterial ? { sink: config.walls.sink, colour: linearColour(config.walls.colour) } : null;
     this.loader = new TileLoader(config.terrain.workers, config.terrain.maxConcurrentLoads, m.tiling.tileCells + 1 + 2 * m.tiling.apron, {
       scale: m.encoding.scale,
       offset: m.encoding.offset,
@@ -256,7 +259,7 @@ export class TerrainManager {
       const tm = this.meshes.get(info.key);
       if (tm && !tm.mesh.parent) this.group.add(tm.mesh);
       if (tm?.furniture) {
-        // Far away only the bridges (the first indices) are drawn: posts and rails are sub-pixel.
+        // Far away only the bridges and walls (the first indices) are drawn: posts and rails are sub-pixel.
         const near = this.distanceTo(info) < config.furniture.drawDistance;
         const g = tm.furniture.geometry;
         const bridgeIndices = (g.userData.bridgeIndices as number | undefined) ?? 0;
@@ -404,7 +407,8 @@ export class TerrainManager {
     if (!base || !this.index.roadFileUrl(info)) return null;
     const posts = info.level <= config.furniture.maxLevel;
     const bridges = this.bridgeBase && info.level <= config.roads.maxLevel ? { ...this.bridgeBase, detail: info.level === 0 } : null;
-    if (!posts && !bridges) return null;
+    const walls = info.level <= config.roads.maxLevel ? this.wallBase : null;
+    if (!posts && !bridges && !walls) return null;
     const { grid } = this.index.manifest;
     const [rx, ry] = this.index.rootOf(info);
     return {
@@ -413,6 +417,7 @@ export class TerrainManager {
       params: { ...base, cellSize: info.cellSize, offsetX: info.west - grid.originX, offsetZ: grid.originY - info.north },
       rails: { clearance: config.furniture.rails.clearance, maxPush: config.furniture.rails.maxPush, minPiece: config.furniture.rails.minPiece, medianHalf: config.furniture.rails.medianHalf, oneWay: (this.index.manifest.roads?.classes ?? []).map((c) => config.furniture.rails.oneWay.includes(c.name)) },
       bridges,
+      walls,
     };
   }
 
@@ -657,11 +662,13 @@ function furnitureParams(index: TileIndex): FurnitureParams {
   };
 }
 
+function linearColour(c: readonly number[]): number[] {
+  const col = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
+  return [col.r, col.g, col.b];
+}
+
 function bridgeParams(): NonNullable<FurnitureRequest['bridges']> {
-  const linear = (c: readonly number[]) => {
-    const col = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
-    return [col.r, col.g, col.b];
-  };
+  const linear = linearColour;
   const k = config.bridges.colours;
   return { detail: false, colours: { concrete: linear(k.concrete), deck: linear(config.roads.colours.paved), steel: linear(k.steel), railing: linear(k.railing), timber: linear(k.timber), cable: linear(k.cable) } };
 }

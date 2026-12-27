@@ -640,9 +640,11 @@ stores the car's projected position and heading every 5 s when it is dry and int
   - Decks of one structure (`Bridge.group`) leave out kerbs, fascia, railings, posts and parapet
     colliders along their open edges (`Bridge.open`, `edgeOpen`, where the edge lies on another
     deck) and abutment walls at inner ends (`Bridge.inner`).
-  - The worker builds the bridges into the furniture mesh, first, and records their index count
+  - The worker builds the bridges into the furniture mesh, first, then retaining walls
+    (`walls.ts`, from the road files' `walls`; `config.walls`), and records their index count
     (`bridgeIndices`): tiles beyond the furniture draw distance draw that range only, so bridges
-    stay visible from afar. They are built on every level with roads (≤ `roads.maxLevel`), with
+    and walls stay visible from afar. Walls are drawn whenever the road files have them, with or
+    without bridges. They are built on every level with roads (≤ `roads.maxLevel`), with
     railing posts, mid rails and hangers on level 0 only.
   - Geometry by the register's structure type and material: deck, kerbs, fascia and underside;
     railings; girder, slab and truss decks on piers (32, 14 and 45 m apart, 8 m for timber; none

@@ -13,7 +13,8 @@ root-tile window, before bridges and road corridors:
    window of `pmf_windows` cells, samples more than dh = `pmf_dh0_m` + `pmf_slope` × (growth of
    the window in metres), at most `pmf_dhmax_m`, above the morphological opening are not ground.
    Where the terrain is steeper than `pmf_slope`, its own slope sets the threshold, so hillsides
-   are left alone. Footprints and these samples are then filled together, and nothing comes down
+   are left alone. Footprints and these samples are then filled together (relative to a smooth
+   trend of the footprints-only fill, `fill_trend_sigma`, so convex ground does not sag), and nothing comes down
    more than `pmf_max_drop_m` below the footprints-only fill. Road corridors (half width +
    `road_margin_m`) are never filtered, nor taken for woods: to the filter a bridge deck or an
    embankment looks like an object. Town streets (`unprotected_classes`) have no embankments:
@@ -54,6 +55,10 @@ class BareGroundConfig:
     pmf_dh0_m: float = 0.2
     pmf_dhmax_m: float = 6.0
     pmf_max_drop_m: float = 10.0
+    fill_trend_sigma: float = 0.0
+    """Fill the filtered samples relative to a smooth trend of the footprints-only fill
+    (Gaussian, in cells; 0 = off): on convex ground a plain fill from the lower ground around
+    sags below it."""
     woods_window: int = 9
     woods_max_drop_m: float = 8.0
     road_margin_m: float = 5.0
@@ -126,8 +131,11 @@ def _rasterize(rings: list[np.ndarray], boxes: np.ndarray, window: tuple[float, 
     return features.rasterize(shapes, out_shape=shape, transform=transform, all_touched=all_touched).astype(bool)
 
 
-def _fill(z: np.ndarray, bad: np.ndarray, valid: np.ndarray, sigmas: list[float]) -> np.ndarray:
-    """`z` with `bad` samples replaced from the other `valid` ones, finest scale first."""
+def _fill(z: np.ndarray, bad: np.ndarray, valid: np.ndarray, sigmas: list[float], trend: np.ndarray | None = None) -> np.ndarray:
+    """`z` with `bad` samples replaced from the other `valid` ones, finest scale first (relative
+    to `trend` if given)."""
+    if trend is not None:
+        return _fill(z - trend, bad, valid, sigmas) + trend
     out = z.copy()
     good = (valid & ~bad).astype(np.float64)
     zz = np.where(good > 0, z, 0.0)
@@ -216,7 +224,9 @@ def bare_ground(z: np.ndarray, missing: np.ndarray, rg, pad: int, cfg: BareGroun
         if protect is not None:
             objects &= ~protect
         stats["footprint"], stats["filter"] = int(bad[pad:-pad, pad:-pad].sum()), int(objects[pad:-pad, pad:-pad].sum())
-        out = np.maximum(_fill(out, bad | objects, valid, cfg.fill_sigmas), only - cfg.pmf_max_drop_m)
+        trend = ndi.gaussian_filter(only, cfg.fill_trend_sigma, truncate=3.0) if cfg.fill_trend_sigma > 0 else None
+        filled = _fill(out, bad | objects, valid, cfg.fill_sigmas, trend)
+        out = np.maximum(filled, only - cfg.pmf_max_drop_m)
         if streets is not None and cfg.street_opening_cells > 1:
             k = cfg.street_opening_cells
             on = streets & urban & valid

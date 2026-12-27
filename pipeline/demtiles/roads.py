@@ -33,6 +33,8 @@ Road files (format: gzip of compact JSON, `roads/{x}_{y}.bin`, one per root tile
                                 "p": [x0, z0, dx1, dz1, ...]}]}
 
 Coordinates are integer decimetres relative to the grid origin (x east, z south), delta coded.
+Optional "walls" (retaining walls, wall_lines): {"r": road id, "k": +1 cut / -1 fill, "p": [face
+x, z (dm), top (cm), cap far edge x, z (dm), ...]}, delta coded.
 A road appears in every root tile its bounding box overlaps (whole polyline; the game clips it).
 """
 
@@ -86,6 +88,11 @@ class RoadClass:
     so a step or ramp in the surface model becomes a ramp no steeper than the class allows."""
     roadside: float = 0.0
     """Width (metres) of the gravel verge beyond the driven edge in the land cover (0 = none)."""
+    wall_height: float = 0.0
+    """Retaining walls (0 = none): where the ground beyond the flat zone (wall_probes) lies more than
+    this (metres) above or below the road, that side of the corridor ends in a one-cell step instead
+    of a cut or fill slope, and a wall is drawn there (set_walls, wall_lines; where they may stand:
+    RoadsConfig.walls_urban_only)."""
 
 
 @dataclass
@@ -116,6 +123,10 @@ class RoadsConfig:
     """Materials never replaced by the verge material."""
     roadside_cut_fill_m: float = 1.5
     """Samples whose height changed by more than this count as cut or fill slope (verge)."""
+    walls_urban_only: bool = True
+    """Retaining walls only in built-up areas: within walls_building_m of a building footprint
+    (the bare-ground footprints; without them, no walls). Rural cuttings stay slopes."""
+    walls_building_m: float = 60.0
 
 
 @dataclass
@@ -154,6 +165,8 @@ def load_roads(path: str | Path) -> RoadsConfig:
         roadside_material=raw.get("roadside", {}).get("material"),
         roadside_keep=tuple(raw.get("roadside", {}).get("keep", ("none", "water", "urban"))),
         roadside_cut_fill_m=float(raw.get("roadside", {}).get("cut_fill_m", 1.5)),
+        walls_urban_only=bool(raw.get("walls", {}).get("urban_only", True)),
+        walls_building_m=float(raw.get("walls", {}).get("building_m", 60.0)),
     )
 
 
@@ -1306,6 +1319,9 @@ class Profile:
     dip: np.ndarray | None = None
     """True at points where the profile dips under a deck (road_profile `ceilings`): cut_under
     lowers the ground to it there after all corridors."""
+    wall: np.ndarray | None = None
+    """(n, 2) int8 per point, left and right side: +1 a retaining wall holding the ground above the
+    road (cut), -1 holding the road above the ground (fill), 0 none (set_walls)."""
 
 
 def road_profile(rc: RoadClass, road: Road, res: float, sample, spans: list | None = None,
@@ -1378,6 +1394,160 @@ def road_profile(rc: RoadClass, road: Road, res: float, sample, spans: list | No
         boxes.append((p[:, 0].min() - reach, p[:, 1].min() - reach, p[:, 0].max() + reach, p[:, 1].max() + reach))
     return Profile(pts, prof, keep, reach, np.array(boxes).reshape(-1, 4), deck if deck.any() else None,
                    dipped if dipped is not None and dipped.any() else None)
+
+
+# --- Retaining walls ------------------------------------------------------------------------------
+
+WALL_MIN_RUN_M = 12.0
+"""Shortest wall (metres); gaps shorter than WALL_GAP_M within a wall are closed."""
+WALL_GAP_M = 6.0
+WALL_OUT_STEP = 2
+"""Wall vertices every this many profile points (res/4 apart) in the road files."""
+
+
+def _left_normals(pts: np.ndarray) -> np.ndarray:
+    d = np.gradient(pts, axis=0)
+    d /= np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+    return np.column_stack([-d[:, 1], d[:, 0]])
+
+
+def _wall_dists(rc: RoadClass, res: float) -> tuple[float, float, float]:
+    """Road edge (with shoulder), flat zone edge and the step's outer edge (metres from the centre)."""
+    inner = rc.width / 2 + rc.shoulder + rc.cover * res
+    return rc.width / 2 + rc.shoulder, inner, inner + res
+
+
+def _wall_probe_dists(rc: RoadClass, res: float) -> tuple[float, float]:
+    """Just beyond the one-cell step and one cell further out (clear of the samples the step's
+    blend touches, which the bilinear surface still leans on)."""
+    outer = _wall_dists(rc, res)[2]
+    return outer + 1.0, outer + res + 1.0
+
+
+def wall_probes(rc: RoadClass, pr: Profile, res: float) -> np.ndarray:
+    """(4n, 2) points beyond the one-cell step on each side, where the ground is compared with the
+    road: left near, right near, left far, right far (_wall_ground takes the higher of each pair)."""
+    nl = _left_normals(pr.pts)
+    return np.concatenate([pr.pts + nl * o * s for o in _wall_probe_dists(rc, res) for s in (1, -1)])
+
+
+def _wall_ground(ground: np.ndarray, n: int) -> np.ndarray:
+    """(2, n) ground beside the road (left, right) from the heights at wall_probes: the higher of
+    the two probes, so a cut wall's cap is not below the ground behind it and a fill wall is only
+    drawn where the ground stays low."""
+    g = ground.reshape(2, 2, n)
+    return np.fmax(g[0], g[1])
+
+
+def building_index(rings: list[np.ndarray], spacing: float = 10.0):
+    """A KD-tree of points along building footprint rings (every `spacing` metres or closer), for
+    near_buildings; None without footprints."""
+    from scipy.spatial import cKDTree
+    pts = []
+    for r in rings:
+        r = np.asarray(r, dtype=np.float64)[:, :2]
+        if len(r) < 2:
+            pts.append(r)
+            continue
+        pts.append(_densify(r, spacing)[0])
+    return cKDTree(np.concatenate(pts)) if pts else None
+
+
+def near_buildings(index, pts: np.ndarray, dist: float) -> np.ndarray:
+    """(n,) bool: points within `dist` metres of a footprint in `index` (building_index)."""
+    if index is None:
+        return np.zeros(len(pts), dtype=bool)
+    d, _ = index.query(pts, k=1, distance_upper_bound=dist)
+    return np.isfinite(d)
+
+
+def _clean_runs(m: np.ndarray, gap: int, run: int) -> np.ndarray:
+    """Closes gaps of up to `gap` points between runs and drops runs shorter than `run` points."""
+    m = m.copy()
+    idx = np.flatnonzero(np.diff(np.concatenate([[0], m.astype(np.int8), [0]])))
+    starts, ends = idx[::2], idx[1::2]
+    for e, s in zip(ends[:-1], starts[1:]):
+        if s - e <= gap:
+            m[e:s] = True
+    idx = np.flatnonzero(np.diff(np.concatenate([[0], m.astype(np.int8), [0]])))
+    for s, e in zip(idx[::2], idx[1::2]):
+        if e - s < run:
+            m[s:e] = False
+    return m
+
+
+def _wall_ok(rc: RoadClass, pr: Profile, res: float) -> np.ndarray:
+    """Points where a wall may stand: the corridor applied in full, off decks and dips and their
+    approaches, away from the line's ends (junctions) and from bends too tight for the step's
+    outer edge."""
+    step = res / 4
+    n = len(pr.pts)
+    ok = pr.keep > 0.95
+    margin = int(math.ceil(_wall_dists(rc, res)[2] / step))
+    for flag in (pr.deck, pr.dip):
+        if flag is not None and flag.any():
+            near = np.convolve(flag.astype(float), np.ones(2 * margin + 1), mode="same") > 0
+            ok &= ~near
+    ok[:margin] = ok[-margin:] = False
+    nl = _left_normals(pr.pts)
+    turn = np.hypot(np.gradient(nl[:, 0]), np.gradient(nl[:, 1])) / step  # curvature (1/m)
+    ok &= turn * _wall_dists(rc, res)[2] < 0.5
+    return ok
+
+
+def set_walls(rc: RoadClass, pr: Profile, res: float, ground: np.ndarray, allowed: np.ndarray | None = None) -> None:
+    """Marks the retaining walls of one road (Profile.wall) from the current surface at
+    wall_probes (before the class's corridors are applied, which narrow the blend there).
+    `allowed`: (n,) bool, points where walls may stand at all (e.g. near_buildings)."""
+    if rc.wall_height <= 0 or not rc.flatten:
+        return
+    step = res / 4
+    n = len(pr.pts)
+    d = _wall_ground(ground, n) - pr.h[None, :]
+    ok = _wall_ok(rc, pr, res)
+    if allowed is not None:
+        ok &= allowed
+    w = np.zeros((n, 2), dtype=np.int8)
+    gap, run = int(WALL_GAP_M / step), int(WALL_MIN_RUN_M / step)
+    for side in (0, 1):
+        for sign in (1, -1):
+            m = _clean_runs(ok & np.isfinite(d[side]) & (sign * d[side] >= rc.wall_height), gap, run) & ok
+            w[m & (w[:, side] == 0), side] = sign
+    pr.wall = w if w.any() else None
+
+
+def wall_lines(rc: RoadClass, pr: Profile, res: float, ground: np.ndarray) -> list[tuple[int, np.ndarray]]:
+    """The walls of one road after every corridor (`ground`: the final surface at wall_probes):
+    those still holding at least 3/4 of the class's wall height (another road may have filled the
+    step). Each: kind (+1 cut, -1 fill) and (m, 5) vertices: wall face x, y, top height, and the
+    far edge x, y of the wall's top (a level cap over the step at the top height, back to the road
+    edge for fill, out over the cut's step for a cut)."""
+    if pr.wall is None:
+        return []
+    step = res / 4
+    n = len(pr.pts)
+    edge, inner, outer = _wall_dists(rc, res)
+    g = _wall_ground(ground, n)
+    d = g - pr.h[None, :]
+    far = _wall_probe_dists(rc, res)[1]
+    nl = _left_normals(pr.pts)
+    gap, run = int(WALL_GAP_M / step), int(WALL_MIN_RUN_M / step)
+    out = []
+    for side in (0, 1):
+        nrm = nl if side == 0 else -nl
+        for sign in (1, -1):
+            m = (pr.wall[:, side] == sign) & np.isfinite(d[side]) & (sign * d[side] >= 0.75 * rc.wall_height)
+            m = _clean_runs(m, gap, run) & (pr.wall[:, side] == sign)
+            idx = np.flatnonzero(np.diff(np.concatenate([[0], m.astype(np.int8), [0]])))
+            for s, e in zip(idx[::2], idx[1::2]):
+                k = np.unique(np.concatenate([np.arange(s, e, WALL_OUT_STEP), [e - 1]]))
+                p, nn = pr.pts[k], nrm[k]
+                if sign < 0:
+                    face, back, top = p + nn * outer, p + nn * (inner - 1.0), pr.h[k] + 0.05
+                else:
+                    face, back, top = p + nn * edge, p + nn * far, g[side, k]
+                out.append((sign, np.column_stack([face, top, back])))
+    return out
 
 
 def cut_under(cur: np.ndarray, locked: np.ndarray, grid: RegionGrid, pad: int, cuts: list[tuple[Profile, float]],
@@ -1497,6 +1667,12 @@ def apply_class(cur: np.ndarray, locked: np.ndarray, roadside: np.ndarray, grid:
             kk = kp[k] * (1 - tk) + kp[k + 1] * tk
             dev = np.abs(ph - cur[jj, ii])
             blend = np.minimum(np.maximum(rc.blend, rc.slope * dev), rc.blend + rc.slope * rc.max_change)
+            if pr.wall is not None:
+                # A retaining wall on this side: the corridor ends in a one-cell step (wall_lines).
+                left = (ab[k, 0] * (sy - a[k, 1]) - ab[k, 1] * (sx - a[k, 0])) > 0
+                wl = pr.wall[s0 : s0 + CHUNK + 1]
+                on = np.where(left, (wl[k, 0] != 0) | (wl[k + 1, 0] != 0), (wl[k, 1] != 0) | (wl[k + 1, 1] != 0))
+                blend = np.where(on, res, blend)
             if dp is not None:
                 # Dipping under a deck: walls a cell wide (as an underpass's retaining walls), not
                 # embankment slopes, which would dig into the upper road's approach beyond a deck
@@ -1555,10 +1731,11 @@ def apply_roadside(fine: np.ndarray, roadside: np.ndarray, material: int, keep: 
 
 
 def write_root_roads(roads: list[Road], frame: RegionGrid, rx: int, ry: int, out_dir: Path, margin_m: float = 50.0,
-                     spans: dict | None = None, out_step_m: float = 4.0) -> int:
+                     spans: dict | None = None, out_step_m: float = 4.0, walls: dict | None = None) -> int:
     """Write the road file of root tile (rx, ry): every road whose bounding box overlaps the root
     tile grown by `margin_m` (whole lines; the game clips them per tile), and the bridge spans
-    (demtiles/bridges.py) of those roads. Coordinates are relative to the frame origin. Returns
+    (demtiles/bridges.py) and retaining walls (wall_lines, by road) of those roads. Coordinates are
+    relative to the frame origin. Returns
     the file size in bytes (0 = no roads, no file)."""
     size = frame.root_cells * frame.resolution
     x0 = frame.origin_x + rx * size - margin_m
@@ -1569,6 +1746,7 @@ def write_root_roads(roads: list[Road], frame: RegionGrid, rx: int, ry: int, out
     name_index: dict[str, int] = {}
     items = []
     bridges = []
+    wall_items = []
 
     def name_of(name: str) -> int:
         if not name:
@@ -1591,11 +1769,18 @@ def write_root_roads(roads: list[Road], frame: RegionGrid, rx: int, ry: int, out
         items.append({"id": idx, "c": r.cls, "n": n, "p": d.ravel().tolist()})
         for sp in (spans or {}).get(idx, []):
             bridges.append(_bridge_item(sp, frame, out_step_m, name_of))
+        for kind, v in (walls or {}).get(idx, []):
+            # Face x, z (dm), top (cm), cap's far edge x, z (dm), delta coded.
+            q = np.rint(np.column_stack([(v[:, 0] - frame.origin_x) * 10, (frame.origin_y - v[:, 1]) * 10, v[:, 2] * 100,
+                                         (v[:, 3] - frame.origin_x) * 10, (frame.origin_y - v[:, 4]) * 10])).astype(np.int64)
+            wall_items.append({"r": idx, "k": int(kind), "p": np.vstack([q[:1], np.diff(q, axis=0)]).ravel().tolist()})
     if not items:
         return 0
     out = {"names": names, "roads": items}
     if bridges:
         out["bridges"] = bridges
+    if wall_items:
+        out["walls"] = wall_items
     data = gzip.compress(json.dumps(out, separators=(",", ":"), ensure_ascii=False).encode(), 9, mtime=0)
     path = out_dir / ROADS_PATH.format(x=rx, y=ry)
     path.parent.mkdir(parents=True, exist_ok=True)

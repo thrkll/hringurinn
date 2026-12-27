@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demtiles.bareground import bare_ground, bareground_manifest, corridor_mask, load_bareground, world_shapes  # noqa: E402
 from demtiles.bridges import KINDS, abutment_ends, bridges_manifest, carve, deck_profiles, end_points, find_spans, load_bridges, lock_abutments, match_ends, seat_abutments, span_samples, spans_by_road, spread_ceilings, tunnel_stretches, underpasses  # noqa: E402
 from demtiles.config import load_region  # noqa: E402
+from demtiles.lidarground import LidarGround, lidar_manifest, load_lidar  # noqa: E402
 from demtiles.grid import build_grid  # noqa: E402
 from demtiles.landcover import fine_materials, load_landcover, material_pyramid  # noqa: E402
 from demtiles.pyramid import build_pyramid, downsample_mask  # noqa: E402
@@ -46,6 +47,11 @@ from demtiles.roads import (  # noqa: E402
     osm_streets,
     road_profile,
     roads_manifest,
+    building_index,
+    near_buildings,
+    set_walls,
+    wall_lines,
+    wall_probes,
     world_roads,
     write_root_roads,
 )
@@ -123,7 +129,7 @@ def main() -> None:
         print(f"  frame: origin ({frame.origin_x}, {frame.origin_y}), {frame.root_tiles_x}x{frame.root_tiles_y} root tiles of {size / 1000:g} km; "
               f"building {len(roots)} root tiles x {rx0}..{rx1}, y {ry0}..{ry1} ({(bounds[2] - bounds[0]) / 1000:g} x {(bounds[3] - bounds[1]) / 1000:g} km)")
         land: dict[tuple[int, int], bool] = {}
-        bare_cfg = shapes = None
+        bare_cfg = shapes = lidar = None
         if cfg.bareground:
             # Buildings and trees are taken out of the surface model (demtiles/bareground.py).
             tb = time.time()
@@ -131,6 +137,12 @@ def main() -> None:
             m = (pad + 8) * frame.resolution
             shapes = world_shapes(bare_cfg, frame.crs, (bounds[0] - m, bounds[1] - m, bounds[2] + m, bounds[3] + m), cache)
             print(f"  bare ground: {len(shapes.buildings)} building footprints, {len(shapes.woods)} woods, {time.time() - tb:.1f} s")
+            lidar_cfg = load_lidar(Path(__file__).resolve().parent / cfg.bareground)
+            if lidar_cfg:
+                # Surveyed ground where licensed replaces the bare ground (demtiles/lidarground.py).
+                tb = time.time()
+                lidar = LidarGround(lidar_cfg, frame.crs, bounds, cache)
+                print(f"  lidar ground: {time.time() - tb:.1f} s")
         for rx, ry in roots:
             rg = frame.root_grid(rx, ry)
             raw = read_padded_grid(ds, rg, cache, src_crs, pad)
@@ -164,6 +176,11 @@ def main() -> None:
             if st["footprint"] or st["woods"]:
                 print(f"  root {rx},{ry}: bare ground: {st['footprint']} footprint, {st['filter']} filtered and {st['woods']} woods samples; "
                       f"{int((d > 0.05).sum())} lowered, by {float(d[d > 0.05].mean()) if (d > 0.05).any() else 0:.2f} m on average, at most {float(d.max()):.1f} m")
+            if lidar:
+                bare, ls = lidar.apply(bare, rg, pad)
+                if ls["covered"]:
+                    print(f"  root {rx},{ry}: lidar ground: {ls['covered']} samples covered ({ls['full']} fully, {ls['flat']} in flat triangles), "
+                          f"mean change {ls['mean_change']:+.2f} m")
             work.save(rx, ry, "base", bare)
             work.save(rx, ry, "cur", bare.astype(np.float64))
         print(f"  bare ground: {lowered} samples lowered, {time.time() - tb:.1f} s")
@@ -207,6 +224,7 @@ def main() -> None:
     bridges_cfg = None
     roads: list = []
     spans: list = []
+    walls_by_road: dict = {}  # road index -> retaining walls (roads.wall_lines)
     if cfg.roads:
         roads_cfg = load_roads(Path(__file__).resolve().parent / cfg.roads)
         roads = world_roads(roads_cfg, frame.crs, bounds, cache)
@@ -268,6 +286,9 @@ def main() -> None:
         if abut:
             print(f"  bridges: ground held beyond {len(abut)} abutments at {held} samples")
         dips: list = []  # (profile, flat half width) of roads dipping under decks
+        walled: list = []  # (road index, class, profile) of roads with retaining walls
+        # Walls only near buildings (roads_cfg.walls_urban_only; no footprints = no walls).
+        towns = building_index(shapes.buildings if shapes else []) if roads_cfg.walls_urban_only else None
         if cfg.flatten_roads:
             res = frame.resolution
             for ci, rc in enumerate(roads_cfg.classes):
@@ -287,6 +308,14 @@ def main() -> None:
                                                  bridges_cfg.underpass_grade if bridges_cfg else 0.08))
                     if profiles[-1].dip is not None:
                         dips.append((profiles[-1], rc.width / 2 + rc.shoulder + rc.cover * frame.resolution))
+                if rc.wall_height > 0 and rc.flatten:
+                    # Retaining walls where the ground beside the corridor is far above or below it.
+                    probes = [wall_probes(rc, pr, res) for pr in profiles]
+                    gh = np.split(sample_cur(np.concatenate(probes)), np.cumsum([len(q) for q in probes])[:-1])
+                    for (i, _), pr, g in zip(members, profiles, gh):
+                        set_walls(rc, pr, res, g, near_buildings(towns, pr.pts, roads_cfg.walls_building_m) if roads_cfg.walls_urban_only else None)
+                        if pr.wall is not None:
+                            walled.append((i, rc, pr))
                 touched = 0
                 for rx, ry in roots:
                     rg = frame.root_grid(rx, ry)
@@ -395,6 +424,21 @@ def main() -> None:
             changed += int((d > 0.05).sum())
             total += float(d[d > 0.05].sum())
         print(f"  road corridors: {changed} samples changed, mean |dh| {total / max(changed, 1):.2f} m")
+        if walled:
+            # Walls that still hold their step after every corridor (another road may fill it).
+            probes = [wall_probes(rc, pr, frame.resolution) for _, rc, pr in walled]
+            gh = np.split(sample_cur(np.concatenate(probes)), np.cumsum([len(q) for q in probes])[:-1])
+            heights, length = [], 0.0
+            for (i, rc, pr), g in zip(walled, gh):
+                for kind, v in wall_lines(rc, pr, frame.resolution, g):
+                    walls_by_road.setdefault(i, []).append((kind, v))
+                    seg = np.hypot(*np.diff(v[:, :2], axis=0).T)
+                    length += float(seg.sum())
+                    heights.append(np.abs(sample_cur(v[:, :2]) - v[:, 2]))
+            hs = np.concatenate(heights) if heights else np.zeros(1)
+            n_walls = sum(len(w) for w in walls_by_road.values())
+            print(f"  retaining walls: {n_walls} on {len(walls_by_road)} roads, {length / 1000:.2f} km; height at the face "
+                  f"median {np.nanmedian(hs):.1f} m, p90 {np.nanpercentile(hs, 90):.1f} m, max {np.nanmax(hs):.1f} m")
 
     # ---- 3. One encoding for the whole world ------------------------------------------------------
     water_cfg = load_water(Path(__file__).resolve().parent / cfg.water) if cfg.water and cfg.landcover else None
@@ -457,7 +501,7 @@ def main() -> None:
             print(f"  root {rx},{ry}: open sea, no tiles")
             continue
         has_roads = write_root_roads(roads, frame, rx, ry, out_dir, spans=by_road if spans else None,
-                                     out_step_m=bridges_cfg.out_step_m if bridges_cfg else 4.0) if roads else 0
+                                     out_step_m=bridges_cfg.out_step_m if bridges_cfg else 4.0, walls=walls_by_road) if roads else 0
         write_root_manifest(out_dir, rx, ry, tiles)
         top = tiles[str(frame.levels - 1)][0]
         filled_frac = top[4]
@@ -489,7 +533,7 @@ def main() -> None:
         roads_info["bridges"] = bridges_manifest(bridges_cfg, len(spans))
     manifest = write_manifest(cfg, frame, bounds, (scale, offset), (elev_lo, elev_hi), root_entries, spawn, out_dir, landcover, roads_info,
                               water_manifest(water_cfg, water_date) if water_cfg else None,
-                              bareground_manifest(bare_cfg) if bare_cfg else None)
+                              (bareground_manifest(bare_cfg) | ({"lidar": lidar_manifest(lidar.cfg, lidar)} if lidar else {})) if bare_cfg else None)
     verify_tiles(out_dir, manifest)
     if not args.keep_work:
         shutil.rmtree(work.folder, ignore_errors=True)
