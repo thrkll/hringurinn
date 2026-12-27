@@ -221,7 +221,9 @@ Everything recommended here is pipeline work: the game keeps its budgets.
    4. the confidence layer.
 
    Target: under 5% of points more than 3 m too high, and under 5% more than 1 m too low, outside
-   forests.
+   forests. The second is measured only where the 2012 model itself is not already more than 1 m
+   low: there the ground has changed since (fill, new streets), which no filter can undo; survey
+   data (lidar, municipal DTMs) fixes those areas instead.
 
    *Status (2026-12-27):* the harness (`pipeline/check_ground.py`, lidar only so far) and part 2
    (`pipeline/demtiles/bareground.py`) are built and on in `sw`. Over 3 m too high: 6.9% → 2.3%

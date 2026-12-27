@@ -17,7 +17,7 @@
   "street_opening_cells": 5,
   "lidar": {
     "$comment": "Lidar ground (demtiles/lidarground.py): where licensed, surveyed contour lines replace the bare ground before roads are fitted. Reykjavík's 2023 lidar contours (0.5 m interval), with the city's permission. Contours resampled every step_m and triangulated; a sample is covered inside a triangle whose longest edge is at most max_edge_m and within max_distance_m of a contour point; the lidar weight rises from 0 to 1 over feather_m inside the coverage. holdout_every > 0 leaves out contours whose level index round(Z / interval_m) is a multiple of it (for scoring with check_ground.py; never in shipped tiles).",
-    "enabled": false,
+    "enabled": true,
     "dataset": "Reykjavík contour lines from the 2023 lidar survey (Reykjavíkurborg, Landupplýsingar LUKR; lidar by Loftmyndir ehf)",
     "attribution": "Hæðarlínur 2023 (lidar) © Reykjavíkurborg, Landupplýsingar LUKR",
     "license": "Used with permission",

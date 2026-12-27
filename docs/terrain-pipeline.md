@@ -307,8 +307,8 @@ regions have several root tiles, which the game handles as a quadtree forest.
      buildings their ground is at most an opening over 50 m (`street_opening_cells`): between
      houses the 10 m model rarely sees the street.
 
-   **Lidar ground** (`lidar` in `bareground.json`, `demtiles/lidarground.py`; `enabled` is false
-   by default). Where a licence allows, surveyed contour lines then replace the bare ground, still
+   **Lidar ground** (`lidar` in `bareground.json`, `demtiles/lidarground.py`; `enabled`, on in `sw`).
+   Where a licence allows, surveyed contour lines then replace the bare ground, still
    before roads are fitted: Reykjavík's 2023 lidar contours (LUKR, 0.5 m interval, `interval_m`),
    used with the city's permission. They are fetched once (cached in `data/cache/`), resampled
    every `step_m` and triangulated once for the whole region, so overlapping root windows get the
