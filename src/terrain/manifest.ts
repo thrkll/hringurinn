@@ -126,6 +126,8 @@ export interface TerrainManifest {
     path: string;
     /** Root tiles that have a file: [x, y, count]. */
     roots: [number, number, number][];
+    /** Aerial photos that gave roof colours (pipeline/demtiles/imagery.py), if any. */
+    imagery?: { dataset: string; attribution: string; license: string; licenseUrl: string; url: string }[];
     count: number;
   } | null;
   /** Named places and landmarks (pipeline/build_places.py). */

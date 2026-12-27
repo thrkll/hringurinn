@@ -30,6 +30,8 @@
   "$claddings": "Wall cladding the game can draw; building:material values mapped onto them. Untagged buildings get one by kind (src/config.ts buildings.cladding).",
   "claddings": ["metal", "plaster", "concrete", "wood", "brick", "glass"],
   "materials": { "metal": "metal", "steel": "metal", "plaster": "plaster", "stone": "plaster", "concrete": "concrete", "wood": "wood", "timber_framing": "wood", "brick": "brick", "glass": "glass", "turf": "wood" },
+  "$roof_imagery": "Roof colours for untagged roofs from aerial imagery (sources, palette and rules in that file).",
+  "roof_imagery": "imagery/roofs.json",
   "roof_material_colours": { "grass": "5F6B3A", "turf": "5F6B3A", "roof_tiles": "8E4A36", "tar_paper": "3A3B3D", "concrete": "8A8A86" },
   "$shops": "Shop fronts on the ground floor: buildings holding a shop=* point or one of these amenities (or within near_m of one).",
   "shops": { "amenity": ["restaurant", "cafe", "bar", "pub", "fast_food", "bank", "pharmacy", "ice_cream", "post_office", "nightclub"], "near_m": 6, "all_walls": 3, "min_wall_m": 4, "skip_kinds": ["greenhouse", "church", "cabin"] }

@@ -427,7 +427,10 @@ stores the car's projected position and heading every 5 s when it is dry and int
   preprocessed by `pipeline/build_buildings.py` into one file per root tile,
   `buildings/{x}_{y}.json` (format 3: decimetre rings in grid coordinates, kind, height, gable
   height, flags, tagged wall and roof colours; 200 kB for Hengill), listed in the manifest. The
-  pipeline also reads `roof:shape`, `building:material`, `building:colour` and `roof:colour`, and
+  pipeline also reads `roof:shape`, `building:material`, `building:colour` and `roof:colour`;
+  untagged roofs get a colour family sampled offline from an orthophoto (`roof_imagery`,
+  `pipeline/imagery/roofs.json`, `pipeline/demtiles/imagery.py`: Reykjavík's 2025 photo first,
+  more towns as their photos come; flags bit 5, credited in the HUD). It also
   marks shop fronts: a building that holds an OSM shop or café point (or is within 6 m of one)
   gets one on the wall nearest the point, which becomes the ring's first wall (three or more
   points: every wall). A footprint reaching over 1 m into a drawn road's driven width, or over

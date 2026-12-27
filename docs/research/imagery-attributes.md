@@ -91,3 +91,14 @@ LUKR publishes a 2025 orthophoto of the whole city as an ArcGIS MapServer
 EPSG:3057, dynamic `export`, extent x 353 210–384 000, y 396 000–427 000). With the city's
 permission it fills the gap until Náttúrufræðistofnun's capital-area capture arrives; the other
 towns' imagery comes from Loftmyndir ehf (permission granted; delivery format still to agree).
+
+## Status (2026-12-27): roof colours in the pipeline
+
+`pipeline/demtiles/imagery.py` with `pipeline/imagery/roofs.json`, used by `build_buildings.py`.
+The palette match above (nearest colour within ΔE 25) left most of Reykjavík's bright, orange-red
+roofs unmatched on the city's photo, so each pixel now votes for a colour family (greys by
+lightness, colours by hue band) and the roof takes the family at least 45% of its pixels share
+(70% for green, against trees). Vesturbær test (2 401 footprints): 84% coloured at 1 m (87% at
+0.5 m, for four times the download), mostly white and light grey, then red, light blue, teal.
+The city's service returns PNG only (Paeth-filtered); it is decoded with NumPy, no imaging
+library. 1 m keeps all of Reykjavík to about 140 tiles (1.2 GB, cached).

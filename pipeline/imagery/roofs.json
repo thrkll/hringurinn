@@ -1,0 +1,91 @@
+{
+ "$comment": "Aerial imagery for offline attributes (pipeline/demtiles/imagery.py): roof colours for building footprints, used by build_buildings.py where OSM has no roof:colour. Sources are tried in order; the first whose photo covers a footprint gives its colour. The game never loads imagery. roofs: footprints shrunk by shrink_m and their darkest quarter (shadows) dropped; each pixel goes to a colour family (greys by CIE Lab lightness grey_l below chroma grey_chroma, else by hue band: [start angle, dark family, lightness split, light family]); the family that at least min_share of the pixels share (green_share for green: trees over roofs) wins, drawn in its stylised palette colour (hex sRGB). To add a town: put its orthophoto service first (any town's own photo, Loftmyndir ehf, or Náttúrufræðistofnun's national photo as tiles become available).",
+ "user_agent": "hringurinn-pipeline (offline roof colours)",
+ "pause_s": 0.3,
+ "sources": [
+  {
+   "name": "reykjavik-2025",
+   "kind": "arcgis_export",
+   "url": "https://lukrgatt.reykjavik.is/server/rest/services/Loftmynd_2025/Lotmynd_2025/MapServer",
+   "crs": "EPSG:3057",
+   "extent": [
+    353209,
+    396000,
+    384000,
+    427000
+   ],
+   "res_m": 1.0,
+   "tile_px": 2048,
+   "margin_m": 40,
+   "dataset": "Loftmynd 2025 (Reykjavíkurborg orthophoto)",
+   "attribution": "Loftmynd 2025 © Reykjavíkurborg, Landupplýsingar LUKR",
+   "license": "Used with permission",
+   "license_url": "https://reykjavik.is/upplysingar-um-gagnauttekt-lukr",
+   "source_url": "https://lukrgatt.reykjavik.is/server/rest/services/Loftmynd_2025"
+  }
+ ],
+ "roofs": {
+  "shrink_m": 1.0,
+  "min_pixels": 12,
+  "grey_chroma": 14,
+  "grey_l": [
+   28,
+   50,
+   74
+  ],
+  "hues": [
+   [
+    0,
+    "dark red",
+    42,
+    "red"
+   ],
+   [
+    58,
+    "brown",
+    50,
+    "ochre"
+   ],
+   [
+    95,
+    "green",
+    101,
+    "green"
+   ],
+   [
+    165,
+    "teal",
+    101,
+    "teal"
+   ],
+   [
+    215,
+    "blue",
+    55,
+    "light blue"
+   ],
+   [
+    300,
+    "dark red",
+    42,
+    "red"
+   ]
+  ],
+  "min_share": 0.45,
+  "green_share": 0.7,
+  "palette": {
+   "black": "28282C",
+   "dark grey": "55585C",
+   "light grey": "969898",
+   "white": "D7D7D2",
+   "dark red": "6E2A26",
+   "red": "A8463A",
+   "brown": "6E5541",
+   "ochre": "AA8C50",
+   "green": "4E7350",
+   "teal": "3F7A7E",
+   "blue": "3D5A82",
+   "light blue": "8CA5B9"
+  }
+ }
+}

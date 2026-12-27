@@ -12,8 +12,10 @@ point, counter-clockwise seen from above. roof_dm > 0 means a gable roof of that
 four-cornered footprint (its ridge along the longer sides' direction), 0 a flat roof. Heights are
 from the top of the ground under the footprint. flags: bit 0 a shop front on the first wall
 (x0, z0 → x1, z1; the ring starts there), bit 1 shop fronts on every wall, bits 2–4 the wall
-cladding from building:material (1-based index into "claddings", 0 = not tagged). wall and roof
-are the tagged building:colour and roof:colour as 0xRRGGBB, or -1.
+cladding from building:material (1-based index into "claddings", 0 = not tagged), bit 5 the roof
+colour comes from aerial imagery. wall and roof are the tagged building:colour and roof:colour as
+0xRRGGBB, or -1; where OSM has no roof colour, `roof_imagery` (pipeline/imagery/roofs.json,
+demtiles/imagery.py) may give one from an orthophoto.
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ from scipy.spatial import cKDTree
 from pyproj import CRS, Transformer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from demtiles.imagery import load_roof_config, roof_colours  # noqa: E402
 from demtiles import osmpbf  # noqa: E402
 from demtiles.roads import overpass_tiled  # noqa: E402
 
@@ -354,6 +357,20 @@ def main() -> None:
 
     shop_buildings = mark_shops(out, shops, cfg) if shops else 0
 
+    # Roof colours from aerial imagery where OSM has none (flags bit 5 marks them).
+    imagery_used, imagery = [], None
+    if cfg.get("roof_imagery"):
+        imagery = load_roof_config(Path(__file__).resolve().parent / cfg["roof_imagery"])
+        todo = [i for i, b in enumerate(out) if b[5] < 0]
+        ringsxy = [np.column_stack([ox + np.asarray(out[i][6::2]) / 10, oy - np.asarray(out[i][7::2]) / 10]) for i in todo]
+        cols, imagery_used, st = roof_colours(imagery, Path(args.cache), crs, ringsxy)
+        for i, c in zip(todo, cols):
+            if c >= 0:
+                out[i][5] = int(c)
+                out[i][3] |= 32
+        print(f"  roof colours from imagery: {st['confident']} of {len(todo)} untagged roofs ({st['sampled']} sampled, "
+              f"{st['tiles']} tiles, {st['fetched']} fetched): {', '.join(f'{k} {v}' for k, v in sorted(st['palette'].items(), key=lambda kv: -kv[1]))}")
+
     # One file per root tile (by the building's first point, so a building stays in the file of
     # the game's 512 m cell it belongs to), loaded by the game as the car comes near.
     t = manifest["tiling"]
@@ -397,6 +414,10 @@ def main() -> None:
         "roots": roots,
         "count": len(out),
     }
+    if imagery_used:
+        manifest["buildings"]["imagery"] = [{"dataset": s.dataset, "attribution": s.attribution, "license": s.license,
+                                             "licenseUrl": s.license_url, "url": s.source_url}
+                                            for s in imagery.sources if s.name in imagery_used]
     manifest_path.write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
     print(f"  {len(out)} buildings ({', '.join(f'{k} {c}' for k, c in zip(cfg['kinds'], counts))}), "
           f"{skipped} skipped, {on_roads} over a road left out, {sum(1 for b in out if b[2] > 0)} gable roofs, {shop_buildings} with shops ({len(shops)} shop points), "
