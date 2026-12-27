@@ -73,6 +73,7 @@ npm run smoke                               # with the dev server running: real-
 npm run perf                                # with the dev server running: performance figures
 npm run build                               # static site in dist/
 .venv/Scripts/python pipeline/build_terrain.py pipeline/regions/<region>.json   # regenerate terrain
+.venv/Scripts/python pipeline/check_ground.py pipeline/regions/sw.json        # ground vs Reykjavík lidar
 ```
 
 - Test changes in a real browser (`npm run smoke` or `npm run dev`), not just with a successful

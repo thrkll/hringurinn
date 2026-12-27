@@ -645,6 +645,8 @@ export class Menu {
       const ft = m.features;
       if (ft) parent.append(this.creditRow(tr('Street lamps', 'Ljósastaurar'), `${ft.attribution} (${ft.downloaded})`, ft.url, ft.license, ft.licenseUrl));
       for (const src of m.water?.sources ?? []) parent.append(this.creditRow(tr('Rivers and waterfalls', 'Ár og fossar'), `${src.attribution} (${src.downloaded})`, src.url, src.license, src.licenseUrl));
+      const bg = m.bareGround;
+      if (bg) parent.append(this.creditRow(tr('Ground under buildings and woods', 'Land undir byggingum og skógi'), `${bg.attribution} (${bg.downloaded})`, bg.url, bg.license, bg.licenseUrl));
     }
     const list = (title: string, items: Credit[]) => {
       if (!items.length) return;

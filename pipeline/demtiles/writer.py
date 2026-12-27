@@ -186,6 +186,7 @@ def write_manifest(
     landcover: LandcoverConfig | None = None,
     roads: dict | None = None,
     water: dict | None = None,
+    bare_ground: dict | None = None,
 ) -> dict:
     """The world index: grid, encoding, attributions and the list of root tiles (see the docs)."""
     from pyproj import Transformer
@@ -260,6 +261,7 @@ def write_manifest(
         },
         "roads": roads,
         "water": water if landcover else None,
+        "bareGround": bare_ground,
         "spawn": spawn,
         "rootColumns": ["x", "y", "minHeight", "maxHeight", "filledFraction", "roads"],
         "roots": roots,

@@ -92,6 +92,16 @@ export interface TerrainManifest {
     };
   } | null;
   /** Building footprints (pipeline/build_buildings.py): one JSON file per root tile in `roots`. */
+  /** OpenStreetMap shapes the ground was shaped with: buildings and woods taken out of the
+   * elevation model (pipeline/demtiles/bareground.py). */
+  bareGround?: {
+    dataset: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    url: string;
+    downloaded: string;
+  } | null;
   buildings?: {
     dataset: string;
     attribution: string;

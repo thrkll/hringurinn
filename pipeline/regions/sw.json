@@ -32,6 +32,7 @@
   "roads": "roads/vegagerdin.json",
   "bridges": "bridges/vegagerdin.json",
   "water": "water/water.json",
+  "bareground": "bareground/bareground.json",
   "streets": "roads/osm-streets.json",
   "nodata": {
     "max_search_px": 4,

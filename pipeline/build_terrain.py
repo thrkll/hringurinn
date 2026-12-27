@@ -24,6 +24,7 @@ from pyproj import CRS, Transformer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from demtiles.bareground import bare_ground, bareground_manifest, corridor_mask, load_bareground, world_shapes  # noqa: E402
 from demtiles.bridges import KINDS, abutment_ends, bridges_manifest, carve, deck_profiles, end_points, find_spans, load_bridges, lock_abutments, match_ends, seat_abutments, span_samples, spans_by_road, spread_ceilings, tunnel_stretches, underpasses  # noqa: E402
 from demtiles.config import load_region  # noqa: E402
 from demtiles.grid import build_grid  # noqa: E402
@@ -122,6 +123,14 @@ def main() -> None:
         print(f"  frame: origin ({frame.origin_x}, {frame.origin_y}), {frame.root_tiles_x}x{frame.root_tiles_y} root tiles of {size / 1000:g} km; "
               f"building {len(roots)} root tiles x {rx0}..{rx1}, y {ry0}..{ry1} ({(bounds[2] - bounds[0]) / 1000:g} x {(bounds[3] - bounds[1]) / 1000:g} km)")
         land: dict[tuple[int, int], bool] = {}
+        bare_cfg = shapes = None
+        if cfg.bareground:
+            # Buildings and trees are taken out of the surface model (demtiles/bareground.py).
+            tb = time.time()
+            bare_cfg = load_bareground(Path(__file__).resolve().parent / cfg.bareground)
+            m = (pad + 8) * frame.resolution
+            shapes = world_shapes(bare_cfg, frame.crs, (bounds[0] - m, bounds[1] - m, bounds[2] + m, bounds[3] + m), cache)
+            print(f"  bare ground: {len(shapes.buildings)} building footprints, {len(shapes.woods)} woods, {time.time() - tb:.1f} s")
         for rx, ry in roots:
             rg = frame.root_grid(rx, ry)
             raw = read_padded_grid(ds, rg, cache, src_crs, pad)
@@ -136,6 +145,26 @@ def main() -> None:
         env.__exit__(None, None, None)
     if not any(land.values()):
         raise RuntimeError("The world contains no elevation data. Check the root tiles and source.")
+
+    def apply_bare_ground(lines: list[tuple[np.ndarray, float]]) -> None:
+        """demtiles.bareground over every root window, road corridors (`lines`) protected."""
+        tb = time.time()
+        lowered = 0
+        for rx, ry in roots:
+            if not land[rx, ry]:
+                continue
+            rg = frame.root_grid(rx, ry)
+            base, missing = work.load(rx, ry, "base"), work.load(rx, ry, "missing")
+            protect = corridor_mask(lines, rg, pad, base.shape, bare_cfg.road_margin_m) if lines else None
+            bare, st = bare_ground(base, missing, rg, pad, bare_cfg, shapes, protect)
+            d = (base - bare)[pad:-pad, pad:-pad]
+            lowered += int((d > 0.05).sum())
+            if st["footprint"] or st["woods"]:
+                print(f"  root {rx},{ry}: bare ground: {st['footprint']} footprint, {st['filter']} filtered and {st['woods']} woods samples; "
+                      f"{int((d > 0.05).sum())} lowered, by {float(d[d > 0.05].mean()) if (d > 0.05).any() else 0:.2f} m on average, at most {float(d.max()):.1f} m")
+            work.save(rx, ry, "base", bare)
+            work.save(rx, ry, "cur", bare.astype(np.float64))
+        print(f"  bare ground: {lowered} samples lowered, {time.time() - tb:.1f} s")
 
     def root_of(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         rx = np.clip(np.floor((x - frame.origin_x) / size).astype(int), rx0, rx1)
@@ -167,6 +196,9 @@ def main() -> None:
             h[sel] = bilinear(work.load(*key, "cur", True), frame.root_grid(*key), pad, pts[sel, 0], pts[sel, 1])
         return h
 
+    if bare_cfg and not cfg.roads:
+        apply_bare_ground([])
+
     # ---- 2. Roads: world-level lines and profiles, corridors applied per root tile --------------
     roads_cfg = None
     streets_cfg = None
@@ -187,6 +219,10 @@ def main() -> None:
         for r in roads:
             lengths[r.cls] += float(np.hypot(*np.diff(r.xy, axis=0).T).sum())
         print("  roads: " + ", ".join(f"{c.name} {lengths[i] / 1000:.1f} km" for i, c in enumerate(roads_cfg.classes) if lengths[i] > 0))
+        if bare_cfg:
+            # Before the bridge decks take their heights from the ground (see apply_bare_ground).
+            apply_bare_ground([(r.xy, roads_cfg.classes[r.cls].width / 2) for r in roads
+                               if roads_cfg.classes[r.cls].name not in bare_cfg.unprotected_classes])
         if cfg.bridges:
             # Bridge spans: deck profiles from the DEM, then the ground under the decks is lowered
             # before any corridor is applied (see demtiles/bridges.py).
@@ -449,7 +485,8 @@ def main() -> None:
     if roads_info and bridges_cfg and spans:
         roads_info["bridges"] = bridges_manifest(bridges_cfg, len(spans))
     manifest = write_manifest(cfg, frame, bounds, (scale, offset), (elev_lo, elev_hi), root_entries, spawn, out_dir, landcover, roads_info,
-                              water_manifest(water_cfg, water_date) if water_cfg else None)
+                              water_manifest(water_cfg, water_date) if water_cfg else None,
+                              bareground_manifest(bare_cfg) if bare_cfg else None)
     verify_tiles(out_dir, manifest)
     if not args.keep_work:
         shutil.rmtree(work.folder, ignore_errors=True)

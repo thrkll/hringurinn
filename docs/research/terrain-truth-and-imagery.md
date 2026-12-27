@@ -222,6 +222,11 @@ Everything recommended here is pipeline work: the game keeps its budgets.
 
    Target: under 5% of points more than 3 m too high, and under 5% more than 1 m too low, outside
    forests.
+
+   *Status (2026-12-27):* the harness (`pipeline/check_ground.py`, lidar only so far) and part 2
+   (`pipeline/demtiles/bareground.py`) are built and on in `sw`. Over 3 m too high: 6.9% → 2.3%
+   (near buildings 20.4% → 4.9%). Over 1 m too low: 5.1% → 7.7% (open ground 9.2%), so the second
+   target is not met yet. Parts 1, 3 and 4 are still to come.
 4. **Road-first profiles and retaining walls (M–L).** Grade-limited designed profiles, pinned at
    structures and junctions. Walls where slopes cannot fit. This is also what removes the
    Skeljabrekka jump, and what lets the bridge code drop many of its special cases.

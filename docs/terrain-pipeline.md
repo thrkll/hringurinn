@@ -32,6 +32,36 @@ which requires crediting the author, naming the dataset and stating the licence,
 The manifest carries this text (`source.attribution`, `license`, `licenseUrl`) and the game
 displays it.
 
+**It is a surface model, not bare ground.** It was made from satellite stereo images (mostly
+2012); lidar went into it only on glaciers. In towns it holds roofs, smeared over 10–20 m around
+each building, and tree crowns, and it misses ground built since. Measured against Reykjavík's
+2023 lidar, half the ground near buildings was over 1 m too high. The bare-ground step (step 4)
+takes most of that out; see
+[research/terrain-truth-and-imagery.md](research/terrain-truth-and-imagery.md).
+
+### Measuring the ground: `check_ground.py`
+
+```bash
+.venv/Scripts/python pipeline/check_ground.py pipeline/regions/sw.json [--json stats.json]
+```
+
+It scores a built region's finest tiles (over the game's triangles) against Reykjavík's contour
+lines from its 2023 lidar survey (LUKR open data, `truth` in `pipeline/bareground/bareground.json`,
+fetched once and cached). It prints, per group (road corridors, near buildings, woodland, open),
+the median and 90th percentile of terrain − truth, the shares over 1 m and 3 m too high and over
+1 m too low, and the RMSE. The contours are used to measure only: LUKR's terms do not allow
+passing them, or data derived from them, to others, so they never go into the tiles. Run it after
+any change to the terrain steps.
+
+| sw, 3.07 M points | Over 3 m too high | Over 1 m too low | RMSE |
+| --- | --- | --- | --- |
+| Before bare ground: near buildings | 20.4% | 3.6% | 2.79 m |
+| Before bare ground: all | 6.9% | 5.1% | 1.76 m |
+| With bare ground: near buildings | 4.9% | 6.5% | 1.52 m |
+| With bare ground: all | 2.3% | 7.7% | 1.22 m |
+
+The share over 1 m too low rose slightly: the filter takes some real mounds and banks for objects.
+
 ### Remote reads (default)
 
 The region files point at `/vsicurl/https://ftp.lmi.is/gisdata/raster/IslandsDEMv1.0_10x10m_isn2016_zmasl.tif`.
@@ -208,6 +238,7 @@ collider agree on the Hengill tiles.
   "spawn_heading_deg": 40,                 // clockwise from north
   "landcover": "landcover/vistgerdir.json", // optional, relative to pipeline/
   "roads": "roads/vegagerdin.json",       // optional, relative to pipeline/
+  "bareground": "bareground/bareground.json", // optional: buildings and trees out of the DEM first
   "flatten_roads": true,                  // default: rebuild road corridors (step 4)
   "nodata": { "max_search_px": 4, "fallback_elevation_m": -20.0 },
   "output": "public/terrain/hengill"
@@ -240,7 +271,22 @@ regions have several root tiles, which the game handles as a quadtree forest.
    it a sloping shelf). Each tile records its filled fraction in the manifest.
 4. **Roads** (if configured). The lines are fetched for the region, classified by the rules,
    reprojected, joined where two sections of one class and name meet end to end, and simplified
-   (0.3 m). With bridges configured, the spans are found and their deck profiles taken from
+   (0.3 m). With `bareground` configured (`bareground/bareground.json`, `demtiles/bareground.py`),
+   buildings and trees are then taken out of the surface model, before anything is fitted to
+   it:
+   - OpenStreetMap building footprints are filled from the ground around them (normalised
+     Gaussian convolution, finest scale first);
+   - within 150 m of a building, a progressive morphological filter (Zhang et al. 2003) takes
+     out what is left, such as unmapped buildings, garden trees and the smear beside houses.
+     Its slope term is the terrain's own slope where that is steeper than 5%, so hillsides
+     near cabins are left alone, and nothing comes down more than 10 m below the
+     footprints-only fill;
+   - inside OSM woods, the ground is a morphological opening over 90 m, lowered by at most 8 m;
+   - ground is only lowered, and natural terrain away from buildings and woods is not touched;
+   - road corridors (half width + 5 m) are left to the footprint fill only, because to the
+     filter a bridge deck or an embankment looks like an object.
+
+   The manifest's `bareGround` credits OpenStreetMap for the shapes. With bridges configured, the spans are found and their deck profiles taken from
    the DEM (see 1c), and the **ground under each deck is lowered** first: every sample within
    the deck's half width + `side_margin_m` (4 m), inside the span, goes down to the line between
    the ground beside the deck on either side (the lowest of three samples 0, 4 and 8 m out),
