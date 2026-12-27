@@ -116,3 +116,33 @@ Sources: <https://lukrgatt.reykjavik.is/server/rest/services/OpinGognSamgongur>,
 <https://gis.lmi.is/geoserver/wfs?service=WFS&request=GetCapabilities>,
 <https://utgafa.natt.is/skyrslur/2026/NATT-26002.pdf>,
 <https://lists.openstreetmap.org/pipermail/talk-is/2010-November/000497.html>, <https://www.map.is/kopavogur/>.
+
+## Width calibration (measured 2026-12-27)
+
+Six districts (Miðborg, Miklabraut × Kringlumýrarbraut, Breiðholt, Grafarvogur, Árbær,
+Vesturbær), carriageway polygons rasterised at 1 m, widths across our centrelines away from
+junctions. Medians per class (10th–90th percentile in brackets, Breiðholt as example):
+
+| Class | Was | Measured median | Now |
+|---|---|---|---|
+| street | 6.0 | 6.5–8.0 (5.5–10) | 7.0 |
+| street_main | 8.0 | 7.0–8.5 | 7.5 |
+| oneway_2 | 8.5 | 7.0–9.0 | 7.5 |
+| roundabout / _2 | 6.5 / 9.0 | 7.2–10.5 / 10.0–10.8 | 8.5 / 10.5 |
+| ramp | 5.0 | 5.0–14 (widens into merges) | 5.5 |
+| street_service | 4.5 | 7.0–9.5 (often parking aisles) | 6.0 |
+| street_gravel | 4.5 | 3.0–5.5 | 5.0 |
+
+The spread inside each class is as large as the gaps between classes, so class defaults are
+only the fallback for towns without a carriageway survey. Every municipality has given
+permission; where its survey can be had, per-road widths from it replace the defaults (next
+step, needs a road file field `w`). OSM tags cannot fill the gap: `width` is on about 1% of
+streets nationally, `lanes` on 20% of residential streets.
+
+## Retaining walls in the data
+
+OSM maps 229 `barrier=retaining_wall` ways in all of Iceland, too few to rely on. LUKR's
+`OpinGognGrunngogn/Grunnmynd` lines (fences, ditches, garden paths, …) and `Samgongulinur`
+carry numeric `FLOKKUR` codes (2141, 2145, 2151–2154, 2161, 446, 448, 4472, 509, …) whose code
+list is not published with the service: ask LUKR which code is a retaining wall (stoðveggur).
+Until then the wall detector (`wall_height`) stays the source, everywhere.

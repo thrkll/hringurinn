@@ -83,3 +83,11 @@ weak cue, so use OSM woods polygons there, which the game already has. Run time 
   (Reykjavík city's own orthophoto: licence unknown). Until then this works for NE/SE towns only.
 - Ask NÍ to confirm the licence and the attribution wording for the orthophoto.
 - Tree layer: all detected trees (a few MB per region) or only trees outside OSM woods (smaller).
+
+## Reykjavík's own orthophoto (found 2026-12-27)
+
+LUKR publishes a 2025 orthophoto of the whole city as an ArcGIS MapServer
+(`https://lukrgatt.reykjavik.is/server/rest/services/Loftmynd_2025/Lotmynd_2025/MapServer`,
+EPSG:3057, dynamic `export`, extent x 353 210–384 000, y 396 000–427 000). With the city's
+permission it fills the gap until Náttúrufræðistofnun's capital-area capture arrives; the other
+towns' imagery comes from Loftmyndir ehf (permission granted; delivery format still to agree).
