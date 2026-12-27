@@ -13,7 +13,9 @@ classes with `flatten`, classes are processed in order (major roads first):
    with a robust Whittaker smoother: least squares with a penalty on the second difference,
    whose strength is set by the class's `wavelength` (bumps shorter than that are removed, like
    a road's vertical curves). The fit is iteratively reweighted, more strongly for DEM points
-   below the profile (ditches, gullies) than above it. Line ends are pinned to the grid.
+   below the profile (ditches, gullies) than above it, or the other way round for town streets
+   (`fit_below`, `fit_above`: roofs and trees). It is solved under the class's `max_grade`. Line
+   ends are pinned to the grid.
 2. Every sample within half the width + `shoulder` + `cover` × sample spacing takes the profile
    height, so every triangle the car can touch on the road is level across and smooth along it.
    Beyond, the corridor blends back into the DEM over `blend` metres, widened to `slope` × the
@@ -74,6 +76,14 @@ class RoadClass:
     """Profile smoothing: bumps shorter than about this (metres) are removed."""
     max_change: float = 8.0
     """Where the profile is further than this from the DEM (metres), it is not applied."""
+    fit_below: float = 1.0
+    fit_above: float = 2.5
+    """Robust fit: residual scales (metres) for surface samples below and above the profile.
+    The smaller one is discounted more: ditches (below) on open roads, roofs and trees (above)
+    in towns."""
+    max_grade: float = 0.0
+    """Design limit on the profile's grade (rise per metre; 0 = none). The fit is solved under it,
+    so a step or ramp in the surface model becomes a ramp no steeper than the class allows."""
     roadside: float = 0.0
     """Width (metres) of the gravel verge beyond the driven edge in the land cover (0 = none)."""
 
@@ -310,9 +320,11 @@ def _densify(xy: np.ndarray, step: float) -> tuple[np.ndarray, np.ndarray]:
     return np.stack([x, y], axis=1), t
 
 
-def _whittaker(d: np.ndarray, lam: float, w0: np.ndarray, below: float, above: float, iters: int = 5) -> np.ndarray:
+def _whittaker(d: np.ndarray, lam: float, w0: np.ndarray, below: float, above: float, iters: int = 5,
+               max_step: float = 0.0) -> np.ndarray:
     """Robust Whittaker smoother: minimises sum w (p - d)^2 + lam sum (second difference of p)^2,
-    reweighting residuals (Cauchy weights, scale `below` for d < p and `above` for d > p)."""
+    reweighting residuals (Cauchy weights, scale `below` for d < p and `above` for d > p). With
+    `max_step` > 0 the last fit is solved subject to |p[i+1] - p[i]| <= max_step (_limit_steps)."""
     n = len(d)
     if n < 5 or lam <= 0:
         return d.copy()
@@ -331,6 +343,37 @@ def _whittaker(d: np.ndarray, lam: float, w0: np.ndarray, below: float, above: f
         p = solveh_banded(ab, w * d)
         r = d - p
         w = w0 / (1.0 + (r / np.where(r < 0, below, above)) ** 2)
+    if max_step > 0 and np.abs(np.diff(p)).max() > max_step:
+        p = _limit_steps(d, w, lam, max_step, ab, main)
+    return p
+
+
+def _limit_steps(d: np.ndarray, w: np.ndarray, lam: float, g: float, ab: np.ndarray, main: np.ndarray,
+                 iters: int = 500, tol: float = 1e-3) -> np.ndarray:
+    """min sum w (p - d)^2 + lam sum (second difference)^2 subject to |first difference| <= g, by
+    ADMM (Boyd et al. 2011) with the constraint split off: every iteration is one banded solve."""
+    n = len(d)
+    rho = math.sqrt(lam) + 1.0
+    m1 = np.full(n, 2.0)
+    m1[[0, -1]] = 1.0
+    ab = ab.copy()
+    ab[2] = w + lam * main + rho * m1
+    ab[1, 1:] -= rho
+    z = np.clip(np.diff(d), -g, g)
+    u = np.zeros(n - 1)
+    p = d
+    for _ in range(iters):
+        v = z - u
+        rhs = w * d
+        rhs[:-1] -= rho * v
+        rhs[1:] += rho * v
+        p = solveh_banded(ab, rhs)
+        dp = np.diff(p)
+        z = np.clip(dp + u, -g, g)
+        r = dp - z
+        u += r
+        if np.abs(r).max() < tol:
+            break
     return p
 
 
@@ -1291,7 +1334,7 @@ def road_profile(rc: RoadClass, road: Road, res: float, sample, spans: list | No
             dem[on] = np.interp(t[on], sp.s, sp.h)
             w0[on] = 50.0
         lam = (rc.wavelength / (2 * math.pi * step)) ** 4
-        prof = _whittaker(dem, lam, w0, below=1.0, above=2.5)
+        prof = _whittaker(dem, lam, w0, below=rc.fit_below, above=rc.fit_above, max_step=rc.max_grade * step)
         keep = np.clip(1.0 - (np.abs(prof - dem) - rc.max_change) / 2.0, 0.0, 1.0)
         if ceilings:
             cap = np.full(len(t), np.inf)

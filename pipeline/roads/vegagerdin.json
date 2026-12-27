@@ -24,6 +24,7 @@
   "classes": [
     {
       "name": "motorway",
+      "max_grade": 0.06,
       "surface": "paved",
       "width": 15.0,
       "shoulder": 2.0,
@@ -33,6 +34,7 @@
     },
     {
       "name": "trunk_wide",
+      "max_grade": 0.07,
       "surface": "paved",
       "width": 12.0,
       "shoulder": 1.5,
@@ -42,6 +44,7 @@
     },
     {
       "name": "trunk",
+      "max_grade": 0.08,
       "surface": "paved",
       "width": 8.0,
       "shoulder": 1.0,
@@ -51,6 +54,7 @@
     },
     {
       "name": "paved",
+      "max_grade": 0.1,
       "surface": "paved",
       "width": 7.0,
       "shoulder": 1.0,
@@ -60,6 +64,7 @@
     },
     {
       "name": "paved_narrow",
+      "max_grade": 0.12,
       "surface": "paved",
       "width": 4.0,
       "shoulder": 0.5,
@@ -69,6 +74,7 @@
     },
     {
       "name": "gravel",
+      "max_grade": 0.12,
       "surface": "gravel",
       "width": 6.0,
       "shoulder": 0.5,
@@ -78,6 +84,7 @@
     },
     {
       "name": "gravel_narrow",
+      "max_grade": 0.14,
       "surface": "gravel",
       "width": 4.0,
       "shoulder": 0.5,
@@ -87,6 +94,7 @@
     },
     {
       "name": "track",
+      "max_grade": 0.2,
       "surface": "track",
       "width": 3.5,
       "shoulder": 0.3,
@@ -97,6 +105,7 @@
     },
     {
       "name": "track_rough",
+      "max_grade": 0.25,
       "surface": "track",
       "width": 3.0,
       "shoulder": 0.2,

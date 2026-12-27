@@ -16,7 +16,9 @@ root-tile window, before bridges and road corridors:
    are left alone. Footprints and these samples are then filled together, and nothing comes down
    more than `pmf_max_drop_m` below the footprints-only fill. Road corridors (half width +
    `road_margin_m`) are never filtered, nor taken for woods: to the filter a bridge deck or an
-   embankment looks like an object.
+   embankment looks like an object. Town streets (`unprotected_classes`) have no embankments:
+   they are filtered, and near buildings their ground is at most the opening over
+   `street_opening_cells`.
 3. Inside OpenStreetMap woods (`natural=wood`, `landuse=forest`) the ground is the opening over
    `woods_window` cells (lightly smoothed), lowered by at most `woods_max_drop_m`.
 
@@ -57,6 +59,10 @@ class BareGroundConfig:
     road_margin_m: float = 5.0
     unprotected_classes: list[str] = field(default_factory=list)
     """Road classes whose corridors are filtered like any ground (town streets: no embankments)."""
+    street_opening_cells: int = 0
+    """On those corridors within `urban_reach_m` of a building, the ground is at most the
+    morphological opening over this many cells (0 = off): between houses the 10 m surface model
+    rarely sees the street itself."""
     extract_date: str = ""
 
 
@@ -179,10 +185,11 @@ def corridor_mask(lines: list[tuple[np.ndarray, float]], rg, pad: int, shape: tu
 
 
 def bare_ground(z: np.ndarray, missing: np.ndarray, rg, pad: int, cfg: BareGroundConfig, shapes: Shapes,
-                protect: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
+                protect: np.ndarray | None = None, streets: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
     """Bare ground of one padded root window (see the module doc): the new heights and counts
     of samples taken out (core of the window only). `protect` (road corridors: bridge decks and
-    embankments look like objects to the filter) is left to footprints only."""
+    embankments look like objects to the filter) is left to footprints only; on `streets` (the
+    corridors of `unprotected_classes`) the ground is at most an opening (`street_opening_cells`)."""
     res = rg.resolution
     transform = Affine(res, 0, rg.origin_x - (pad + 0.5) * res, 0, -res, rg.origin_y + (pad + 0.5) * res)
     h, w = z.shape
@@ -210,6 +217,10 @@ def bare_ground(z: np.ndarray, missing: np.ndarray, rg, pad: int, cfg: BareGroun
             objects &= ~protect
         stats["footprint"], stats["filter"] = int(bad[pad:-pad, pad:-pad].sum()), int(objects[pad:-pad, pad:-pad].sum())
         out = np.maximum(_fill(out, bad | objects, valid, cfg.fill_sigmas), only - cfg.pmf_max_drop_m)
+        if streets is not None and cfg.street_opening_cells > 1:
+            k = cfg.street_opening_cells
+            on = streets & urban & valid
+            out = np.where(on, np.minimum(out, ndi.grey_opening(out, size=(k, k))), out)
     woods = _rasterize(shapes.woods, shapes.wood_boxes, window, z.shape, transform, False) & valid
     if protect is not None:
         woods &= ~protect

@@ -230,6 +230,12 @@ Everything recommended here is pipeline work: the game keeps its budgets.
 4. **Road-first profiles and retaining walls (M–L).** Grade-limited designed profiles, pinned at
    structures and junctions. Walls where slopes cannot fit. This is also what removes the
    Skeljabrekka jump, and what lets the bridge code drop many of its special cases.
+
+   *Status (2026-12-27):* profiles are solved under a per-class `max_grade`. Measured along the
+   centrelines against the lidar, national roads were already within about 0.3 m and 1% grade.
+   Town streets were 3–5 m high in dense blocks, so they are now filtered by the bare-ground
+   step, opened near buildings and fitted low: street 95th-percentile error 2.4 → 1.6 m, road
+   corridors' RMSE 1.12 → 0.97 m. Walls are still to come.
 5. **Reykjavík roads from city polygons and markings (L, licence-gated).** Real junction and
    merge shapes, and the existing ribbon renderer fed survey geometry.
 6. **Looks from imagery (M).** An offline pass over Panoramax (then Mapillary) for building colours,

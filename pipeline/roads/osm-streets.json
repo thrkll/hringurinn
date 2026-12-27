@@ -43,15 +43,15 @@
   "simplify_m": 0.3,
   "join_tolerance_m": 0.5,
   "classes": [
-    { "name": "oneway_1", "surface": "paved", "width": 5.0, "shoulder": 1.0, "blend": 15, "wavelength": 400, "roadside": 3.0 },
-    { "name": "oneway_2", "surface": "paved", "width": 8.5, "shoulder": 1.0, "blend": 15, "wavelength": 400, "roadside": 3.0 },
-    { "name": "oneway_3", "surface": "paved", "width": 12.0, "shoulder": 1.0, "blend": 15, "wavelength": 400, "roadside": 3.0 },
-    { "name": "roundabout", "surface": "paved", "width": 6.5, "shoulder": 1.0, "blend": 8, "wavelength": 60, "max_change": 2.5 },
-    { "name": "roundabout_2", "surface": "paved", "width": 9.0, "shoulder": 1.0, "blend": 8, "wavelength": 60, "max_change": 2.5 },
-    { "name": "ramp", "surface": "paved", "width": 5.0, "shoulder": 1.0, "blend": 8, "wavelength": 140, "max_change": 3.0 },
-    { "name": "street_main", "surface": "paved", "width": 8.0, "shoulder": 0.5, "blend": 9, "wavelength": 160, "max_change": 4.0 },
-    { "name": "street", "surface": "paved", "width": 6.0, "shoulder": 0.4, "blend": 8, "wavelength": 120, "max_change": 3.0 },
-    { "name": "street_service", "surface": "paved", "width": 4.5, "shoulder": 0.3, "blend": 6, "wavelength": 90, "max_change": 2.5 },
-    { "name": "street_gravel", "surface": "gravel", "width": 4.5, "shoulder": 0.3, "blend": 6, "wavelength": 100, "max_change": 2.5 }
+    { "name": "oneway_1", "surface": "paved", "width": 5.0, "shoulder": 1.0, "blend": 15, "wavelength": 400, "roadside": 3.0, "max_grade": 0.08 },
+    { "name": "oneway_2", "surface": "paved", "width": 8.5, "shoulder": 1.0, "blend": 15, "wavelength": 400, "roadside": 3.0, "max_grade": 0.08 },
+    { "name": "oneway_3", "surface": "paved", "width": 12.0, "shoulder": 1.0, "blend": 15, "wavelength": 400, "roadside": 3.0, "max_grade": 0.08 },
+    { "name": "roundabout", "surface": "paved", "width": 6.5, "shoulder": 1.0, "blend": 8, "wavelength": 60, "max_change": 2.5, "max_grade": 0.06 },
+    { "name": "roundabout_2", "surface": "paved", "width": 9.0, "shoulder": 1.0, "blend": 8, "wavelength": 60, "max_change": 2.5, "max_grade": 0.06 },
+    { "name": "ramp", "surface": "paved", "width": 5.0, "shoulder": 1.0, "blend": 8, "wavelength": 140, "max_change": 3.0, "max_grade": 0.08 },
+    { "name": "street_main", "surface": "paved", "width": 8.0, "shoulder": 0.5, "blend": 9, "wavelength": 160, "max_change": 4.0, "max_grade": 0.1, "fit_below": 2.5, "fit_above": 1.0 },
+    { "name": "street", "surface": "paved", "width": 6.0, "shoulder": 0.4, "blend": 8, "wavelength": 120, "max_change": 3.0, "max_grade": 0.14, "fit_below": 2.5, "fit_above": 1.0 },
+    { "name": "street_service", "surface": "paved", "width": 4.5, "shoulder": 0.3, "blend": 6, "wavelength": 90, "max_change": 2.5, "max_grade": 0.16, "fit_below": 2.5, "fit_above": 1.0 },
+    { "name": "street_gravel", "surface": "gravel", "width": 4.5, "shoulder": 0.3, "blend": 6, "wavelength": 100, "max_change": 2.5, "max_grade": 0.16, "fit_below": 2.5, "fit_above": 1.0 }
   ]
 }

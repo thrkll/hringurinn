@@ -146,8 +146,9 @@ def main() -> None:
     if not any(land.values()):
         raise RuntimeError("The world contains no elevation data. Check the root tiles and source.")
 
-    def apply_bare_ground(lines: list[tuple[np.ndarray, float]]) -> None:
-        """demtiles.bareground over every root window, road corridors (`lines`) protected."""
+    def apply_bare_ground(lines: list[tuple[np.ndarray, float]], streets: list[tuple[np.ndarray, float]] | None = None) -> None:
+        """demtiles.bareground over every root window, road corridors (`lines`) protected, town
+        street corridors (`streets`) opened."""
         tb = time.time()
         lowered = 0
         for rx, ry in roots:
@@ -156,7 +157,8 @@ def main() -> None:
             rg = frame.root_grid(rx, ry)
             base, missing = work.load(rx, ry, "base"), work.load(rx, ry, "missing")
             protect = corridor_mask(lines, rg, pad, base.shape, bare_cfg.road_margin_m) if lines else None
-            bare, st = bare_ground(base, missing, rg, pad, bare_cfg, shapes, protect)
+            street_mask = corridor_mask(streets, rg, pad, base.shape, 0.0) if streets and bare_cfg.street_opening_cells > 1 else None
+            bare, st = bare_ground(base, missing, rg, pad, bare_cfg, shapes, protect, street_mask)
             d = (base - bare)[pad:-pad, pad:-pad]
             lowered += int((d > 0.05).sum())
             if st["footprint"] or st["woods"]:
@@ -221,8 +223,9 @@ def main() -> None:
         print("  roads: " + ", ".join(f"{c.name} {lengths[i] / 1000:.1f} km" for i, c in enumerate(roads_cfg.classes) if lengths[i] > 0))
         if bare_cfg:
             # Before the bridge decks take their heights from the ground (see apply_bare_ground).
-            apply_bare_ground([(r.xy, roads_cfg.classes[r.cls].width / 2) for r in roads
-                               if roads_cfg.classes[r.cls].name not in bare_cfg.unprotected_classes])
+            unprotected = set(bare_cfg.unprotected_classes)
+            halves = [(r.xy, roads_cfg.classes[r.cls].width / 2, roads_cfg.classes[r.cls].name in unprotected) for r in roads]
+            apply_bare_ground([(xy, hw) for xy, hw, u in halves if not u], [(xy, hw) for xy, hw, u in halves if u])
         if cfg.bridges:
             # Bridge spans: deck profiles from the DEM, then the ground under the decks is lowered
             # before any corridor is applied (see demtiles/bridges.py).

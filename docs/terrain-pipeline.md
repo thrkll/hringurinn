@@ -59,6 +59,8 @@ any change to the terrain steps.
 | Before bare ground: all | 6.9% | 5.1% | 1.76 m |
 | With bare ground: near buildings | 4.9% | 6.5% | 1.52 m |
 | With bare ground: all | 2.3% | 7.7% | 1.22 m |
+| And town streets opened, fitted low: road corridors | 1.1% | 5.9% | 0.97 m |
+| And town streets opened, fitted low: all | 1.7% | 8.4% | 1.17 m |
 
 The share over 1 m too low rose slightly: the filter takes some real mounds and banks for objects.
 
@@ -124,7 +126,8 @@ needs no external assets or licences. Rerun it after changing the patterns.
 `pipeline/roads/vegagerdin.json` holds:
 - the service details and the attribution;
 - the road **classes**: surface, width and corridor settings (`shoulder`, `cover`, `blend`,
-  `slope`, `wavelength`, `max_change`, `roadside`; see step 4);
+  `slope`, `wavelength`, `max_change`, `max_grade`, `fit_below`, `fit_above`, `roadside`; see
+  step 4);
 - the verge material (`roadside`);
 - ordered **rules** that map attributes to a class. The attributes used (confirmed against Vegagerðin's road register and design rules):
 
@@ -284,7 +287,10 @@ regions have several root tiles, which the game handles as a quadtree forest.
    - inside OSM woods, the ground is a morphological opening over 90 m, lowered by at most 8 m;
    - ground is only lowered, and natural terrain away from buildings and woods is not touched;
    - road corridors (half width + 5 m) are left to the footprint fill only, because to the
-     filter a bridge deck or an embankment looks like an object.
+     filter a bridge deck or an embankment looks like an object; town streets
+     (`unprotected_classes`) have no embankments, so they are filtered like any ground, and near
+     buildings their ground is at most an opening over 50 m (`street_opening_cells`): between
+     houses the 10 m model rarely sees the street.
 
    The manifest's `bareGround` credits OpenStreetMap for the shapes. With bridges configured, the spans are found and their deck profiles taken from
    the DEM (see 1c), and the **ground under each deck is lowered** first: every sample within
@@ -318,7 +324,11 @@ regions have several root tiles, which the game handles as a quadtree forest.
      - The class's `wavelength` sets the strength: bumps shorter than about 500 m are removed on
        motorways, 300 m on paved roads and 70–100 m on tracks.
      - The fit is reweighted iteratively. DEM points below the profile (ditches, gullies) count
-       less than points above it.
+       less than points above it; for town streets the other way round (`fit_below`,
+       `fit_above`): there what sticks up is roofs and trees.
+     - It is solved under the class's `max_grade` (6% on motorways and roundabouts, 8% on trunk
+       roads, ramps and arterials, 10–16% on streets, 20–25% on tracks): a step in the DEM
+       becomes a ramp no steeper than the road could be (ADMM, one banded solve per iteration).
      - Line ends are pinned to the grid.
    - **Flat zone.** Every sample within half the width + `shoulder` + `cover` × sample spacing
      takes the profile height. With cover = 1, every 10 m grid triangle the car can touch is
