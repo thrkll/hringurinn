@@ -130,6 +130,24 @@ export interface TerrainManifest {
     imagery?: { dataset: string; attribution: string; license: string; licenseUrl: string; url: string }[];
     count: number;
   } | null;
+  /** Surveyed trees: crowns on aerial photos and OSM natural=tree (pipeline/build_trees.py). */
+  trees?: {
+    dataset: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    url: string;
+    imagery: { dataset: string; attribution: string; license: string; licenseUrl: string; url: string }[];
+    downloaded: string;
+    /** With {x} and {y}: the block (binary, see pipeline/build_trees.py). */
+    path: string;
+    /** Block and chunk size (m). */
+    block: number;
+    chunk: number;
+    /** x, y, trees. */
+    blocks: [number, number, number][];
+    count: number;
+  } | null;
   /** Named places and landmarks (pipeline/build_places.py). */
   /** Point features for street furniture (pipeline/build_features.py), one file per root tile. */
   features?: {

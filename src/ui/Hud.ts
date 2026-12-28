@@ -74,15 +74,17 @@ export class Hud {
     if (rd) $('attribution').append(` · ${roadsWhat}: `, link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
     const ld = manifest.bareGround?.lidar;
     if (ld) $('attribution').append(` · ${tr('Ground survey', 'Landmæling')}: `, link(ld.attribution, ld.url), ', ', link(ld.license, ld.licenseUrl));
-    for (const im of manifest.buildings?.imagery ?? []) $('attribution').append(` · ${tr('Roof colours', 'Þakalitir')}: `, link(im.attribution, im.url), ', ', link(im.license, im.licenseUrl));
+    // Aerial photos read offline for roof colours and trees, one credit per photo.
+    const photos = [...(manifest.buildings?.imagery ?? []), ...(manifest.trees?.imagery ?? [])].filter((im, i, all) => all.findIndex((o) => o.attribution === im.attribution) === i);
+    for (const im of photos) $('attribution').append(` · ${tr('Roof colours and trees', 'Þakalitir og tré')}: `, link(im.attribution, im.url), ', ', link(im.license, im.licenseUrl));
     // OpenStreetMap layers (streets, bridge spans, buildings, land use, place names, street lamps, rivers,
     // the ground under buildings and woods) share one credit line.
     const streets = rd?.sources?.find((src) => src.url.includes('openstreetmap.org'));
     const spans = br?.sources.find((src) => src.url.includes('openstreetmap.org'));
     const rivers = manifest.water?.sources?.find((src) => src.url.includes('openstreetmap.org'));
-    const osm = [streets, spans, manifest.buildings, manifest.ground, manifest.places, manifest.features, rivers, manifest.bareGround].filter((d) => !!d);
+    const osm = [streets, spans, manifest.buildings, manifest.ground, manifest.places, manifest.features, rivers, manifest.bareGround, manifest.trees].filter((d) => !!d);
     if (osm.length) {
-      const names = [streets ? tr('streets', 'götur') : '', spans ? tr('bridge spans', 'brúarhaf') : '', manifest.buildings ? tr('buildings', 'byggingar') : '', manifest.ground ? tr('land use', 'landnotkun') : '', manifest.places ? tr('place names', 'örnefni') : '', manifest.features ? tr('street lamps', 'ljósastaurar') : '', rivers ? tr('rivers and waterfalls', 'ár og fossar') : '', manifest.bareGround ? tr('ground under buildings and woods', 'land undir byggingum og skógi') : ''].filter(Boolean);
+      const names = [streets ? tr('streets', 'götur') : '', spans ? tr('bridge spans', 'brúarhaf') : '', manifest.buildings ? tr('buildings', 'byggingar') : '', manifest.ground ? tr('land use', 'landnotkun') : '', manifest.places ? tr('place names', 'örnefni') : '', manifest.features ? tr('street lamps', 'ljósastaurar') : '', rivers ? tr('rivers and waterfalls', 'ár og fossar') : '', manifest.bareGround ? tr('ground under buildings and woods', 'land undir byggingum og skógi') : '', manifest.trees ? tr('mapped trees', 'skráð tré') : ''].filter(Boolean);
       const what = names.length > 1 ? `${names.slice(0, -1).join(', ')}${tr(' and ', ' og ')}${names.at(-1)}` : names[0];
       const d = osm[0]!;
       $('attribution').append(` · ${what[0].toUpperCase()}${what.slice(1)} `, link('© OpenStreetMap contributors', d.url), ', ', link(d.license, d.licenseUrl));

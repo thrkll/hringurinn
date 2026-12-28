@@ -238,14 +238,7 @@ export function setDetailOrigin(material: THREE.Material, originX: number, origi
  * gradient texture of its relief channels and that texture's decode range.
  */
 async function loadDetailTexture(url: string, size: number, renderer: THREE.WebGLRenderer): Promise<[THREE.DataTexture, THREE.DataTexture, number]> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  let bytes = new Uint8Array(await res.arrayBuffer());
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-  }
-  if (bytes.length !== size * size * 4) throw new Error(`unexpected size ${bytes.length}`);
+  const bytes = await fetchBytes(url, size * size * 4);
   const [gradBytes, range] = makeGradientTexture(bytes, size);
   return [dataTexture(bytes, size, renderer), dataTexture(gradBytes, size, renderer), range];
 }
@@ -279,8 +272,23 @@ function makeGradientTexture(src: Uint8Array, n: number): [Uint8Array, number] {
   return [out, max];
 }
 
-function dataTexture(bytes: Uint8Array, size: number, renderer: THREE.WebGLRenderer): THREE.DataTexture {
-  const tex = new THREE.DataTexture(bytes, size, size, THREE.RGBAFormat);
+/** Fetches a binary file, gunzipping it if it is gzip-compressed, and checks its length. */
+export async function fetchBytes(url: string, length: number): Promise<Uint8Array> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  let bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  if (bytes.length !== length) throw new Error(`unexpected size ${bytes.length}`);
+  return bytes;
+}
+
+/** A tiling data texture (RGBA, or RG for 2 bytes a texel) with mipmaps and some anisotropy. */
+export function dataTexture(bytes: Uint8Array, size: number, renderer: THREE.WebGLRenderer, format: THREE.PixelFormat = THREE.RGBAFormat): THREE.DataTexture {
+  const tex = new THREE.DataTexture(bytes, size, size, format);
+  if (format === THREE.RGFormat) tex.unpackAlignment = 2;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;

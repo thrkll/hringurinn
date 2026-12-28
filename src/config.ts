@@ -256,6 +256,20 @@ export const config = {
       crumble: { paved: 0.18, gravel: 0.35, track: 0 } as Record<string, number>,
       crumbleClass: { roundabout: 0, roundabout_2: 0, ramp: 0, street_main: 0, street: 0, street_service: 0.04 } as Record<string, number>,
     },
+    /**
+     * Photographed paved surface (pipeline/build_road_textures.py: R asphalt, G chip seal, both
+     * `metres` per repeat). Two lookups at different scales and angles, in ground coordinates,
+     * hide the repeat. `strength` = brightness swing per unit of the pattern (0 turns it off);
+     * `chipSeal` = the classes surfaced with chip seal (klæðing, most rural national roads), the
+     * others asphalt.
+     */
+    texture: {
+      url: 'textures/road.bin',
+      size: 512,
+      metres: 2.15,
+      strength: num('roadtex', 1.2),
+      chipSeal: ['trunk', 'paved', 'paved_narrow'],
+    },
   },
 
   /**
@@ -402,6 +416,13 @@ export const config = {
         farmland: { density: 0.003, wild: 0.00002, height: [2, 10], spruce: 0.5 },
         urban: { density: 0.006, wild: 0.0004, height: [2, 11], spruce: 0.4 },
       } as Record<string, { density: number; wild: number; height: readonly [number, number]; spruce: number }>,
+      /**
+       * Surveyed trees (crowns on aerial photos and OSM natural=tree; pipeline/build_trees.py,
+       * src/render/TreeSurvey.ts): where a photo shows the ground they replace the planted
+       * settlement trees above. Height from the crown radius; files load within loadRadius m;
+       * `?survey=0` leaves them out.
+       */
+      survey: { on: num('survey', 1) > 0, heightPerRadius: 2.6, height: [3, 14] as const, maxPerChunk: 160, loadRadius: 2500 },
       /** Drawing radius (m; the quality preset's `trees`, ?trees=); 0 = none. */
       radius: num('trees', 400),
       /** Beyond this distance the low-detail shapes are used. */

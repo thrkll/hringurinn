@@ -113,7 +113,7 @@ def _unfilter_wavefront(rows: np.ndarray, ftype: np.ndarray, bpp: int, kind: int
 
 
 def decode_png(data: bytes) -> np.ndarray:
-    """An 8-bit, non-interlaced RGB or RGBA PNG as a (h, w, 3|4) uint8 array."""
+    """A non-interlaced 8- or 16-bit RGB or RGBA PNG as a (h, w, 3|4) uint8 or uint16 array."""
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("not a PNG")
     i, idat, w = 8, [], 0
@@ -122,12 +122,13 @@ def decode_png(data: bytes) -> np.ndarray:
         body = data[i + 8:i + 8 + n]
         if t == b"IHDR":
             w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", body)
-            if depth != 8 or ctype not in (2, 6) or interlace:
+            if depth not in (8, 16) or ctype not in (2, 6) or interlace:
                 raise ValueError(f"unsupported PNG (depth {depth}, colour type {ctype}, interlace {interlace})")
         elif t == b"IDAT":
             idat.append(body)
         i += 12 + n
-    bpp = 3 if ctype == 2 else 4
+    channels = 3 if ctype == 2 else 4
+    bpp = channels * depth // 8  # filters work on bytes, a pixel's bytes at a time
     raw = np.frombuffer(zlib.decompress(b"".join(idat)), np.uint8).reshape(h, 1 + w * bpp)
     ftype, rows = raw[:, 0].copy(), raw[:, 1:].copy()
     # Sub (1) and Up (2) are prefix sums; they are applied row by row in order, interleaved with
@@ -159,6 +160,9 @@ def decode_png(data: bytes) -> np.ndarray:
                         pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
                         pred = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
                     rows[y, x] = (int(rows[y, x]) + pred) & 255
+    if depth == 16:
+        b = rows.reshape(h, w, channels, 2)
+        return (b[..., 0].astype(np.uint16) << 8) | b[..., 1]  # big-endian samples
     return rows.reshape(h, w, bpp)
 
 

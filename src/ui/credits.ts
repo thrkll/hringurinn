@@ -42,4 +42,5 @@ export const assetCredits: Credit[] = [
   { name: 'Mitsubishi Pajero MK4 2006-2021', detail: ['Mercedesiarz_2025, CC BY 4.0, adapted (generated tyres)', 'Mercedesiarz_2025, CC BY 4.0, aðlagað (dekk búin til)'],
     url: 'https://sketchfab.com/3d-models/mitsubishi-pajero-mk4-2006-2021-c21994c767b34212b5ad8bcb80bb7ffb' },
   { name: 'Car idle (Mini Cooper)', detail: ['seth-m, CC0, adapted for engine loops', 'seth-m, CC0, aðlagað í vélarhljóð'], url: 'https://freesound.org/people/seth-m/sounds/269771/' },
+  { name: 'Asphalt 01, Tarred Gravel (road surfaces)', detail: ['Poly Haven, CC0, adapted', 'Poly Haven, CC0, aðlagað'], url: 'https://polyhaven.com/textures' },
 ];

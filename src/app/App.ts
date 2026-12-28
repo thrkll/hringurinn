@@ -15,7 +15,7 @@ import { GeoReference } from '../geo/GeoReference.ts';
 import { gpuName, PerfMonitor } from '../perf/PerfMonitor.ts';
 import { loadRapier, PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import { Environment } from '../render/Environment.ts';
-import { createRoadMaterial } from '../render/RoadMaterial.ts';
+import { createRoadMaterial, setRoadOrigin } from '../render/RoadMaterial.ts';
 import { createFurnitureMaterial } from '../render/FurnitureMaterial.ts';
 import { setDetailOrigin, setDetailStrength } from '../render/TerrainMaterial.ts';
 import { loadManifest, TileIndex } from '../terrain/manifest.ts';
@@ -24,6 +24,7 @@ import { StreetLights } from '../render/StreetLights.ts';
 import { GroundMap } from '../render/GroundMap.ts';
 import { CarEffects } from '../render/CarEffects.ts';
 import { CarHealth } from '../vehicle/Damage.ts';
+import { TreeSurvey } from '../render/TreeSurvey.ts';
 import { GroundScatter } from '../render/GroundScatter.ts';
 import { RoadNetwork } from '../terrain/RoadNetwork.ts';
 import { BridgeColliders } from '../physics/BridgeColliders.ts';
@@ -186,7 +187,7 @@ export class App {
     this.env = new Environment(canvas);
     const saved = App.loadSave();
     this.geo = new GeoReference(m, saved ? { x: saved.x, y: saved.y } : undefined);
-    const roadMaterial = m.roads ? createRoadMaterial(this.env.atmosphere, m.roads.classes, this.env.terrainMaterial.userData.detail) : null;
+    const roadMaterial = m.roads ? createRoadMaterial(this.env.atmosphere, m.roads.classes, this.env.terrainMaterial.userData.detail, this.env.renderer) : null;
     const furnitureMaterial = m.roads ? createFurnitureMaterial(this.env.atmosphere) : null;
     this.terrain = new TerrainManager(index, this.geo, this.env.terrainMaterial, roadMaterial, furnitureMaterial, config.water.draw ? this.env.water.tiles : null, this.env.water.mist);
     this.warmMaterials.push(this.env.water.tiles, this.env.water.sea);
@@ -229,7 +230,9 @@ export class App {
     this.bounds = m.grid.bounds;
     this.buildings = new Buildings(index, this.geo, this.terrain.sampler, this.env.atmosphere);
     this.env.scene.add(this.buildings.group);
-    this.scatter = new GroundScatter(index, this.geo, this.terrain.sampler, this.surfaces, this.roads, this.env.atmosphere, this.buildings);
+    const survey = index.manifest.trees && config.rocks.trees.survey.on ? new TreeSurvey(index) : null;
+    survey?.start(index.baseUrl);
+    this.scatter = new GroundScatter(index, this.geo, this.terrain.sampler, this.surfaces, this.roads, this.env.atmosphere, this.buildings, survey);
     this.buildings.start(index.baseUrl);
     this.rails = this.roads && m.rails ? new RailColliders(index, this.geo, this.terrain.sampler, this.roads) : null;
     this.bridgeColliders = this.roads && m.roads?.bridges ? new BridgeColliders(this.roads) : null;
@@ -259,6 +262,7 @@ export class App {
     // Floating origin: everything the app keeps in scene coordinates moves with the origin (the
     // terrain and physics register their own listeners).
     setDetailOrigin(this.env.terrainMaterial, this.geo.originX, this.geo.originY);
+    if (roadMaterial) setRoadOrigin(roadMaterial, this.geo.originX, this.geo.originY);
     this.env.water.setOrigin(this.geo.originX, this.geo.originY);
     this.geo.onShift((dx, dz) => {
       for (const v of [this.prevPos, this.currPos, this.vehiclePos, this.env.camera.position]) {
@@ -280,6 +284,7 @@ export class App {
         o.offsetZ += dz;
       }
       setDetailOrigin(this.env.terrainMaterial, this.geo.originX, this.geo.originY);
+      if (roadMaterial) setRoadOrigin(roadMaterial, this.geo.originX, this.geo.originY);
       this.env.water.setOrigin(this.geo.originX, this.geo.originY);
     });
 

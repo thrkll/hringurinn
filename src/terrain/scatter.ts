@@ -50,6 +50,24 @@ export interface TreeRule {
   spruce: number;
 }
 
+/** Surveyed trees (aerial photos, OSM; pipeline/build_trees.py): how they are drawn. */
+export interface SurveyConfig {
+  /** Tree height (m) per metre of crown radius, varied ±10%, clamped to `height`. */
+  heightPerRadius: number;
+  height: readonly [number, number];
+  /** At most this many surveyed trees per chunk (the instance buffers are sized for it). */
+  maxPerChunk: number;
+}
+
+/** Surveyed trees per scatter chunk (src/render/TreeSurvey.ts). */
+export interface SurveyQueries {
+  /** -1: not loaded yet; 0: no photo of the chunk; 1: the chunk is on a photo, so its surveyed
+   *  trees replace the planted settlement trees (woodland keeps its own). */
+  chunkState(cx: number, cz: number): number;
+  /** The chunk's surveyed trees as [gx, gz, crown radius, …] (metres), or null. */
+  chunkTrees(cx: number, cz: number): Float32Array | null;
+}
+
 export interface TreeConfig {
   cell: number;
   /** No trees above this altitude (m) or on ground steeper than slopeMax. */
@@ -60,6 +78,7 @@ export interface TreeConfig {
   /** Within this distance (m) of a building, the rule's `density` applies; elsewhere `wild`. */
   settlement: number;
   rules: Record<string, TreeRule>;
+  survey: SurveyConfig;
 }
 
 export interface ScatterConfig {
@@ -94,6 +113,8 @@ export interface ScatterGround {
   onRoad(gx: number, gz: number, margin: number): boolean;
   /** Whether a building is within `radius` metres of (gx, gz) (none: no settlement trees). */
   nearBuilding?(gx: number, gz: number, radius: number): boolean;
+  /** Surveyed trees, if the region has them. */
+  survey?: SurveyQueries;
 }
 
 /** 32-bit integer hash of a cell and a salt (a small, well-mixed variant of PCG / xxHash). */
@@ -188,6 +209,40 @@ function scatterTrees(cx: number, cz: number, cfg: ScatterConfig, ground: Scatte
   const per = Math.round(cfg.chunk / t.cell);
   const cell = cfg.chunk / per;
   const step = 1.5;
+  let surveyed = false;
+  if (ground.survey) {
+    const state = ground.survey.chunkState(cx, cz);
+    if (state < 0) return -1;
+    surveyed = state > 0;
+    const list = ground.survey.chunkTrees(cx, cz);
+    if (list) {
+      const s = t.survey;
+      const n = Math.min(list.length / 3, s.maxPerChunk);
+      for (let k = 0; k < n; k++) {
+        const gx = list[3 * k], gz = list[3 * k + 1], r = list[3 * k + 2];
+        const ix = Math.round(gx * 10), iz = Math.round(gz * 10);
+        const name = ground.material(gx, gz);
+        const h = ground.height(gx, gz);
+        if (name === null || h === null) return -1;
+        const rule = t.rules[name] ?? t.rules.urban;
+        const height = Math.min(s.height[1], Math.max(s.height[0], r * s.heightPerRadius * (0.9 + 0.2 * rand(ix, iz, 121))));
+        if (ground.onRoad(gx, gz, 0.5)) continue;
+        const o = (count++) * ROCK_STRIDE;
+        const w = Math.max(height * (0.85 + 0.3 * rand(ix, iz, 122)), 1.8 * r);
+        out[o + R_GX] = gx;
+        out[o + R_GZ] = gz;
+        out[o + R_Y] = h - 0.03 * height;
+        out[o + R_YAW] = rand(ix, iz, 123) * Math.PI * 2;
+        out[o + R_SX] = w;
+        out[o + R_SY] = height;
+        out[o + R_SZ] = w;
+        out[o + R_NX] = 0;
+        out[o + R_NZ] = 0;
+        out[o + R_KIND] = TREE_KIND + (rand(ix, iz, 124) < (rule?.spruce ?? 0.4) ? 1 : 0);
+        out[o + R_MOSS] = rand(ix, iz, 125);
+      }
+    }
+  }
   for (let j = 0; j < per; j++) {
     for (let i = 0; i < per; i++) {
       const ix = cx * per + i;
@@ -198,6 +253,7 @@ function scatterTrees(cx: number, cz: number, cfg: ScatterConfig, ground: Scatte
       if (name === null) return -1;
       const rule = t.rules[name];
       if (!rule || (rule.density <= 0 && rule.wild <= 0)) continue;
+      if (surveyed && name !== 'woodland') continue; // the photo's trees stand here instead
       const v = valueNoise(gx / t.cluster, gz / t.cluster, 112);
       // u < wild: a tree anywhere; wild <= u < density: only near a building.
       const u = rand(ix, iz, 105) / (3 * v * v * cell * cell);
@@ -232,5 +288,5 @@ function scatterTrees(cx: number, cz: number, cfg: ScatterConfig, ground: Scatte
 export function chunkCapacity(cfg: ScatterConfig): number {
   const per = Math.round(cfg.chunk / cfg.cell);
   const trees = Math.round(cfg.chunk / cfg.trees.cell);
-  return per * per + trees * trees;
+  return per * per + trees * trees + cfg.trees.survey.maxPerChunk;
 }

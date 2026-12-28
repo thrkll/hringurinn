@@ -59,3 +59,35 @@ test('a chunk waits while its ground is not loaded', () => {
   assert.equal(scatterChunk(0, 0, cfg, { ...ground, material: () => null }, out), -1);
   assert.equal(scatterChunk(0, 0, cfg, { ...ground, height: (gx, gz) => (gx > 30 ? null : height(gx, gz)) }, out), -1);
 });
+
+test('surveyed trees replace planted settlement trees in chunks a photo shows', async () => {
+  const { R_KIND, TREE_KIND } = await import('../src/terrain/scatter.ts');
+  const town: ScatterGround = {
+    material: () => 'urban',
+    height,
+    onRoad: () => false,
+    nearBuilding: () => true,
+  };
+  const trees = (d: Float32Array) => {
+    const out: number[][] = [];
+    for (let o = 0; o < d.length; o += ROCK_STRIDE) if (d[o + R_KIND] >= TREE_KIND) out.push([d[o + R_GX], d[o + R_GZ], d[o + R_SY]]);
+    return out;
+  };
+  const go = (g: ScatterGround) => {
+    const out = new Float32Array(chunkCapacity(cfg) * ROCK_STRIDE);
+    return out.slice(0, scatterChunk(2, 3, cfg, g, out) * ROCK_STRIDE);
+  };
+  const planted = trees(go(town));
+  assert.ok(planted.length > 0, 'a town chunk has planted trees');
+  const list = new Float32Array([2 * 64 + 10, 3 * 64 + 20, 3, 2 * 64 + 40, 3 * 64 + 50, 1]);
+  const survey = (state: number) => ({ chunkState: () => state, chunkTrees: (cx: number, cz: number) => (cx === 2 && cz === 3 ? list : null) });
+  assert.equal(scatterChunk(2, 3, cfg, { ...town, survey: survey(-1) }, new Float32Array(chunkCapacity(cfg) * ROCK_STRIDE)), -1, 'waits for the survey file');
+  const covered = trees(go({ ...town, survey: survey(1) }));
+  assert.equal(covered.length, 2, 'only the surveyed trees on a photo');
+  assert.deepEqual(covered.map((t) => [t[0], t[1]]), [[138, 212], [168, 242]]);
+  const s = cfg.trees.survey;
+  assert.ok(covered[0][2] >= 3 * s.heightPerRadius * 0.9 - 1e-6 && covered[0][2] <= 3 * s.heightPerRadius * 1.1 + 1e-6, 'height from the crown radius');
+  assert.equal(covered[1][2], s.height[0], 'small crowns clamp to the least height');
+  const mapped = trees(go({ ...town, survey: survey(0) }));
+  assert.equal(mapped.length, planted.length + 2, 'off the photo: mapped trees add to the planted ones');
+});

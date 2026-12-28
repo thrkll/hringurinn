@@ -638,7 +638,10 @@ export class Menu {
       for (const src of rd?.sources?.slice(1) ?? []) parent.append(this.creditRow(tr('Streets', 'Götur'), `${src.attribution} (${src.downloaded})`, src.url, src.license, src.licenseUrl));
       const bd = m.buildings;
       if (bd) parent.append(this.creditRow(tr('Buildings', 'Byggingar'), `${bd.attribution} (${bd.downloaded})`, bd.url, bd.license, bd.licenseUrl));
-      for (const im of bd?.imagery ?? []) parent.append(this.creditRow(tr('Roof colours', 'Þakalitir'), im.attribution, im.url, im.license, im.licenseUrl));
+      const photos = [...(bd?.imagery ?? []), ...(m.trees?.imagery ?? [])].filter((im, i, all) => all.findIndex((o) => o.attribution === im.attribution) === i);
+      for (const im of photos) parent.append(this.creditRow(tr('Roof colours and trees', 'Þakalitir og tré'), im.attribution, im.url, im.license, im.licenseUrl));
+      const tw = m.trees;
+      if (tw) parent.append(this.creditRow(tr('Mapped trees', 'Skráð tré'), `${tw.attribution} (${tw.downloaded})`, tw.url, tw.license, tw.licenseUrl));
       const gr = m.ground;
       if (gr) parent.append(this.creditRow(tr('Land use', 'Landnotkun'), `${gr.attribution} (${gr.downloaded})`, gr.url, gr.license, gr.licenseUrl));
       const pl = m.places;

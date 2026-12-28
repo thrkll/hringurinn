@@ -423,6 +423,14 @@ stores the car's projected position and heading every 5 s when it is dry and int
   (only the falling instances' matrices are rewritten each frame). Felled trees stay down for the
   session; bigger trees are solid. A placed or reset car is moved to the nearest spot clear of
   solid rocks (`GroundScatter.clearSpot`).
+- **Surveyed trees** (`pipeline/build_trees.py`, `src/render/TreeSurvey.ts`): crowns found on the
+  aerial photos the roof colours come from (vegetation that is green and textured, off roofs and
+  roads, split at distance-transform peaks; 1.5 M in Reykjavík) and OSM `natural=tree` nodes, in
+  gzip binary files per 2.56 km block (3 bytes a tree, 3.6 MB for sw), loaded within
+  `config.rocks.trees.survey.loadRadius`. Each file also marks the 64 m chunks a photo shows;
+  there the scatter plants these trees (height from the crown radius) instead of its own
+  settlement trees, and waits for the file. Woodland keeps its own trees. `?survey=0` turns them
+  off; they cost no measurable GPU time.
 - **Buildings** (`src/terrain/buildings.ts`, `src/render/Buildings.ts`): OpenStreetMap footprints
   preprocessed by `pipeline/build_buildings.py` into one file per root tile,
   `buildings/{x}_{y}.json` (format 3: decimetre rings in grid coordinates, kind, height, gable
@@ -568,6 +576,12 @@ stores the car's projected position and heading every 5 s when it is dry and int
   - `RoadMaterial.ts` is a blended Lambert material with the atmosphere patch, using a per-vertex
     attribute (across, along, distance to the line end, class) and a `join` attribute (distance
     to the junction zone on the left, on the right and of a crossing; the road's age):
+    - a photographed surface on paved classes (`roads.texture`, `public/textures/road.bin`,
+      512² RG, 470 kB, from `pipeline/build_road_textures.py`: Poly Haven CC0 asphalt and
+      tarred-gravel photos, shading divided out): chip seal (klæðing) on the rural national
+      classes, asphalt elsewhere. Looked up twice in ground coordinates (the second lookup
+      rotated and scaled), so the 2.15 m repeat does not show and junction patches match the
+      ribbons; mipmaps fade it to plain grey with distance. `?roadtex=0` turns it off;
     - asphalt with Icelandic markings: white, a dashed centre line (3 m line, 9 m gap),
       dashed or solid edge lines, and lane lines on 2+1 and divided roads, all faded out near
       junctions, plus a gravel shoulder strip (`roads.shoulder`) that runs into the gravel verge

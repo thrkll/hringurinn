@@ -25,6 +25,7 @@ import {
 } from '../terrain/scatter.ts';
 import { treeGeometry, TRUNK_RADIUS } from './treeShapes.ts';
 import type { SurfaceModel } from '../vehicle/Surfaces.ts';
+import type { TreeSurvey } from './TreeSurvey.ts';
 
 /** What the scatter asks of the buildings (src/render/Buildings.ts), in grid metres. */
 export interface BuildingQueries {
@@ -140,10 +141,13 @@ export class GroundScatter {
 
   /** Buildings: rocks and trees keep out of their footprints. */
   private readonly buildings: BuildingQueries | null;
+  /** Surveyed trees (photos, OSM), if the region has them. */
+  private readonly survey: TreeSurvey | null;
 
   constructor(index: TileIndex, geo: GeoReference, sampler: HeightSampler, surfaces: SurfaceModel, roads: RoadNetwork | null, atmosphere: Atmosphere,
-    buildings: BuildingQueries | null = null) {
+    buildings: BuildingQueries | null = null, survey: TreeSurvey | null = null) {
     this.buildings = buildings;
+    this.survey = survey;
     this.index = index;
     this.geo = geo;
     this.sampler = sampler;
@@ -166,6 +170,7 @@ export class GroundScatter {
       onRoad: (gx, gz, margin) => (!!this.roads && this.roads.onRoad(this.geo.localX(grid.originX + gx), this.geo.localZ(grid.originY - gz), margin))
         || (!!this.buildings && this.buildings.contains(gx, gz, config.buildings.scatterMargin)),
       nearBuilding: (gx, gz, radius) => !!this.buildings && this.buildings.near(gx, gz, radius),
+      survey: survey ?? undefined,
     };
     this.scratch = new Float32Array(chunkCapacity(c) * ROCK_STRIDE);
     this.hullScratch = new Float32Array(0); // sized to the largest hull below
@@ -312,6 +317,7 @@ export class GroundScatter {
     this.timer -= dt;
     if (this.timer <= 0) {
       this.timer = 0.2;
+      this.survey?.update(0.2, this.gridX(camera.x), this.gridZ(camera.z));
       const reach = Math.max(c.radius, c.trees.radius, c.collide.radius);
       if (this.generate(camera, reach) || (vehicle && this.generate(vehicle, c.collide.radius + c.chunk))) this.dirty = true;
       this.evict(camera, vehicle, reach + 2 * c.chunk);

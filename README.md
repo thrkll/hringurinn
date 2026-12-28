@@ -205,12 +205,15 @@ from OpenStreetMap, by `pipeline/build_places.py`; Landmælingar's official plac
 Street lamps are OpenStreetMap `highway=street_lamp` nodes, written by
 `pipeline/build_features.py` (kinds in `pipeline/features/osm.json`) into one small file per root
 tile. Town ground (parks, lawns, car parks, paved squares, industrial lots) comes from OSM areas,
-by `pipeline/build_ground.py` (`pipeline/ground/osm.json`). Guard rails come from Vegagerðin's
+by `pipeline/build_ground.py` (`pipeline/ground/osm.json`). Trees in town are crowns found on
+the aerial photos used for roof colours, plus OSM `natural=tree` nodes, by
+`pipeline/build_trees.py` (`--rewrite` rewrites the files from the cached crowns). Guard rails come from Vegagerðin's
 register of road restraint systems (CC BY 4.0), by `pipeline/build_rails.py`. Bridges are built
 with the roads by `build_terrain.py`: spans from OpenStreetMap bridge ways, structure, width and
 name from Vegagerðin's bridge register (CC BY 4.0). Run
-`build_buildings.py`, `build_places.py`, `build_features.py`, `build_ground.py` and
-`build_rails.py` after `build_terrain.py`, which replaces the region's folder.
+`build_buildings.py`, `build_places.py`, `build_features.py`, `build_ground.py`, `build_rails.py`
+and `build_trees.py` (after `build_buildings.py`) after `build_terrain.py`, which replaces the
+region's folder.
 
 ```bash
 python -m venv .venv
@@ -221,6 +224,7 @@ python -m venv .venv
 .venv/Scripts/python pipeline/build_features.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_ground.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_rails.py pipeline/regions/sw.json
+.venv/Scripts/python pipeline/build_trees.py pipeline/regions/sw.json      # about 20 min (photo tiles cached)
 ```
 
 To add a region, copy a file in `pipeline/regions/`, change the centre, spawn point and output

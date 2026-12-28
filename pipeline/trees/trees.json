@@ -1,0 +1,23 @@
+{
+  "$comment": "Surveyed trees (build_trees.py): crowns found on the aerial photos of pipeline/imagery/roofs.json (the same sources and cache), plus OpenStreetMap natural=tree nodes. crowns: see build_trees.py; road_margin_m widens the drawn roads' mask; chunk_m must equal the game's config.rocks.chunk; files cover block_m (a whole number of chunks). Mapped OSM trees get osm_radius_m and are dropped within osm_dedupe_m of a crown. Tuned on Vesturbær (Reykjavík 2025 photo at 1 m): gardens and street trees found, lawns and playing fields left empty.",
+  "dataset": "Trees from aerial photos and OpenStreetMap (natural=tree)",
+  "attribution": "Mapped trees © OpenStreetMap contributors",
+  "license": "ODbL 1.0",
+  "license_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+  "url": "https://www.openstreetmap.org/copyright",
+  "extract": "https://download.geofabrik.de/europe/iceland-latest.osm.pbf",
+  "imagery": "imagery/roofs.json",
+  "osm_radius_m": 2.5,
+  "osm_dedupe_m": 3.0,
+  "crowns": {
+    "exg": 0.05,
+    "texture": 9,
+    "texture_px": 3,
+    "min_patch_m2": 6,
+    "min_radius_m": 1.5,
+    "peak_m": 4,
+    "road_margin_m": 0.5,
+    "chunk_m": 64,
+    "block_m": 2560
+  }
+}

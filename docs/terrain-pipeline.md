@@ -122,10 +122,15 @@ The pipeline fetches the raster in blocks of at most 4096 × 4096 pixels and cac
 
 ### Ground detail texture
 
-`pipeline/build_detail_textures.py` generates the game's only texture: four tileable greyscale
+`pipeline/build_detail_textures.py` generates the ground's detail texture: four tileable greyscale
 patterns (clumps, grain, crags, streaks) in one 256×256 RGBA image, written gzip-compressed to
 `public/textures/detail.bin` (240 kB). It is procedural and deterministic (NumPy only), so it
 needs no external assets or licences. Rerun it after changing the patterns.
+
+`pipeline/build_road_textures.py` writes the road surface, `public/textures/road.bin` (512² RG,
+gzip, 470 kB): asphalt and chip seal from Poly Haven's CC0 photo textures `asphalt_01` and
+`tarred_gravel` (downloaded once to `data/cache/textures`), as luminance with the shading over
+0.2 m divided out. The two textures together stay under the 1 MB budget.
 
 ## 1c. Roads: Vegagerðin
 
@@ -463,6 +468,7 @@ roots/0_0.json              finer tile index for root (0, 0)
 4/0_0.bin                   level 4 (160 m), 1 tile
 roads/0_0.bin               road lines of root tile (0, 0), if the region has roads
 rails/0_0.json              guard rails of root tile (0, 0), if build_rails.py has run
+trees/44_104.bin            surveyed trees of 2.56 km block (44, 104), if build_trees.py has run
 ```
 
 Tile files are `<level>/<x>_<y>.bin`. Here x counts tiles eastwards and y southwards from the

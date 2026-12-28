@@ -16,21 +16,37 @@
  *
  * Every edge fades into the terrain over a few decimetres (blending, no hard cut-out). Lines
  * are antialiased with screen-space derivatives and fade to their average when thinner than a
- * pixel, so distant roads do not shimmer. The ground detail texture adds grain.
+ * pixel, so distant roads do not shimmer. The ground detail texture adds grain, and paved
+ * surfaces carry a photographed asphalt or chip-seal texture (config.roads.texture), looked up
+ * twice in ground coordinates at different scales and angles, so neither the repeat nor the
+ * joins between ribbons and junction patches show.
  */
 import * as THREE from 'three';
 import { config } from '../config.ts';
 import { patchChunks, type Atmosphere } from './Atmosphere.ts';
+import { dataTexture, fetchBytes } from './TerrainMaterial.ts';
 import type { RoadClassInfo } from '../terrain/roads.ts';
 
 const SURFACES: Record<string, number> = { paved: 0, gravel: 1, track: 2 };
 const MARKINGS: Record<string, number> = { none: 0, full: 1, centre: 2, edges: 3, wide: 4, solid: 5, lanes: 6 };
 
-export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInfo[], detail: { value: THREE.Texture }): THREE.MeshLambertMaterial {
+// The second texture lookup: rotated by TEX_TURN radians and scaled by TEX_SCALE.
+const TEX_TURN = 0.6;
+const TEX_SCALE = 0.73;
+
+export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInfo[], detail: { value: THREE.Texture }, renderer: THREE.WebGLRenderer): THREE.MeshLambertMaterial {
   const r = config.roads;
+  const t = r.texture;
   const srgb = (c: readonly number[]) => new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
+  // Neutral until the texture has loaded (0.5 = no change).
+  const placeholder = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1);
+  placeholder.needsUpdate = true;
   const uniforms = {
     uDetail: detail,
+    uRoadTex: { value: placeholder as THREE.Texture },
+    uRoadTexPhase: { value: new THREE.Vector4() }, // see setRoadOrigin
+    uRoadTexScale: { value: new THREE.Vector2(1 / t.metres, t.strength) },
+    uRoadChip: { value: classes.map((c) => (t.chipSeal.includes(c.name) ? 1 : 0)) },
     uRoadClass: {
       value: classes.map(
         (c) => new THREE.Vector4(c.width / 2, SURFACES[c.surface] ?? 1, MARKINGS[r.markings[c.name] ?? 'none'] ?? 0, r.softEdge[c.surface] ?? 0.5),
@@ -50,6 +66,12 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
     uMarking: { value: srgb(r.colours.marking) },
     uShoulder: { value: srgb(r.colours.shoulder) },
   };
+
+  if (t.strength > 0) {
+    fetchBytes(new URL(t.url, document.baseURI).href, t.size * t.size * 2)
+      .then((bytes) => (uniforms.uRoadTex.value = dataTexture(bytes, t.size, renderer, THREE.RGFormat)))
+      .catch((err) => console.warn(`Road texture unavailable: ${err}`));
+  }
 
   const material = new THREE.MeshLambertMaterial({
     transparent: true,
@@ -79,6 +101,10 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
         uniform float uRoadCrumble[ROAD_CLASSES]; // how far the edges fray (m)
         uniform vec4 uRoadWear; // junction corner radius, tone spread, patch share, crack darkness
         uniform float uRoadMarkWear;
+        uniform sampler2D uRoadTex; // R asphalt, G chip seal
+        uniform vec4 uRoadTexPhase; // phases of the scene origin in the two lookups
+        uniform vec2 uRoadTexScale; // repeats per metre, strength
+        uniform float uRoadChip[ROAD_CLASSES]; // 1: chip seal, 0: asphalt
         uniform vec3 uSidewalk;
         uniform vec3 uKerb;
         uniform vec3 uPaved;
@@ -128,6 +154,11 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
           vec4 fine = texture(uDetail, vec2(a, s) * vec2(0.37, 0.29));
           vec4 coarse = texture(uDetail, vec2(a, s) * vec2(0.13, 0.04));
           float grain = fine.g - 0.5;
+          // Photographed surface: two lookups whose sum (centred, rescaled) keeps the contrast.
+          vec2 tw = vHazeWorld.xz * uRoadTexScale.x;
+          vec2 t2 = mat2(${Math.cos(TEX_TURN).toFixed(6)}, ${Math.sin(TEX_TURN).toFixed(6)}, ${(-Math.sin(TEX_TURN)).toFixed(6)}, ${Math.cos(TEX_TURN).toFixed(6)}) * tw * ${TEX_SCALE.toFixed(4)};
+          vec2 rt = texture(uRoadTex, tw + uRoadTexPhase.xy).rg + texture(uRoadTex, t2 + uRoadTexPhase.zw).rg - 1.0;
+          float photo = 0.7071 * uRoadTexScale.y * (uRoadChip[ci] > 0.5 ? rt.g : rt.r);
           // The road's own age (from its id): wear grows with it.
           float age = vJoin.w;
           float worn = smoothstep(0.25, 1.0, age);
@@ -160,7 +191,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             // Wheel tracks polished slightly lighter, two per carriageway half.
             float lane = hw > 2.5 ? 0.5 * hw : hw;
             float wt = 1.0 - smoothstep(0.2, 0.5, abs(abs(mod(aa, lane) - 0.5 * lane) - 0.75));
-            col = uPaved * (1.0 + 0.5 * grain) * (1.0 + 0.07 * wt * notPatch);
+            col = uPaved * (1.0 + 0.3 * grain + photo) * (1.0 + 0.07 * wt * notPatch);
             col *= 1.0 + uRoadWear.y * (fract(age * 7.31) - 0.5);
             // Repaired patches: some 2 × 5 m cells of darker (fresh) or greyer asphalt, faded
             // out where a cell gets small on screen.
@@ -239,5 +270,22 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
     ]);
   };
   material.fog = false;
+  material.userData.roadTexPhase = uniforms.uRoadTexPhase.value;
   return material;
+}
+
+/**
+ * Keeps the road texture fixed to the ground under a floating origin: the phase of the origin's
+ * projected coordinates in both lookups, computed in double precision (as setDetailOrigin).
+ */
+export function setRoadOrigin(material: THREE.Material, originX: number, originY: number): void {
+  const phase = material.userData.roadTexPhase as THREE.Vector4 | undefined;
+  if (!phase) return;
+  const fract = (v: number) => v - Math.floor(v);
+  const s = 1 / config.roads.texture.metres;
+  const gx = originX * s;
+  const gz = -originY * s;
+  const c = Math.cos(TEX_TURN) * TEX_SCALE, n = Math.sin(TEX_TURN) * TEX_SCALE;
+  // GLSL mat2(c, n, -n, c) is column-major: (c x − n z, n x + c z).
+  phase.set(fract(gx), fract(gz), fract(c * gx - n * gz), fract(n * gx + c * gz));
 }
