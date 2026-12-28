@@ -1,0 +1,99 @@
+{
+  "$comment": "Road markings from Vegagerðin's register of surface markings (yfirborðsmerkingar, the national roads; surveyed and kept up to date by the road districts). Lines (yfirbordsmerki_linur): TEGUND is the marking of regulation 250/2024 (legend: vegasja.vegagerdin.is/arcgis/rest/services/data/yfibordmerkingar/MapServer). L11 solid centre line (no overtaking), L12 double solid, L21 'hálfbrotin' warning line, L23 'fullbrotin' broken centre line, L22/L24 solid beside broken (.V solid on the left of the line's direction, .H on the right), L31/L32 solid/broken lane line, L41/L42 solid/broken edge line, L44 broken line. For single broken lines LINAGERD is the dash: line metres then gap metres (93 = 9 m line, 3 m gap). `types` maps TEGUND to [kind, pattern] (pattern null: from LINAGERD via `dashes`); others are left out (N11 hatching, N41). The game draws them in the road shader (src/terrain/markings.ts).",
+  "dataset": "Vegagerðin: yfirbordsmerki_linur_2024_1 (road markings)",
+  "attribution": "Road markings © Vegagerðin (Icelandic Road and Coastal Administration)",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "url": "https://www.vegagerdin.is/vegagerdin/gagnasafn/vefthjonustur/terms-and-conditions",
+  "wfs": {
+    "url": "https://gagnaveita.vegagerdin.is/geoserver/gis/ows",
+    "crs": "EPSG:3057",
+    "page_size": 2000
+  },
+  "type_name": "gis:yfirbordsmerki_linur_2024_1",
+  "simplify_m": 0.1,
+  "kinds": [
+    "centre",
+    "edge",
+    "lane"
+  ],
+  "patterns": [
+    "solid",
+    "3/9",
+    "9/3",
+    "1/3",
+    "2/2",
+    "3/3",
+    "1/1",
+    "3/1",
+    "5/5",
+    "double",
+    "solid|3/9",
+    "3/9|solid"
+  ],
+  "types": {
+    "L11": [
+      "centre",
+      "solid"
+    ],
+    "L12": [
+      "centre",
+      "double"
+    ],
+    "L21": [
+      "centre",
+      null
+    ],
+    "L23": [
+      "centre",
+      null
+    ],
+    "L22.V": [
+      "centre",
+      "solid|3/9"
+    ],
+    "L22.H": [
+      "centre",
+      "3/9|solid"
+    ],
+    "L24.V": [
+      "centre",
+      "solid|3/9"
+    ],
+    "L24.H": [
+      "centre",
+      "3/9|solid"
+    ],
+    "L31": [
+      "lane",
+      "solid"
+    ],
+    "L32": [
+      "lane",
+      null
+    ],
+    "L41": [
+      "edge",
+      "solid"
+    ],
+    "L42": [
+      "edge",
+      null
+    ],
+    "L44": [
+      "edge",
+      null
+    ]
+  },
+  "dashes": {
+    "93": "9/3",
+    "39": "3/9",
+    "13": "1/3",
+    "22": "2/2",
+    "33": "3/3",
+    "11": "1/1",
+    "31": "3/1",
+    "505": "5/5"
+  },
+  "default_dash": "3/9"
+}

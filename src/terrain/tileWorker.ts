@@ -10,6 +10,7 @@ import { finishArrays, furnitureInto, parseRailFile, placeRails, RAIL_DECK_MARGI
 import { Builder } from './meshBuilder.ts';
 import { buildJunctions, emitJunctions, junctionsDrawn, type Junction, type JunctionOptions } from './junctions.ts';
 import { emitWalls, type WallParams } from './walls.ts';
+import { markRoads, parseMarkingFile, type RawMarkingFile } from './markings.ts';
 
 export interface TileWorkerRequest {
   id: number;
@@ -25,8 +26,9 @@ export interface TileWorkerRequest {
   /** Build mesh arrays as well (null = data only), and the water surface's where there is water. */
   mesh: MeshParams | null;
   waterMesh?: WaterMeshParams | null;
-  /** Also build the road ribbons on this tile from this road file (with a mesh only). */
-  roads?: { url: string; params: RoadMeshParams } | null;
+  /** Also build the road ribbons on this tile from this road file (with a mesh only), with the
+   *  surveyed markings of this file, if any. */
+  roads?: { url: string; markingsUrl?: string | null; params: RoadMeshParams } | null;
   /** Also build edge posts and guard rails (with roads only); rails from this file, if any. */
   furniture?: FurnitureRequest | null;
 }
@@ -124,6 +126,19 @@ function roadIndex(file: RoadFile, drivenHalf: number[]): RoadIndex {
   return index;
 }
 
+/** Road files whose roads have their surveyed marking profiles (markings.ts), by marking file. */
+const marked = new WeakMap<RoadFile, Promise<void>>();
+
+function withMarkings(file: RoadFile, url: string, drivenHalf: number[]): Promise<void> {
+  let done = marked.get(file);
+  if (!done) {
+    done = readTile(url).then((r) => markRoads(file.roads, parseMarkingFile(JSON.parse(new TextDecoder().decode(r.data)) as RawMarkingFile), drivenHalf));
+    done.catch(() => marked.delete(file)); // retried with the next tile
+    marked.set(file, done);
+  }
+  return done;
+}
+
 /** Guard rails per root, placed beside that root's roads; kept as long as the road file. */
 const railFiles = new Map<string, Promise<RailFile>>();
 
@@ -167,6 +182,13 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     if (mesh && req.roads) {
       const file = await roadFile(req.roads.url, req.roads.params.drivenHalf);
       const rp = req.roads.params;
+      if (req.roads.markingsUrl) {
+        try {
+          await withMarkings(file, req.roads.markingsUrl, rp.drivenHalf);
+        } catch {
+          // no surveyed markings: the shader's own
+        }
+      }
       const ri = roadIndex(file, rp.drivenHalf);
       let shapes: { drawn: Uint8Array; emit: (out: RoadMeshOut) => void } | undefined;
       if (rp.junctions) {
@@ -205,7 +227,7 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     if (waterMesh) transfer.push(waterMesh.positions.buffer, waterMesh.flow.buffer, waterMesh.indices.buffer);
     if (waterMesh?.mist) transfer.push(waterMesh.mist.buffer);
     if (mesh) transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colours.buffer, mesh.detail.buffer);
-    if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.join.buffer, roads.indices.buffer);
+    if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.join.buffer, roads.mark.buffer, roads.mark2.buffer, roads.indices.buffer);
     if (furniture) transfer.push(furniture.positions.buffer, furniture.normals.buffer, furniture.colours.buffer, furniture.glow.buffer, furniture.indices.buffer);
     const msg: TileWorkerResponse = { id: req.id, heights, materials, water, mesh, waterMesh, roads, furniture, bytes };
     scope.postMessage(msg, transfer);

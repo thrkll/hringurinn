@@ -9,6 +9,9 @@
  * - gravel: light brown with darker compacted wheel tracks;
  * - track: two ruts; the strip between them lets the terrain show through.
  *
+ * Where a road has surveyed markings (the `mark` attribute, src/terrain/markings.ts), their
+ * centre and edge line patterns replace the class's; lane lines of multi-lane classes stay.
+ *
  * The `join` attribute (roads.ts findJunctions) opens the shoulder or sidewalk where another road
  * joins, with a rounded kerb, breaks the edge lines there and stops centre lines in crossings.
  * Junction patches (junctions.ts) carry class + 64 and plane coordinates in `road`: the class's
@@ -84,8 +87,8 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
     atmosphere.patchShader(shader);
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = patchChunks(shader.vertexShader, [
-      ['#include <common>', '#include <common>\nattribute vec4 road;\nattribute vec4 join;\nvarying vec4 vRoad;\nvarying vec4 vJoin;'],
-      ['#include <begin_vertex>', '#include <begin_vertex>\nvRoad = road;\nvJoin = join;'],
+      ['#include <common>', '#include <common>\nattribute vec4 road;\nattribute vec4 join;\nattribute vec4 mark;\nattribute vec4 mark2;\nvarying vec4 vRoad;\nvarying vec4 vJoin;\nvarying vec4 vMark;\nvarying vec4 vMark2;'],
+      ['#include <begin_vertex>', '#include <begin_vertex>\nvRoad = road;\nvJoin = join;\nvMark = mark;\nvMark2 = mark2;'],
     ]);
     shader.fragmentShader = patchChunks(shader.fragmentShader, [
       [
@@ -94,6 +97,8 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
         #define ROAD_CLASSES ${Math.max(1, classes.length)}
         varying vec4 vRoad;
         varying vec4 vJoin; // junction zone distance left, right, of a crossing; road hash
+        varying vec4 vMark; // surveyed centre pattern (-1: none surveyed), centre offset, left and right edge patterns (-1: the class's)
+        varying vec4 vMark2; // surveyed left and right edge offsets, left and right lane-line patterns
         uniform sampler2D uDetail;
         uniform vec4 uRoadClass[ROAD_CLASSES]; // driven half width, surface, markings, soft edge
         uniform float uRoadShoulder[ROAD_CLASSES]; // shoulder (or sidewalk) width beyond the driven edge
@@ -125,6 +130,25 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
           float x = mod(s, period);
           float d = clamp((on - x) / fs + 0.5, 0.0, 1.0) * clamp(x / fs + 0.5, 0.0, 1.0);
           return mix(d, on / period, clamp(fs * 2.0 / on - 0.5, 0.0, 1.0));
+        }
+        // A surveyed marking pattern (markings.ts MARK_PATTERNS) at x across it (+ left): single
+        // lines (solid or line/gap metres) and double lines 0.3 m apart (11: solid left, dashed
+        // right; 12: the reverse).
+        float markLine(int code, float x, float s, float w, float fx, float fs) {
+          if (code <= 0) return 0.0;
+          if (code >= 10) {
+            float l = roadLine(x, 0.15, w, fx);
+            float r = roadLine(x, -0.15, w, fx);
+            if (code == 11) r *= roadDash(s, 12.0, 3.0, fs);
+            if (code == 12) l *= roadDash(s, 12.0, 3.0, fs);
+            return max(l, r);
+          }
+          float c = roadLine(x, 0.0, w, fx);
+          if (code == 1) return c;
+          vec2 d = code == 2 ? vec2(3.0, 12.0) : code == 3 ? vec2(9.0, 12.0) : code == 4 ? vec2(1.0, 4.0)
+            : code == 5 ? vec2(2.0, 4.0) : code == 6 ? vec2(3.0, 6.0) : code == 7 ? vec2(1.0, 2.0)
+            : code == 8 ? vec2(3.0, 4.0) : vec2(5.0, 10.0);
+          return c * roadDash(s, d.y, d.x, fs);
         }
         // Hash of a cell; wrapped first, so it stays exact for cells tens of kilometres along a road.
         float roadHash(vec2 c) {
@@ -217,15 +241,17 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             int marks = int(rc.z + 0.5);
             float lw = 0.06; // 12 cm lines
             // Edge lines break where a road joins (at the start of the kerb's curve).
-            float edge = roadLine(aa, hw - 0.35, lw, fa) * smoothstep(0.3 * R, 0.6 * R, u);
+            float edgeOpen = smoothstep(0.3 * R, 0.6 * R, u);
+            float edge = roadLine(aa, hw - 0.35, lw, fa) * edgeOpen;
             float centre = 0.0;
+            float laneLines = 0.0;
             if (marks == 1 || marks == 2) centre = roadLine(a, 0.0, lw, fa) * roadDash(s, 12.0, 3.0, fs);
             float m = 0.0;
             if (marks == 1 || marks == 4 || marks == 5 || marks == 6) m = max(m, edge);
             if (marks == 2 || marks == 3) m = max(m, edge * roadDash(s, 6.0, 3.0, fs));
             if (marks == 4) {
               centre = max(centre, roadLine(aa, 0.18, lw, fa));
-              centre = max(centre, roadLine(aa, 0.5 * hw, lw, fa) * roadDash(s, 12.0, 3.0, fs));
+              laneLines = roadLine(aa, 0.5 * hw, lw, fa) * roadDash(s, 12.0, 3.0, fs);
             }
             if (marks == 6) {
               // Lane lines between the edge lines, one lane per 4 m of driven width (where a lane
@@ -234,11 +260,21 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
               float lanes = max(1.0, floor(0.5 * hw + 0.5));
               float lane = 2.0 * e / lanes;
               for (int k = 1; k < 4; k++) {
-                if (float(k) < lanes) centre = max(centre, roadLine(a, float(k) * lane - e, lw, fa) * roadDash(s, 12.0, 3.0, fs));
+                if (float(k) < lanes) laneLines = max(laneLines, roadLine(a, float(k) * lane - e, lw, fa) * roadDash(s, 12.0, 3.0, fs));
               }
             }
+            if (vMark.x > -0.5) {
+              // Surveyed: the centre line at its offset, edge lines at theirs (a side with none
+              // surveyed keeps the class's), lane lines halfway between centre and edge.
+              centre = markLine(int(vMark.x + 0.5), a - vMark.y, s, lw, fa, fs);
+              float ec = a > 0.0 ? vMark.z : vMark.w;
+              float eo = ec < -0.5 ? hw - 0.35 : min(a > 0.0 ? vMark2.x : vMark2.y, hw - 0.15);
+              if (ec > -0.5) m = markLine(int(ec + 0.5), aa - eo, s, lw, fa, fs) * edgeOpen;
+              int lc = int((a > 0.0 ? vMark2.z : vMark2.w) + 0.5);
+              if (lc > 0 || marks != 6) laneLines = markLine(lc, a - 0.5 * (vMark.y + (a > 0.0 ? eo : -eo)), s, lw, fa, fs);
+            }
             // Centre and lane lines stop inside a crossing.
-            m = max(m, centre * smoothstep(-0.5, 0.5, vJoin.z));
+            m = max(m, max(centre, laneLines) * smoothstep(-0.5, 0.5, vJoin.z));
             m *= smoothstep(3.0, 9.0, vRoad.z); // no markings at line ends
             // Worn paint: patchy on old roads (fades to its average at a distance).
             m *= 1.0 - uRoadMarkWear * worn * smoothstep(0.35, 0.7, fine.r) * (1.0 - smoothstep(0.05, 0.4, fs));

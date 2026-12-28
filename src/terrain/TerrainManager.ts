@@ -373,7 +373,7 @@ export class TerrainManager {
     return r.lift + r.liftPerCell * (cellSize - this.index.manifest.grid.resolution);
   }
 
-  private roadParams(info: TileInfo): { url: string; params: RoadMeshParams } | null {
+  private roadParams(info: TileInfo): { url: string; markingsUrl: string | null; params: RoadMeshParams } | null {
     if (!this.roadMaterial || info.level > config.roads.maxLevel) return null;
     const url = this.index.roadFileUrl(info);
     if (!url) return null;
@@ -382,6 +382,7 @@ export class TerrainManager {
     const lift = this.roadLift(info.cellSize);
     return {
       url,
+      markingsUrl: config.roads.surveyedMarkings ? this.index.markingFileUrl(info) : null,
       params: {
         tileCells: tiling.tileCells,
         apron: tiling.apron,
@@ -578,6 +579,8 @@ export class TerrainManager {
       g.setAttribute('normal', new THREE.BufferAttribute(r.normals, 3).onUpload(release));
       g.setAttribute('road', new THREE.BufferAttribute(r.road, 4).onUpload(release));
       g.setAttribute('join', new THREE.BufferAttribute(r.join, 4).onUpload(release));
+      g.setAttribute('mark', new THREE.BufferAttribute(r.mark, 4).onUpload(release));
+      g.setAttribute('mark2', new THREE.BufferAttribute(r.mark2, 4).onUpload(release));
       g.boundingBox = geometry.boundingBox;
       g.boundingSphere = geometry.boundingSphere;
       roads = new THREE.Mesh(g, this.roadMaterial);
@@ -585,7 +588,7 @@ export class TerrainManager {
       roads.matrixAutoUpdate = false; // identity: same frame as the tile mesh
       roads.renderOrder = 1; // after the terrain
       mesh.add(roads);
-      gpuBytes += r.positions.byteLength + r.normals.byteLength + r.road.byteLength + r.indices.byteLength;
+      gpuBytes += r.positions.byteLength + r.normals.byteLength + r.road.byteLength + r.join.byteLength + r.mark.byteLength + r.mark2.byteLength + r.indices.byteLength;
     }
     let furniture: THREE.Mesh | null = null;
     if (f && this.furnitureMaterial) {

@@ -66,11 +66,14 @@ export class Hud {
     $('attribution').replaceChildren(`${manifest.title} · ${tr('Elevation', 'Hæðargögn')}: `, link(s.attribution, s.url), ', ', link(s.license, s.licenseUrl));
     if (lc) $('attribution').append(` · ${tr('Land cover', 'Vistgerðir')}: `, link(lc.attribution, lc.url), ', ', link(lc.license, lc.licenseUrl));
     const rd = manifest.roads;
-    // Bridges and guard rails come from the same agency under the same licence (full credits in the menu).
+    // Bridges, guard rails and markings come from the same agency under the same licence (full
+    // credits in the menu).
     const br = rd?.bridges;
-    const roadsWhat = br && manifest.rails ? tr('Roads, bridges and guard rails', 'Vegir, brýr og vegrið')
-      : br ? tr('Roads and bridges', 'Vegir og brýr')
-      : manifest.rails ? tr('Roads and guard rails', 'Vegir og vegrið') : tr('Roads', 'Vegir');
+    const parts = [tr('Roads', 'Vegir')];
+    if (br) parts.push(tr('bridges', 'brýr'));
+    if (manifest.rails) parts.push(tr('guard rails', 'vegrið'));
+    if (manifest.markings) parts.push(tr('markings', 'yfirborðsmerkingar'));
+    const roadsWhat = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} ${tr('and', 'og')} ${parts[parts.length - 1]}` : parts[0];
     if (rd) $('attribution').append(` · ${roadsWhat}: `, link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
     const ld = manifest.bareGround?.lidar;
     if (ld) $('attribution').append(` · ${tr('Ground survey', 'Landmæling')}: `, link(ld.attribution, ld.url), ', ', link(ld.license, ld.licenseUrl));

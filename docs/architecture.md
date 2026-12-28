@@ -582,6 +582,16 @@ stores the car's projected position and heading every 5 s when it is dry and int
       classes, asphalt elsewhere. Looked up twice in ground coordinates (the second lookup
       rotated and scaled), so the 2.15 m repeat does not show and junction patches match the
       ribbons; mipmaps fade it to plain grey with distance. `?roadtex=0` turns it off;
+    - surveyed markings on the national roads (`src/terrain/markings.ts`; Vegagerðin's register
+      of surface markings, `markings/{x}_{y}.json` from `pipeline/build_markings.py`): the worker
+      matches the marking lines to each road of a road file once (about 0.2 s for a town root),
+      as a profile every 2 m: the centre line's pattern (solid no-overtaking line, warning line
+      9 m/3 m, broken 3 m/9 m, double, solid beside broken …) and offset (on roads wide enough
+      for 2+1 only, smoothed), each edge line's pattern and offset (so a too-wide class reads as a
+      paved shoulder), and lane lines. The ribbons carry it in `mark` and `mark2`, with a pair of
+      cross-sections 6 cm apart wherever it changes, and the shader draws it instead of the
+      class's markings (a side never surveyed keeps the class's edge line; roads with under 40 %
+      surveyed keep everything). `?marks=0` turns it off;
     - asphalt with Icelandic markings: white, a dashed centre line (3 m line, 9 m gap),
       dashed or solid edge lines, and lane lines on 2+1 and divided roads, all faded out near
       junctions, plus a gravel shoulder strip (`roads.shoulder`) that runs into the gravel verge

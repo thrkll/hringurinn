@@ -10,6 +10,7 @@
  * small lift against z-fighting.
  */
 import { sampleGrid } from './heightGrid.ts';
+import { marksAt } from './markings.ts';
 import type { JunctionOptions } from './junctions.ts';
 import { parseWalls, type RawWall, type Wall } from './walls.ts';
 import { config } from '../config.ts';
@@ -56,6 +57,9 @@ export interface RoadLine {
   /** Wear age 0–1 (roadAge): shared by every line of one named road (the carriageways and
    *  sections of a divided road), else from the id. */
   age?: number;
+  /** Surveyed marking profile (markings.ts markRoads), and the arc lengths where it changes. */
+  marks?: Float32Array;
+  markBreaks?: number[];
 }
 
 /** A stretch of a road on a bridge deck: arc lengths and deck heights along the road. */
@@ -838,6 +842,12 @@ export interface RoadMeshArrays {
   /** Per vertex: distance along the road to the nearest junction zone on the left, on the right
    *  and of a crossing (negative inside; 99: none near), and a hash of the road id (0–1). */
   join: Float32Array;
+  /** Per vertex: surveyed markings (markings.ts MARK_VALUES, in two vec4s): centre pattern,
+   *  centre offset, left and right edge patterns; -1 first where the road has none (the shader's
+   *  own markings). */
+  mark: Float32Array;
+  /** ... and left and right edge offsets, left and right lane-line patterns. */
+  mark2: Float32Array;
   indices: Uint16Array | Uint32Array;
 }
 
@@ -863,6 +873,8 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
   const nrm: number[] = [];
   const att: number[] = [];
   const jn: number[] = [];
+  const mk: number[] = [];
+  const mk2: number[] = [];
   const idx: number[] = [];
   // One run = a continuous piece of centreline inside the tile.
   const rx: number[] = [];
@@ -874,7 +886,7 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
 
   const shapes = junctions?.drawn;
   const flush = (road: RoadLine) => {
-    if (rx.length >= 2) emitRun(road, rx, rz, rs, vertices, h, p, pos, nrm, att, jn, idx, overlap, shapes);
+    if (rx.length >= 2) emitRun(road, rx, rz, rs, vertices, h, p, pos, nrm, att, jn, mk, mk2, idx, overlap, shapes);
     rx.length = rz.length = rs.length = vertices.length = 0;
   };
 
@@ -913,7 +925,8 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
       // Likewise the ends of bridge spans (deck and terrain meet) and of the taper to a narrow deck.
       const j = road.joins;
       const cuts = shapes ? road.cuts : undefined;
-      if (((j && j.length > 0) || road.spans || cuts) && segLen > 0) {
+      const mb = road.markBreaks;
+      if (((j && j.length > 0) || road.spans || cuts || mb) && segLen > 0) {
         const first = rx.length > 0 ? t0 + 1e-6 : t0;
         for (let q = 0; j && q < j.length; q += 4) {
           if (!(p.halfWidths[j[q + 3]] > 0)) continue;
@@ -926,6 +939,14 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
           const taper = Math.max(0, p.halfWidths[road.cls] - deckHalf(sp)) / DECK_TAPER;
           for (const at of [sp.s0 - taper, sp.s0, sp.s1, sp.s1 + taper]) {
             const t = (at - road.cum[k]) / segLen;
+            if (t > first && t < t1) ts.push(t);
+          }
+        }
+        // Marking changes: a cross-section just before and just after, so the patterns switch
+        // there instead of passing through other codes.
+        for (let q = 0; mb && q < mb.length; q++) {
+          for (let e = -1; e <= 1; e += 2) {
+            const t = (mb[q] + e * 0.03 - road.cum[k]) / segLen;
             if (t > first && t < t1) ts.push(t);
           }
         }
@@ -970,11 +991,15 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
   junctions?.emit({ pos, nrm, att, jn, idx });
   if (idx.length === 0) return null;
   const vertexCount = pos.length / 3;
+  while (mk.length < vertexCount * 4) mk.push(-1, 0, 0, 0); // junction patches: no surveyed markings
+  while (mk2.length < vertexCount * 4) mk2.push(0, 0, 0, 0);
   return {
     positions: new Float32Array(pos),
     normals: new Float32Array(nrm),
     road: new Float32Array(att),
     join: new Float32Array(jn),
+    mark: new Float32Array(mk),
+    mark2: new Float32Array(mk2),
     indices: vertexCount > 65535 ? new Uint32Array(idx) : new Uint16Array(idx),
   };
 }
@@ -1041,11 +1066,14 @@ function emitRun(
   nrm: number[],
   att: number[],
   jn: number[],
+  mk: number[],
+  mk2: number[],
   idx: number[],
   overlap?: RoadOverlap,
   shapes?: Uint8Array,
 ): void {
   const jd = [0, 0, 0];
+  const md = [0, 0, 0, 0, 0, 0, 0, 0];
   const roadHash = road.age ?? roadAge(road.id);
   const W = p.halfWidths[road.cls];
   const lift = p.lifts[road.cls];
@@ -1099,6 +1127,7 @@ function emitRun(
       jd[1] = Math.min(jd[1], overlap(gx - nx * dh, gz - nz * dh, road, false, level) + OVERLAP_MARGIN);
       jd[2] = Math.min(jd[2], overlap(gx, gz, road, true, level) + OVERLAP_MARGIN);
     }
+    marksAt(road, ss[i], md);
     for (let c = 0; c < 3; c++) {
       const a = (c - 1) * Wi;
       let x = xs[i] + nx * a * miter;
@@ -1126,6 +1155,8 @@ function emitRun(
       }
       att.push(a, ss[i], endDist, road.cls + 0.1 * narrow);
       jn.push(jd[0], jd[1], jd[2], roadHash);
+      mk.push(md[0], md[1], md[2], md[3]);
+      mk2.push(md[4], md[5], md[6], md[7]);
     }
   }
   // The terrain is piecewise flat on its own (coarser) triangles, so between the ribbon's vertices

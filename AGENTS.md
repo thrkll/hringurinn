@@ -59,7 +59,7 @@ elevation data at true scale. Read [README.md](README.md) and
   worker with the tile mesh), so they match every level of detail. Junction patches (`junctions.ts`)
   are clipped to the tile's grid triangles, and a ribbon ends exactly on its junction's mouth. Road corridors are flattened
   in the pipeline before the pyramid is built, so physics, mesh and ribbons share them.
-- `heightGrid.ts`, `roads.ts`, `junctions.ts` and `VehiclePhysics.ts` must not import Three.js or DOM APIs. The worker and the
+- `heightGrid.ts`, `roads.ts`, `junctions.ts`, `markings.ts` and `VehiclePhysics.ts` must not import Three.js or DOM APIs. The worker and the
   Node tests use them.
 - TypeScript is erasable-only (Node runs the tests with type stripping): no `enum`, no
   `namespace`, no constructor parameter properties. Use `.ts` extensions in relative imports.

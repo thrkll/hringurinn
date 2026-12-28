@@ -256,6 +256,9 @@ export const config = {
       crumble: { paved: 0.18, gravel: 0.35, track: 0 } as Record<string, number>,
       crumbleClass: { roundabout: 0, roundabout_2: 0, ramp: 0, street_main: 0, street: 0, street_service: 0.04 } as Record<string, number>,
     },
+    /** Draw the surveyed markings (pipeline/build_markings.py) where a road has them; `?marks=0`
+     *  draws the shader's own everywhere. */
+    surveyedMarkings: num('marks', 1) > 0,
     /**
      * Photographed paved surface (pipeline/build_road_textures.py: R asphalt, G chip seal, both
      * `metres` per repeat). Two lookups at different scales and angles, in ground coordinates,
