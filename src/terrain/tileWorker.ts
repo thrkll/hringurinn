@@ -148,6 +148,11 @@ function surfaceEdge(file: SurfaceFile, baseSize: number): (x: number, z: number
   return (x, z) => (idx.at(x, z) ? idx.d : NaN);
 }
 
+/** Surface styles are looked up once per square this size (metres) ... */
+const STYLE_CELL = 2.5;
+/** ... from the roads within this distance (metres; beyond the widest surveyed edge). */
+const STYLE_REACH = 25;
+
 /** Painted shapes lie this much above the ribbons (metres). */
 const PAINT_LIFT = 0.01;
 
@@ -238,7 +243,9 @@ function railFile(url: string, roads: RoadFile, drivenHalf: number[], options: O
     file = readTile(url).then((r) => {
       const f = parseRailFile(JSON.parse(new TextDecoder().decode(r.data)));
       const decks = deckIndex(roads);
-      const index = roadIndex(roads, drivenHalf);
+      // Its own index: the shared one's surface edge is set per tile (placement must not depend
+      // on which tile came first, and matches RailColliders, which uses class widths too).
+      const index = new RoadIndex(roads.roads, drivenHalf);
       f.rails = placeRails(f.rails, index.closestRoad(), {
         ...options,
         onOther: index.onOtherRoad(),
@@ -315,13 +322,28 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         const decks = deckIndex(file);
         const lift = rp.lifts[0] ?? 0.03;
         const roads = file.roads;
+        // The style of the road a point lies on: of the widest one where several roads' driven
+        // widths cover it (at a junction the main road's surface runs through). Looked up once
+        // per STYLE_CELL square (each vertex of the surfaces asks).
+        const styleClass = new Map<number, number>();
         const style = (x: number, z: number, out: number[]) => {
           out.length = STYLE_VALUES;
-          if (!ri.closest(x, z, 40)) {
+          const key = Math.round(x / STYLE_CELL) * 1048576 + Math.round(z / STYLE_CELL);
+          let cls = styleClass.get(key);
+          if (cls === undefined) {
+            cls = -1;
+            if (ri.closest(x, z, STYLE_REACH)) {
+              cls = roads[ri.road].cls;
+              if (ri.clear < 0 && ri.closest(x, z, STYLE_REACH, ri.road) && ri.clear < 0 && (rp.drivenHalf[roads[ri.road].cls] ?? 0) > (rp.drivenHalf[cls] ?? 0)) {
+                cls = roads[ri.road].cls;
+              }
+            }
+            styleClass.set(key, cls);
+          }
+          if (cls < 0) {
             out.fill(0);
             return;
           }
-          const cls = roads[ri.road].cls;
           for (let k = 0; k < STYLE_VALUES; k++) out[k] = sr.style[cls * STYLE_VALUES + k] ?? 0;
         };
         const sidx = new SurfaceIndex(surf, sr.baseSize);

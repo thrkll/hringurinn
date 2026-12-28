@@ -166,17 +166,24 @@ cached in `data/cache/roads-*.json`; delete these files to download fresh data.
 
 **Guard rails** come from Vegagerðin's register of road restraint systems, WFS layer
 `gis:vegrid_2024_1` (same service, CRS and licence), by `pipeline/build_rails.py` with
-`pipeline/rails/vegagerdin.json` (run it after `build_terrain.py`). The register's type
-(`TEGUND`) maps to a kind: W-beam (the default), wire rope, pipe or concrete barrier; dry-stone
-walls are skipped. `HLIDFAERSLA` M marks a rail on the median. The lines are simplified to 15 cm
-and cached like the roads.
+`pipeline/rails/vegagerdin.json` (run it after `build_terrain.py` and `build_markings.py`). The
+register's type (`TEGUND`) maps to a kind: W-beam (the default), wire rope, pipe or concrete
+barrier; dry-stone walls are skipped. `HLIDFAERSLA` M marks a rail on the median. The lines are
+simplified to 15 cm and cached like the roads. The register lags rebuilt junctions, and road
+lines converge where a road splits into carriageways, so median rails are checked every 2 m: a
+point with an edge line within 2.5 m on either side stands beside a barrier line and stays;
+otherwise it is cut out where every road line within 15 m is one-way (`one_way_classes`) and on
+one side, the nearest's class width reaching over it, or where a road line within 4 m lies on
+one side only between the nearest edge lines (within 15 m, road lines counted up to 1.5 m
+beyond them). In sw that cuts 0.3 km of 33 km. The game keeps median rails where they are surveyed.
 
 > Guard rails: **Guard rails © Vegagerðin (Icelandic Road and Coastal Administration)**, CC BY 4.0
 
 **Road markings** come from Vegagerðin's register of surface markings, WFS layer
 `gis:yfirbordsmerki_linur_2024_1` (same service, CRS and licence; the national roads, edited
 2025), by `pipeline/build_markings.py` with `pipeline/markings/vegagerdin.json`. `TEGUND` is the
-marking of regulation 250/2024 (centre lines L11–L24, lane lines L31/L32, edge lines L41–L44);
+marking of regulation 250/2024 (centre lines L11–L24, lane lines L31/L32, edge lines L41–L44,
+the solid outlines of hatched areas N11, drawn as lane lines);
 for broken lines `LINAGERD` gives the dash (93 = 9 m line, 3 m gap). The service fails on a
 handful of curved geometries, mid-page: such pages are split until only those features are left
 out (24 in sw). The painted shapes come from `gis:yfirbordsmerki_flakar_2024_1` (stop lines M11,
@@ -191,7 +198,10 @@ cycle symbols): one polygon per stripe or symbol, kept as outlines with holes in
   road (a Viterbi pass over the candidate lines every 2 m; the asphalt reaches 0.35 m beyond the
   line; lines nearer the road line than 45% of the class half width are not edges: they are the
   solid lines either side of a 2+1 road's barrier); gaps up to 60 m are bridged, longer ones ease
-  to the class width. Other roads use their class width.
+  to the class width. Where a further edge line of the road's own runs a lane (2.6–4.8 m) beyond
+  the tracked one for 30 m or more (a parallel lane past a hatched strip), the asphalt reaches it,
+  following it in as it tapers; where another road's edge line runs within 4.5 m (a narrow median,
+  as on 2+1 roads), each road paves up to the middle. Other roads use their class width.
 - *City surveys*: where Reykjavík's LUKR maps the carriageways and car parks (Samgönguflákar,
   `TEG` 11–15 and 21–23, fetched by `pipeline/fetch_cityroads.py` with
   `pipeline/cityroads/reykjavik.json`), those polygons replace the lines' own outline. Its

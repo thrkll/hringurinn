@@ -105,6 +105,9 @@ export interface PlaceRailOptions {
   /** Per class index: one direction of travel (a carriageway of a divided road, a ramp). A median
    *  rail is never put on such a road's centreline: one mostly inside it is kept off it instead. */
   oneWay?: boolean[];
+  /** Surveyed median rails stay where surveyed (only deck points are left out): the drawn road
+   *  surfaces follow the same survey, so its median lies between their carriageways. */
+  keepMedians?: boolean;
 }
 
 /** Rail points within this distance of a bridge deck's edge (metres) belong to the bridge: its
@@ -119,6 +122,48 @@ const MEDIAN_INSIDE = 1;
 /** How far beyond its road's driven edge a median point still goes on the centreline (metres):
  *  where the median widens (an interchange) and the survey strays past our edge. */
 const MEDIAN_REACH = 2;
+
+/** placeRails for a rail kept where surveyed: densified to `step`, split where it runs onto a
+ *  bridge deck. */
+function keepSurveyed(r: RailLine, skip: ((x: number, z: number) => boolean) | undefined, step: number, minPiece: number, placed: RailLine[]): void {
+  const xs: number[] = [], zs: number[] = [], cum: number[] = [];
+  for (let k = 0; k + 1 < r.xs.length; k++) {
+    const m = Math.max(1, Math.ceil((r.cum[k + 1] - r.cum[k]) / step));
+    for (let j = 0; j < m; j++) {
+      xs.push(r.xs[k] + ((r.xs[k + 1] - r.xs[k]) * j) / m);
+      zs.push(r.zs[k] + ((r.zs[k + 1] - r.zs[k]) * j) / m);
+      cum.push(r.cum[k] + ((r.cum[k + 1] - r.cum[k]) * j) / m);
+    }
+  }
+  xs.push(r.xs[r.xs.length - 1]);
+  zs.push(r.zs[r.zs.length - 1]);
+  cum.push(r.length);
+  const n = xs.length;
+  let piece = 0;
+  for (let i = 0; i < n; ) {
+    if (skip?.(xs[i], zs[i])) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j + 1 < n && !skip?.(xs[j + 1], zs[j + 1])) j++;
+    if (j > i && cum[j] - cum[i] >= minPiece) {
+      const line: RailLine = piece === 0 ? r : { ...r, id: r.id * 64 + piece };
+      line.xs = xs.slice(i, j + 1);
+      line.zs = zs.slice(i, j + 1);
+      line.face = 0;
+      measure(line);
+      placed.push(line);
+      piece++;
+    }
+    i = j + 1;
+  }
+  if (piece === 0) {
+    r.xs = [];
+    r.zs = [];
+    measure(r);
+  }
+}
 
 /**
  * Places surveyed guard rails beside the drawn roads. Densifies them to `step` metres, pushes
@@ -135,7 +180,7 @@ const MEDIAN_REACH = 2;
  * median rail between two carriageways, or mostly inside a one-way one (`oneWay`: our line is
  * off the real carriageway), is kept off the carriageways like any rail. A rail deep inside a road at least
  * `medianHalf` wide is taken for a median the survey does not mark. Sets each rail's face from
- * the side most of its points see the road on.
+ * the side most of its points see the road on. With `keepMedians`, median rails stay as surveyed.
  * Returns the placed pieces. Coordinates as the roads'.
  */
 export function placeRails(rails: RailLine[], closest: ClosestRoad, options: PlaceRailOptions | number, legacyStep?: number): RailLine[] {
@@ -146,6 +191,10 @@ export function placeRails(rails: RailLine[], closest: ClosestRoad, options: Pla
   const onCarriageway = (x: number, z: number) =>
     !o.skip?.(x, z) && closest(x, z, out) && Math.hypot(x - out[0], z - out[1]) < out[2] - ON_CARRIAGEWAY;
   for (const r of rails) {
+    if (o.keepMedians && r.median) {
+      keepSurveyed(r, o.skip, step, minPiece, placed);
+      continue;
+    }
     const xs: number[] = [];
     const zs: number[] = [];
     for (let k = 0; k + 1 < r.xs.length; k++) {

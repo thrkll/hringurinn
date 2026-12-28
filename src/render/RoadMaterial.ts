@@ -357,7 +357,8 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             if (sIdx < 0.5) {
               float ph = 0.7071 * uRoadTexScale.y * mix(rt.r, rt.g, chip);
               col = uPaved * (1.0 + 0.3 * grain + ph);
-              col *= 1.0 + uRoadWear.y * (fract(age * 7.31) - 0.5);
+              // (Surfaces' age is smooth over the map: surfaces.ts surfaceAge.)
+              col *= 1.0 + uRoadWear.y * (age - 0.5);
               float sWorn = smoothstep(0.25, 1.0, age);
               // Repairs: irregular blots of fresher (darker) asphalt, more on older roads.
               // (blot: median 0.8, 95th percentile 1.12): up to about 8 % of an old road.
@@ -374,7 +375,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
               alpha = smoothstep(0.0, soft + fd, -dE);
             } else if (sIdx < 1.5) {
               col = uGravel * (1.0 + 0.45 * grain);
-              col *= 1.0 + 0.7 * uRoadWear.y * (fract(age * 7.31) - 0.5);
+              col *= 1.0 + 0.7 * uRoadWear.y * (age - 0.5);
               alpha = smoothstep(0.0, 0.9 + fd, -(dEdge + 0.3 * (0.5 + 0.5 * noise)));
             } else {
               // The outer band: a gravel shoulder or a sidewalk with its kerb, out to shoulderW.

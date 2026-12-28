@@ -245,6 +245,23 @@ export function surfaceGround(file: SurfaceFile, baseSize: number, ox: number, o
   };
 }
 
+/** Size of the cells of surfaceAge's value noise (metres). */
+const AGE_CELL = 700;
+
+/** How worn the road surface is at a grid point, 0 (new) to 1 (old): value noise over AGE_CELL
+ *  cells, continuous everywhere (no seams at tile or polygon boundaries). */
+export function surfaceAge(x: number, z: number): number {
+  const u = x / AGE_CELL, v = z / AGE_CELL;
+  const i = Math.floor(u), j = Math.floor(v);
+  let fu = u - i, fv = v - j;
+  fu = fu * fu * (3 - 2 * fu);
+  fv = fv * fv * (3 - 2 * fv);
+  const r = (a: number, b: number) => ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663)) >>> 0) % 1009 / 1008;
+  const a = r(i, j) + (r(i + 1, j) - r(i, j)) * fu;
+  const b = r(i, j + 1) + (r(i + 1, j + 1) - r(i, j + 1)) * fu;
+  return a + (b - a) * fv;
+}
+
 /** Values per vertex of a surface's style: shoulder (or sidewalk) width beyond the edge, sidewalk
  *  (1) or gravel shoulder (0), how far the edges fray, chip seal (1) or asphalt (0). */
 export const STYLE_VALUES = 4;
@@ -316,8 +333,7 @@ export function emitSurfaces(file: SurfaceFile, baseSize: number, h: Float32Arra
           if (poly.maxX - p.offsetX < bx0 || poly.minX - p.offsetX > bx1 || poly.maxZ - p.offsetZ < bz0 || poly.minZ - p.offsetZ > bz1) continue;
           poly.tris ??= triangulate(poly);
           styled(poly);
-          const hash = (((tx * 7919 + tz * 104729 + tile.polys.indexOf(poly) * 2654435761) >>> 0) % 1000) / 1000;
-          emitPolygon(poly, surface, hash, p.offsetX, p.offsetZ, bx0, bx1, bz0, bz1, c, T, height, e, lift, out);
+          emitPolygon(poly, surface, style, p.offsetX, p.offsetZ, bx0, bx1, bz0, bz1, c, T, height, e, lift, out);
         }
       }
     }
@@ -333,8 +349,7 @@ export function emitSurfaces(file: SurfaceFile, baseSize: number, h: Float32Arra
       for (let n = 0; n < tile.lines.length; n++) {
         const line = tile.lines[n];
         if (line.maxX - p.offsetX < bx0 - 1 || line.minX - p.offsetX > bx1 + 1 || line.maxZ - p.offsetZ < bz0 - 1 || line.minZ - p.offsetZ > bz1 + 1) continue;
-        const hash = (((tx * 7919 + tz * 104729 + n * 2654435761) >>> 0) % 1000) / 1000;
-        emitLine(line, hash, p.offsetX, p.offsetZ, bx0, bx1, bz0, bz1, c, T, height, e, lineLift, out);
+        emitLine(line, p.offsetX, p.offsetZ, bx0, bx1, bz0, bz1, c, T, height, e, lineLift, out);
       }
     }
   }
@@ -460,7 +475,7 @@ function emitSkirts(
 
 /** The dashes of a line as strips of quads (mitred at its vertices), each clipped like a polygon. */
 function emitLine(
-  line: SurfaceLine, hash: number, ox: number, oz: number, bx0: number, bx1: number, bz0: number, bz1: number,
+  line: SurfaceLine, ox: number, oz: number, bx0: number, bx1: number, bz0: number, bz1: number,
   c: number, T: number, height: (x: number, z: number) => number, e: number, lift: number, out: RoadMeshOut,
 ): void {
   const xz = line.xz, n = xz.length / 2;
@@ -524,11 +539,12 @@ function emitLine(
       const quad = [left[i * 2], left[i * 2 + 1], left[i * 2 + 2], left[i * 2 + 3], right[i * 2 + 2], right[i * 2 + 3], right[i * 2], right[i * 2 + 1]];
       const sx = (nx[i] + nx[i + 1]) * 0.5, sz = (nz[i] + nz[i + 1]) * 0.5;
       const cx = (pts[i * 2] + pts[i * 2 + 2]) * 0.5, cz = (pts[i * 2 + 1] + pts[i * 2 + 3]) * 0.5;
+      const age = surfaceAge(cx + ox, cz + oz);
       emitConvex(quad, bx0, bx1, bz0, bz1, c, T, height, e, lift, out, (x, z) => {
         // Across the strip, -1 (right) to 1 (left), for the shader's widening at a distance.
         const side = ((x - cx) * sx + (z - cz) * sz) / (hw * (sx * sx + sz * sz) || 1);
         out.att.push(x, z, Math.max(-1, Math.min(1, side)), mode);
-        out.jn.push(sx, sz, hw, hash);
+        out.jn.push(sx, sz, hw, age);
       });
     }
   }
@@ -653,10 +669,11 @@ export function triangulate(poly: { xz: Float64Array; d: Float32Array; holes: nu
 }
 
 function emitPolygon(
-  poly: SurfacePolygon, surface: number, hash: number, ox: number, oz: number, bx0: number, bx1: number, bz0: number, bz1: number,
+  poly: SurfacePolygon, surface: number, style: SurfaceStyle, ox: number, oz: number, bx0: number, bx1: number, bz0: number, bz1: number,
   c: number, T: number, height: (x: number, z: number) => number, e: number, lift: number, out: RoadMeshOut,
 ): void {
   const inv = 1 / c;
+  const sv: number[] = [];
   const xz = poly.xz, d = poly.d, st = poly.style!, tris = poly.tris!;
   const S = STYLE_VALUES;
   const shared = new Map<number, number>();
@@ -714,14 +731,16 @@ function emitPolygon(
             const wb = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / det;
             const wc = 1 - wa - wb;
             const dist = wa * d[ia] + wb * d[ib] + wc * d[ic];
-            const sv = (k: number) => wa * st[ia * S + k] + wb * st[ib * S + k] + wc * st[ic * S + k];
+            // The style where the vertex lies (pieces are at most a cell across), not interpolated
+            // over the polygon's triangles, which can span a junction.
+            style(x + ox, z + oz, sv);
             out.pos.push(x, height(x, z) + lift, z);
             const gx = (height(x + e, z) - height(x - e, z)) / (2 * e);
             const gz = (height(x, z + e) - height(x, z - e)) / (2 * e);
             const nl = Math.hypot(gx, 1, gz);
             out.nrm.push(-gx / nl, 1 / nl, -gz / nl);
-            out.att.push(x, z, dist, SURFACE_MODE + surface + 0.5 * Math.min(1, Math.max(0, sv(3))));
-            out.jn.push(sv(0), sv(1), sv(2), hash);
+            out.att.push(x, z, dist, SURFACE_MODE + surface + 0.5 * Math.min(1, Math.max(0, sv[3])));
+            out.jn.push(sv[0], sv[1], sv[2], surfaceAge(x + ox, z + oz));
           }
           // A convex piece: a fan, wound counter-clockwise seen from above (front faces up).
           const P = out.pos;

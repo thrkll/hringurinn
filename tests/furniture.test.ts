@@ -199,6 +199,26 @@ test('placeRails puts a median down the middle of one road line, and leaves one 
   for (const z of b.zs) assert.equal(z, 84.5);
 });
 
+test('placeRails keeps surveyed medians where surveyed with keepMedians, cut only at bridge decks', () => {
+  // Drawn road surfaces follow the survey: a median rail between two one-way carriageways drawn
+  // as lines whose driven widths overlap it stays put (it would otherwise be dropped as deep in one).
+  const two = roads([
+    [0, [[-100, 80], [300, 80]]],
+    [0, [[300, 85], [-100, 85]]],
+  ]);
+  const wire = rail(10, 'wire', true, [[0, 82.5], [100, 82.5]]);
+  const edge = rail(11, 'beam', false, [[0, 81], [100, 81]]);
+  const placed = placeRails([wire, edge], new RoadIndex(two, DRIVEN).closestRoad(), {
+    clearance: 0.6, step: 2, keepMedians: true, skip: (x) => x > 40 && x < 60,
+  });
+  const pieces = placed.filter((r) => r.median);
+  assert.deepEqual(pieces.map((r) => r.id), [10, 10 * 64 + 1], 'split at the deck');
+  assert.deepEqual([pieces[0].xs[0], pieces[0].xs.at(-1), pieces[1].xs[0], pieces[1].xs.at(-1)], [0, 40, 60, 100]);
+  for (const r of pieces) assert.equal(r.face, 0);
+  for (const r of pieces) for (let k = 0; k < r.xs.length; k++) assert.equal(r.zs[k], 82.5, 'kept as surveyed');
+  assert.ok(!placed.some((r) => !r.median && r.zs.some((z, k) => Math.abs(z - 81) < 1e-6 && (r.xs[k] <= 40 || r.xs[k] >= 60))), 'other rails are still placed off the carriageway');
+});
+
 test('edge posts stand every 50 m on both sides, beyond the shoulder, on the tile only', () => {
   const rs = roads([[0, [[-100, 80], [300, 80]]]]);
   const index = new RoadIndex(rs, DRIVEN);

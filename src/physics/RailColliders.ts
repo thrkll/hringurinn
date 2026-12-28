@@ -10,10 +10,24 @@ import type * as RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { config } from '../config.ts';
 import type { GeoReference } from '../geo/GeoReference.ts';
-import { parseRailFile, placeRails, RAIL_DECK_MARGIN, type RailLine } from '../terrain/furniture.ts';
+import { parseRailFile, placeRails, RAIL_DECK_MARGIN, type PlaceRailOptions, type RailLine } from '../terrain/furniture.ts';
 import type { HeightSampler } from '../terrain/HeightSampler.ts';
-import { rootDistance, type TileIndex } from '../terrain/manifest.ts';
+import { rootDistance, type TerrainManifest, type TileIndex } from '../terrain/manifest.ts';
 import type { RoadNetwork } from '../terrain/RoadNetwork.ts';
+
+/** Rail placement for a region, the same for the drawn rails (tileWorker) and their colliders. */
+export function railOptions(manifest: TerrainManifest): Omit<PlaceRailOptions, 'skip' | 'onOther'> {
+  const r = config.furniture.rails;
+  return {
+    clearance: r.clearance,
+    step: r.step,
+    maxPush: r.maxPush,
+    minPiece: r.minPiece,
+    medianHalf: r.medianHalf,
+    oneWay: (manifest.roads?.classes ?? []).map((c) => r.oneWay.includes(c.name)),
+    keepMedians: !!manifest.surfaces && config.roads.surfaces,
+  };
+}
 
 /** Box length along a rail (metres). */
 const PIECE = 4;
@@ -95,8 +109,7 @@ export class RailColliders {
         out[3] = roads.roadClass;
         return true;
       }, {
-        ...config.furniture.rails,
-        oneWay: (this.index.manifest.roads?.classes ?? []).map((c) => config.furniture.rails.oneWay.includes(c.name)),
+        ...railOptions(this.index.manifest),
         skip: (px, pz) => Number.isFinite(roads.deckAt(px - roads.offsetX, pz - roads.offsetZ, RAIL_DECK_MARGIN)),
         onOther: (px, pz) => {
           const sx = px - roads.offsetX, sz = pz - roads.offsetZ;

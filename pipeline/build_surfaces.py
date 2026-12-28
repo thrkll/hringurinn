@@ -262,10 +262,91 @@ EDGE_MIN_FRAC = 0.45  # ... nor nearer than this share of the class half width (
 # either side of a 2+1 road's middle barrier are surveyed as edge lines)
 
 
-def track_edges(road: Road, hw: float, edges: SegHash) -> tuple[np.ndarray, np.ndarray] | None:
+LANE_MIN, LANE_MAX = 2.6, 4.8  # an edge line this far beyond a tracked one bounds a lane more (m)
+MEDIAN_MAX = 4.5  # another road's edge line this near a tracked one: the median between is paved (m)
+EXTRA_RUN = 30.0  # ... where either runs this long (m)
+OWNER_NEAR = 0.75  # an edge line this much nearer another road's line is that road's (m)
+
+
+class RoadPoints:
+    """The road lines nearest to points (samples every 2 m along the drawn roads)."""
+
+    def __init__(self, roads: list[Road], drawn: list[bool]):
+        from scipy.spatial import cKDTree
+        pts, ids = [], []
+        for k, r in enumerate(roads):
+            if not drawn[r.cls] or r.length <= 0:
+                continue
+            ss = np.linspace(0, r.length, max(2, int(r.length // 2) + 1))
+            pts.append(np.column_stack([np.interp(ss, r.cum, r.xs), np.interp(ss, r.cum, r.zs)]))
+            ids.append(np.full(len(ss), k))
+        self.tree = cKDTree(np.concatenate(pts)) if pts else None
+        self.ids = np.concatenate(ids) if ids else np.zeros(0, dtype=np.int64)
+
+    def other(self, x: np.ndarray, z: np.ndarray, k: int, d: np.ndarray) -> np.ndarray:
+        """True where a road line other than road k lies nearer (x, z) than d - OWNER_NEAR."""
+        if self.tree is None or len(x) == 0:
+            return np.zeros(len(x), dtype=bool)
+        dist, i = self.tree.query(np.column_stack([x, z]))
+        return (self.ids[i] != k) & (dist < d - OWNER_NEAR)
+
+
+def _extra(o: np.ndarray, cands: list[np.ndarray], owned: list[np.ndarray]) -> np.ndarray:
+    """Where a side's tracked edge `o` has a further lane or a narrow median beyond it: the edge
+    to draw instead (NaN elsewhere). A lane: an edge line of the road's own LANE_MIN..LANE_MAX
+    beyond, followed on while it tapers in. A median: another road's edge line within
+    MEDIAN_MAX, paved to the middle (that road paves the other half). Either over EXTRA_RUN."""
+    n = len(o)
+    ext = np.full(n, np.nan)
+    kind = np.zeros(n, dtype=np.int8)  # 1 lane, 2 median
+    for i in range(n):
+        if np.isnan(o[i]) or not len(cands[i]):
+            continue
+        c, own = cands[i], owned[i]
+        lane = c[~own & (c >= o[i] + LANE_MIN) & (c <= o[i] + LANE_MAX)]
+        if len(lane):
+            ext[i] = lane[np.argmin(np.abs(lane - o[i] - 3.5))]
+            kind[i] = 1
+            continue
+        med = c[own & (c > o[i] + 0.5) & (c <= o[i] + MEDIAN_MAX)]
+        if len(med):
+            m = med.min()
+            ext[i] = (o[i] + m) / 2 + 0.3 - EDGE_MARGIN
+            kind[i] = 2
+    # Runs of one kind along a smooth line.
+    keep = np.zeros(n, dtype=bool)
+    i = 0
+    need = int(EXTRA_RUN / TRACK_STEP)
+    while i < n:
+        if not kind[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and kind[j + 1] == kind[i] and abs(ext[j + 1] - ext[j]) < 0.6:
+            j += 1
+        if j - i + 1 >= need:
+            keep[i:j + 1] = True
+            if kind[i] == 1:  # follow the lane's line on as it tapers in
+                for step, start in ((-1, i), (1, j)):
+                    a, last = start + step, ext[start]
+                    while 0 <= a < n and not np.isnan(o[a]) and len(cands[a]):
+                        c = cands[a][~owned[a]]
+                        c = c[(np.abs(c - last) < 0.6) & (c > o[a] + 0.2) & (c <= o[a] + LANE_MAX)]
+                        if not len(c):
+                            break
+                        last = ext[a] = c[np.argmin(np.abs(c - last))]
+                        keep[a] = True
+                        a += step
+        i = j + 1
+    ext[~keep] = np.nan
+    return ext
+
+
+def track_edges(road: Road, hw: float, edges: SegHash, k: int = -1, owners: RoadPoints | None = None) -> tuple[np.ndarray, np.ndarray] | None:
     """Surveyed edge-line offsets (left, right; NaN where none) every TRACK_STEP metres along a
     road, following each side's line continuously (Viterbi over the lines crossing each
-    cross-section: near the class width at first, smooth along the road, gaps allowed)."""
+    cross-section: near the class width at first, smooth along the road, gaps allowed), then
+    widened over a further lane or a narrow median (_extra; `k`: the road's index in `owners`)."""
     reach = hw + TRACK_REACH
     cand = edges.near(road.box, reach)
     if len(cand) == 0:
@@ -287,16 +368,26 @@ def track_edges(road: Road, hw: float, edges: SegHash) -> tuple[np.ndarray, np.n
     ok = (np.abs(dot) > 0.9) & (t * ln > -0.2) & ((t - 1) * ln < 0.2) & (np.abs(off) <= reach) & (np.abs(off) >= emin)
     if not ok.any():
         return None
+    other = np.zeros_like(ok)
+    if owners is not None:
+        other[ok] = owners.other(qx[ok], qz[ok], k, np.abs(off[ok]))
     result = []
     for side in (1.0, -1.0):
-        cands = []
+        cands, alls, owned = [], [], []
         for i in range(n):
-            o = side * off[i][ok[i] & (side * off[i] > 0)]
-            o = np.unique(np.round(o, 2))
+            sel = ok[i] & (side * off[i] > 0)
+            a = np.round(side * off[i][sel], 2)
+            alls.append(a)
+            owned.append(other[i][sel])
+            o = np.unique(a)
             if len(o) > 6:
                 o = o[np.argsort(np.abs(o - hw))[:6]]
             cands.append(o)
-        result.append(_viterbi(cands, hw))
+        tracked = _viterbi(cands, hw)
+        if owners is not None:
+            ext = _extra(tracked, alls, owned)
+            tracked = np.where(np.isnan(ext), tracked, np.fmax(tracked, ext))
+        result.append(tracked)
     if np.all(np.isnan(result[0])) and np.all(np.isnan(result[1])):
         return None
     return result[0], result[1]
@@ -639,11 +730,12 @@ def prepare(roads: list[Road], classes: list[dict], edges: SegHash, city: list[d
             for cz in range(int(b[1] // cell), int(b[3] // cell) + 1):
                 cindex.setdefault((cx, cz), []).append(k)
     tracked = 0
-    for r in roads:
+    owners = RoadPoints(roads, drawn)
+    for k, r in enumerate(roads):
         if not drawn[r.cls]:
             continue
         hw = hw_cls[r.cls]
-        prof = track_edges(r, hw, edges) if classes[r.cls]["surface"] == "paved" and len(edges.segs) else None
+        prof = track_edges(r, hw, edges, k, owners) if classes[r.cls]["surface"] == "paved" and len(edges.segs) else None
         if prof is not None:
             tracked += 1
             r.resample(4.0)  # (resets the road's state)

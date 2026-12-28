@@ -216,8 +216,8 @@ widths (Vegagerðin's edge lines; in Reykjavík the city's own survey of carriag
 lines and kerbs), by `pipeline/build_surfaces.py`. Bridges are built
 with the roads by `build_terrain.py`: spans from OpenStreetMap bridge ways, structure, width and
 name from Vegagerðin's bridge register (CC BY 4.0). Run
-`build_buildings.py`, `build_places.py`, `build_features.py`, `build_ground.py`, `build_rails.py`,
-`build_markings.py`, `build_surfaces.py` (after `build_markings.py`) and `build_trees.py` (after `build_buildings.py`) after `build_terrain.py`,
+`build_buildings.py`, `build_places.py`, `build_features.py`, `build_ground.py`,
+`build_markings.py`, `build_rails.py` and `build_surfaces.py` (both after `build_markings.py`) and `build_trees.py` (after `build_buildings.py`) after `build_terrain.py`,
 which replaces the region's folder.
 
 ```bash
@@ -228,8 +228,8 @@ python -m venv .venv
 .venv/Scripts/python pipeline/build_places.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_features.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_ground.py pipeline/regions/sw.json
-.venv/Scripts/python pipeline/build_rails.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_markings.py pipeline/regions/sw.json
+.venv/Scripts/python pipeline/build_rails.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_surfaces.py pipeline/regions/sw.json    # road surfaces
 .venv/Scripts/python pipeline/build_trees.py pipeline/regions/sw.json      # about 20 min (photo tiles cached)
 ```

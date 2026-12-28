@@ -24,6 +24,7 @@ import type { RootManifest, TileIndex, TileInfo } from './manifest.ts';
 import type { RoadMeshArrays, RoadMeshParams } from './roads.ts';
 import type { FurnitureArrays, FurnitureParams } from './furniture.ts';
 import { TileLoader } from './TileLoader.ts';
+import { railOptions } from '../physics/RailColliders.ts';
 import type { FurnitureRequest, SurfaceRequest, TileWorkerRequest } from './tileWorker.ts';
 
 /** Base tiles whose drivable surfaces are kept for the physics (most recent). */
@@ -489,7 +490,7 @@ export class TerrainManager {
       posts,
       railsUrl: posts ? this.index.railFileUrl(rx, ry) : null,
       params: { ...base, cellSize: info.cellSize, offsetX: info.west - grid.originX, offsetZ: grid.originY - info.north },
-      rails: { clearance: config.furniture.rails.clearance, maxPush: config.furniture.rails.maxPush, minPiece: config.furniture.rails.minPiece, medianHalf: config.furniture.rails.medianHalf, oneWay: (this.index.manifest.roads?.classes ?? []).map((c) => config.furniture.rails.oneWay.includes(c.name)) },
+      rails: railOptions(this.index.manifest),
       bridges,
       walls,
     };

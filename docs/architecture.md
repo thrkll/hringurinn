@@ -539,8 +539,11 @@ stores the car's projected position and heading every 5 s when it is dry and int
   roads meet, an outer band for shoulders and sidewalks, and the painted lines and kerbs. The
   worker fetches the base tiles under a tile, triangulates the polygons once (earcut) and clips
   them to the base tile and the tile's grid triangles, so they lie on the drawn terrain at every
-  level of detail; each vertex carries its distance to the edge for the shader's fade and fray.
-  Junction shapes are off, ribbons remain on bridge decks and for tracks. `RoadNetwork` loads the
+  level of detail; each vertex carries its distance to the edge for the shader's fade and fray,
+  the style of the road it lies on (shoulder, sidewalk, fray, chip seal: of the widest road whose
+  driven width covers it, so the main road's surface runs through a junction) and an age for
+  wear and tone (`surfaceAge`: value noise over 700 m cells, so it never changes at a tile or
+  polygon boundary). Junction shapes are off, ribbons remain on bridge decks and for tracks. `RoadNetwork` loads the
   base tiles within 400 m of the car for grip (`SurfaceIndex`, on the same triangles) and edge
   posts stand the same distance beyond the real edge. `?surf=0` returns to the ribbons.
   - *Own heights* (the files' fifth element): on base-level tiles the worker lowers the terrain
@@ -682,7 +685,12 @@ stores the car's projected position and heading every 5 s when it is dry and int
       pushed out of the driven width like a side rail. A rail lying mostly deep inside a road with a driven half width
       ≥ `medianHalf` (6 m: motorways, 2+1 roads) is taken for an unmarked median;
     - splits rails where points were dropped (pieces under 4 m go) and sets each rail's road
-      side by majority vote. Points under or on a bridge deck (within `RAIL_DECK_MARGIN`, 1.5 m,
+      side by majority vote.
+    Where the region has road surfaces (`keepMedians`), surveyed median rails stay where
+    surveyed, split only at bridge decks: the surfaces follow the same survey, so the median
+    lies between their carriageways. The worker places each root's rails once against its own
+    `RoadIndex` with class widths, as `RailColliders` does (`railOptions`), so the drawn rails
+    and their colliders agree. Points under or on a bridge deck (within `RAIL_DECK_MARGIN`, 1.5 m,
       of one; the worker and `RailColliders` use the same test) are left alone.
     W-beams have four tilted rows (lit like the real profile) and posts every 2 m on the far side;
     wire rope, pipe and New Jersey concrete profiles are drawn too. Heights come from the tile's

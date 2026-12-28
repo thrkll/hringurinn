@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   carveTerrain, emitSurfaces, latticeHeight, LINE_MODE, parseSurfaceTile, SURFACE_GRAVEL, SURFACE_MODE, SURFACE_OUTER, SURFACE_PAVED,
-  SurfaceIndex, surfaceKey, type RawSurfaceHeights, type RawSurfaceTile, type SkirtOut, type SurfaceFile,
+  surfaceAge, SurfaceIndex, surfaceKey, type RawSurfaceHeights, type RawSurfaceTile, type SkirtOut, type SurfaceFile,
 } from '../src/terrain/surfaces.ts';
 import type { RoadMeshOut, RoadMeshParams } from '../src/terrain/roads.ts';
 
@@ -254,4 +254,16 @@ test('a surface with its own heights is drawn at them, with skirts down to the t
     else if (skirts.pos[v + 1] < 0.1) foot++;
   }
   assert.ok(top > 0 && foot > 0, `skirt tops ${top}, feet ${foot}`);
+});
+
+test('surfaceAge is continuous across the map and within 0..1', () => {
+  let lo = 1, hi = 0;
+  for (let k = 0; k < 4000; k++) {
+    const x = -3000 + k * 1.7, z = 500 + k * 0.9;
+    const a = surfaceAge(x, z);
+    lo = Math.min(lo, a);
+    hi = Math.max(hi, a);
+    assert.ok(Math.abs(surfaceAge(x + 0.05, z + 0.05) - a) < 0.01, `step at ${x}, ${z}`);
+  }
+  assert.ok(lo >= 0 && hi <= 1 && hi - lo > 0.3, `range ${lo}..${hi}`);
 });
