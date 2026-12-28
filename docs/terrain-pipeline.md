@@ -189,8 +189,9 @@ cycle symbols): one polygon per stripe or symbol, kept as outlines with holes in
 `build_markings.py`) turn the road lines into the carriageways' real outlines, per base tile:
 - *Widths*: on national roads each side follows Vegagerðin's surveyed edge line, tracked along the
   road (a Viterbi pass over the candidate lines every 2 m; the asphalt reaches 0.35 m beyond the
-  line); gaps up to 60 m are bridged, longer ones ease to the class width. Other roads use their
-  class width.
+  line; lines nearer the road line than 45% of the class half width are not edges: they are the
+  solid lines either side of a 2+1 road's barrier); gaps up to 60 m are bridged, longer ones ease
+  to the class width. Other roads use their class width.
 - *City surveys*: where Reykjavík's LUKR maps the carriageways and car parks (Samgönguflákar,
   `TEG` 11–15 and 21–23, fetched by `pipeline/fetch_cityroads.py` with
   `pipeline/cityroads/reykjavik.json`), those polygons replace the lines' own outline. Its

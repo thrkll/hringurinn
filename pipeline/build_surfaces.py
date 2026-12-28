@@ -223,7 +223,9 @@ class SegHash:
 
 TRACK_STEP = 2.0
 TRACK_REACH = 7.0  # beyond the class half width (lane gains)
-EDGE_MIN = 1.2
+EDGE_MIN = 1.2  # edge lines nearer the road line than this are not its edges (m) ...
+EDGE_MIN_FRAC = 0.45  # ... nor nearer than this share of the class half width (the solid lines
+# either side of a 2+1 road's middle barrier are surveyed as edge lines)
 
 
 def track_edges(road: Road, hw: float, edges: SegHash) -> tuple[np.ndarray, np.ndarray] | None:
@@ -247,7 +249,8 @@ def track_edges(road: Road, hw: float, edges: SegHash) -> tuple[np.ndarray, np.n
     t = ((px - ax) * dx + (pz - az) * dz) / ll
     qx, qz = ax + dx * t, az + dz * t
     off = (qx - px) * tz - (qz - pz) * tx  # + left
-    ok = (np.abs(dot) > 0.9) & (t * ln > -0.2) & ((t - 1) * ln < 0.2) & (np.abs(off) <= reach) & (np.abs(off) >= EDGE_MIN)
+    emin = max(EDGE_MIN, EDGE_MIN_FRAC * hw)
+    ok = (np.abs(dot) > 0.9) & (t * ln > -0.2) & ((t - 1) * ln < 0.2) & (np.abs(off) <= reach) & (np.abs(off) >= emin)
     if not ok.any():
         return None
     result = []

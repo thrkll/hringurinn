@@ -11,9 +11,10 @@
  *    game draws them). Flags a GAP (the route point on no road), a WAIST (the width dips by more
  *    than 2.5 m and recovers within 200 m) and a STEP (the width jumps by more than 3 m within 8 m).
  * 3. In the browser: the car drives the route at up to `speed` m/s (slower in bends) with a
- *    steering controller, keeping right on two-way roads. Logs stretches where a wheel is off the
- *    road surface while the car is on the route line, vertical jolts (the physics surface steps),
- *    stops and impacts, and takes a chase-view screenshot at every flagged place.
+ *    steering controller, keeping right on two-way roads (by the drawn surfaces' real widths where
+ *    the region has them). Logs stretches where a wheel is off the road surface while the car is
+ *    on the route line, vertical jolts (the physics surface steps), stops and impacts, and takes a
+ *    chase-view screenshot at every flagged place.
  *
  * Writes test-results/highway/report.json and the screenshots there; prints a summary.
  */
@@ -357,9 +358,47 @@ page.on('pageerror', (e) => pageErrors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && pageErrors.push(m.text()));
 await page.goto(url.href);
 await page.waitForFunction(() => window.app?.state === 'driving', null, { timeout: 120000 });
-// The path to follow: keep right on two-way roads (half the driven half width), centre on one-way ones.
-const path = route.map((p) => {
-  const r = roads[p.road], off = r.directed ? 0 : half(r.cls) / 2;
+// The drawn road surfaces (src/terrain/surfaces.ts), where the region has them: the driven half
+// width right of the line is the real one there, not the class's.
+const { parseSurfaceTile, SurfaceIndex, surfaceKey, SURFACE_OUTER } = await import('../src/terrain/surfaces.ts');
+let surf = null;
+if (manifest.surfaces) {
+  const sm = manifest.surfaces, file = { tiles: new Map() };
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const p of route) { x0 = Math.min(x0, p.x); z0 = Math.min(z0, p.z); x1 = Math.max(x1, p.x); z1 = Math.max(z1, p.z); }
+  for (const [tx, tz] of sm.tiles) {
+    if ((tx + 1) * sm.baseSize < x0 - 50 || tx * sm.baseSize > x1 + 50 || (tz + 1) * sm.baseSize < z0 - 50 || tz * sm.baseSize > z1 + 50) continue;
+    const raw = JSON.parse(gunzipSync(readFileSync(`${base}/${sm.path.replace('{x}', tx).replace('{y}', tz)}`)).toString('utf8'));
+    file.tiles.set(surfaceKey(tx, tz), parseSurfaceTile(tx, tz, raw));
+  }
+  surf = new SurfaceIndex(file, sm.baseSize);
+}
+/** How far the drawn paved or gravel surface reaches right (side 1) or left (-1) of route point p
+ *  (m), NaN where none is drawn under it. */
+const edge = (p, max, side) => {
+  if (!surf) return NaN;
+  for (let u = 0; u <= max; u += 0.25) {
+    if (!(surf.at(p.x - p.tz * u * side, p.z + p.tx * u * side) && surf.surface !== SURFACE_OUTER)) return u === 0 ? NaN : u - 0.125;
+  }
+  return max;
+};
+// The path to follow: keep right on two-way roads (half the class's half width, nearer the line
+// where the drawn surface is narrower), the middle of the carriageway on one-way ones (the road
+// line may lie off it); smoothed over about 30 m so that the car does not weave.
+const offs = route.map((p) => {
+  const r = roads[p.road], max = half(r.cls) + 4;
+  const right = edge(p, max, 1);
+  if (r.directed) {
+    const left = edge(p, max, -1);
+    return Number.isFinite(right) && Number.isFinite(left) && right < max && left < max ? (right - left) / 2 : 0;
+  }
+  // (Not further left than the class's lane: a 2+1 road's barrier stands near its line.)
+  return Number.isFinite(right) && right > 1.5 ? Math.min(half(r.cls) / 2, right - 1.2) : half(r.cls) / 2;
+});
+const path = route.map((p, i) => {
+  let sum = 0, n = 0;
+  for (let k = Math.max(0, i - 7); k <= Math.min(route.length - 1, i + 7); k++) { sum += offs[k]; n++; }
+  const off = sum / n;
   return [Number((p.x - p.tz * off).toFixed(2)), Number((p.z + p.tx * off).toFixed(2)), Number(p.s.toFixed(1))];
 });
 /** Installs the driving controller in the page, starting at path index `from`. */
