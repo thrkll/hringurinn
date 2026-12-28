@@ -87,8 +87,14 @@ export function parseMarkingFile(raw: RawMarkingFile): MarkingFile {
       z = nz;
     }
   }
+  const areas = parseMarkingAreas(raw.areas ?? []);
+  return { segs: new Float64Array(segs), hash, areas };
+}
+
+/** Painted shapes: [kind, rings, then per ring: points, x0, z0, dx, dz, ...] (cm, delta coded). */
+export function parseMarkingAreas(raw: number[][]): MarkingArea[] {
   const areas: MarkingArea[] = [];
-  for (const a of raw.areas ?? []) {
+  for (const a of raw) {
     const xz: number[] = [];
     const holes: number[] = [];
     let i = 2;
@@ -111,7 +117,7 @@ export function parseMarkingFile(raw: RawMarkingFile): MarkingFile {
     }
     areas.push({ kind: a[0], xz, holes, minX, minZ, maxX, maxZ });
   }
-  return { segs: new Float64Array(segs), hash, areas };
+  return areas;
 }
 
 /**
@@ -119,7 +125,7 @@ export function parseMarkingFile(raw: RawMarkingFile): MarkingFile {
  * metres above the tile's surface. Shapes `skip` refuses (on a bridge deck, off the drawn road)
  * are left out. A shape is drawn on every tile it touches, each tile its own part.
  */
-export function emitMarkingAreas(file: MarkingFile, h: Float32Array, p: RoadMeshParams, out: RoadMeshOut, lift: number, skip?: (a: MarkingArea) => boolean): void {
+export function emitMarkingAreas(file: { areas: MarkingArea[] }, h: Float32Array, p: RoadMeshParams, out: RoadMeshOut, lift: number, skip?: (a: MarkingArea) => boolean): void {
   const c = p.cellSize, T = p.tileCells, size = T * c;
   const inv = 1 / c;
   const e = c * 0.5;

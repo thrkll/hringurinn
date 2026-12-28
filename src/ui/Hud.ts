@@ -75,6 +75,7 @@ export class Hud {
     if (manifest.markings) parts.push(tr('markings', 'yfirborðsmerkingar'));
     const roadsWhat = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} ${tr('and', 'og')} ${parts[parts.length - 1]}` : parts[0];
     if (rd) $('attribution').append(` · ${roadsWhat}: `, link(rd.attribution, rd.url), ` (${rd.downloaded}), `, link(rd.license, rd.licenseUrl));
+    for (const src of manifest.surfaces?.sources ?? []) $('attribution').append(` · ${tr('Road surfaces', 'Yfirborð gatna')}: `, link(src.attribution, src.url), ` (${src.license})`);
     const ld = manifest.bareGround?.lidar;
     if (ld) $('attribution').append(` · ${tr('Ground survey', 'Landmæling')}: `, link(ld.attribution, ld.url), ', ', link(ld.license, ld.licenseUrl));
     // Aerial photos read offline for roof colours and trees, one credit per photo.

@@ -77,7 +77,9 @@ export class SurfaceModel {
       this.onRoad = true;
       this.roadName = roads.roadName;
       this.roadClass = roads.roadClass;
-      return this.classSurface[roads.roadClass] ?? 0;
+      // The drawn surface where there are surface polygons, else the road class's.
+      const drawn = roads.roadSurface ? this.keys.indexOf(roads.roadSurface) : -1;
+      return drawn >= 0 ? drawn : (this.classSurface[roads.roadClass] ?? 0);
     }
     this.onRoad = false;
     this.roadName = '';

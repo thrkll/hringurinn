@@ -16,6 +16,7 @@ import { config } from '../config.ts';
 import { rootDistance, type TileIndex } from './manifest.ts';
 import { BridgeIndex } from './bridges.ts';
 import { dropInside, parseRoadFile, type RoadClassInfo, type RoadFile } from './roads.ts';
+import { parseSurfaceTile, SurfaceIndex, surfaceKey, SURFACE_GRAVEL, SURFACE_OUTER, type RawSurfaceTile, type SurfaceFile } from './surfaces.ts';
 
 export type RoadFileFetcher = (url: string) => Promise<RoadFile>;
 
@@ -32,6 +33,21 @@ export async function fetchRoadFile(url: string): Promise<RoadFile> {
 }
 
 const cellKey = (cx: number, cz: number): number => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
+
+/** Road-surface tiles are loaded within this distance of the vehicle (metres). */
+const SURFACE_RADIUS = 400;
+
+/** Fetches a road-surface tile (surfaces.ts), gzip JSON like the road files. */
+async function fetchSurfaceTile(url: string): Promise<RawSurfaceTile> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  let buf = new Uint8Array(await res.arrayBuffer());
+  if (buf[0] === 0x1f && buf[1] === 0x8b) {
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+    buf = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return JSON.parse(new TextDecoder().decode(buf)) as RawSurfaceTile;
+}
 
 export class RoadNetwork {
   readonly classes: RoadClassInfo[];
@@ -50,6 +66,8 @@ export class RoadNetwork {
   roadName = '';
   /** Lateral distance of the point from the centreline (metres). */
   distance = Infinity;
+  /** Result of onRoad() on surface polygons: the drawn surface there ('paved', 'gravel'), else ''. */
+  roadSurface = '';
   /** Result of nearest(): closest centreline point (scene coordinates) and the road's heading there. */
   nearX = 0;
   nearZ = 0;
@@ -77,6 +95,14 @@ export class RoadNetwork {
   private readonly bz: number[] = [];
   private readonly segRoad: number[] = [];
   private readonly hash = new Map<number, number[]>();
+  /** Road-surface base tiles (surfaces.ts) near the vehicle, where the region has them: the
+   *  driving surface's "on the road" test uses the drawn outlines there instead of the class
+   *  widths. Requested ones by key (loaded or loading). */
+  private readonly surfaceFile: SurfaceFile = { tiles: new Map() };
+  private readonly surfaceRequested = new Set<number>();
+  private surfaceIndex: SurfaceIndex | null = null;
+  /** The 100 m cell of the last surface update: tiles are looked up again only when it changes. */
+  private surfaceCell = -1;
 
   constructor(index: TileIndex, offsetX: number, offsetZ: number, fetchFile: RoadFileFetcher = fetchRoadFile, cellSize = config.surfaces.roadHashCell) {
     this.index = index;
@@ -87,6 +113,43 @@ export class RoadNetwork {
     this.classes = index.manifest.roads?.classes ?? [];
     this.halfWidths = this.classes.map((c) => c.width / 2);
     this.maxHalfWidth = Math.max(0, ...this.halfWidths);
+  }
+
+  /** Loads the surface tiles within SURFACE_RADIUS of grid point (gx, gz); drops far ones. */
+  private updateSurfaces(gx: number, gz: number): void {
+    const m = this.index.manifest.surfaces;
+    if (!m || !config.roads.surfaces) return;
+    const cell = Math.floor(gx / 100) * 65536 + Math.floor(gz / 100);
+    if (cell === this.surfaceCell) return;
+    this.surfaceCell = cell;
+    this.surfaceIndex ??= new SurfaceIndex(this.surfaceFile, m.baseSize);
+    for (const [tx, tz, url] of this.index.surfaceTiles(gx - SURFACE_RADIUS, gz - SURFACE_RADIUS, gx + SURFACE_RADIUS, gz + SURFACE_RADIUS)) {
+      const key = surfaceKey(tx, tz);
+      if (this.surfaceRequested.has(key)) continue;
+      this.surfaceRequested.add(key);
+      fetchSurfaceTile(url).then(
+        (raw) => {
+          if (this.surfaceRequested.has(key)) this.surfaceFile.tiles.set(key, parseSurfaceTile(tx, tz, raw));
+        },
+        (err) => {
+          console.warn(`Surface tile ${url} failed:`, err);
+          this.surfaceRequested.delete(key);
+        },
+      );
+    }
+    const b = m.baseSize, keep = SURFACE_RADIUS + 2 * b;
+    for (const key of this.surfaceRequested) {
+      const tx = Math.floor(key / 65536), tz = key % 65536;
+      if (Math.abs((tx + 0.5) * b - gx) <= keep && Math.abs((tz + 0.5) * b - gz) <= keep) continue;
+      this.surfaceRequested.delete(key);
+      this.surfaceFile.tiles.delete(key);
+    }
+  }
+
+  /** The surface index where it covers grid point (x, z) (that tile loaded), or null. */
+  private surfaceAt(gx: number, gz: number): SurfaceIndex | null {
+    const idx = this.surfaceIndex;
+    return idx && this.surfaceFile.tiles.size > 0 && idx.covers(gx, gz) ? idx : null;
   }
 
   /** Number of distinct roads loaded. */
@@ -132,6 +195,7 @@ export class RoadNetwork {
         this.files.set(key, pending);
       }
     }
+    this.updateSurfaces(gx, gz);
     // Drop the files of root tiles far away and rebuild the index from the rest.
     let dropped = false;
     for (const [key, state] of this.files) {
@@ -344,8 +408,31 @@ export class RoadNetwork {
     return true;
   }
 
-  /** Whether scene (x, z) lies on a road's driven surface (half width + margin); fills the result fields. */
+  /**
+   * Whether scene (x, z) lies on a road's driven surface (within `margin` of its edge); fills the
+   * result fields. Where the region has surface polygons, their outlines (and the outer band's
+   * distances, for the margin); on bridge decks and elsewhere the centreline and class width.
+   */
   onRoad(x: number, z: number, margin: number, y = NaN): boolean {
+    this.roadSurface = '';
+    const surf = this.surfaceAt(x + this.offsetX, z + this.offsetZ);
+    if (surf && !(y === y && this.roadSpans.length && Number.isFinite(this.bridges.heightAt(x + this.offsetX, z + this.offsetZ, 1, y)))) {
+      const on = surf.at(x + this.offsetX, z + this.offsetZ) && (surf.surface !== SURFACE_OUTER || surf.d <= margin);
+      if (on && surf.surface !== SURFACE_OUTER) this.roadSurface = surf.surface === SURFACE_GRAVEL ? 'gravel' : 'paved';
+      if (on && this.query(x, z, this.maxHalfWidth + 30, y)) return true;
+      if (on) {
+        this.found = true; // a surveyed surface with no road line near (a car park)
+        this.roadId = -1;
+        this.roadClass = -1;
+        this.roadName = '';
+        return true;
+      }
+      this.found = false;
+      this.roadId = -1;
+      this.roadClass = -1;
+      this.roadName = '';
+      return false;
+    }
     if (this.query(x, z, this.maxHalfWidth + margin, y) && this.distance <= this.halfWidths[this.roadClass] + margin) return true;
     this.found = false;
     this.roadId = -1;

@@ -166,6 +166,17 @@ export interface TerrainManifest {
     count: number;
   };
   /** Guard rails (pipeline/build_rails.py): Vegagerðin's register, one file per root tile. */
+  /** Road surfaces as polygons (pipeline/build_surfaces.py), one file per root tile. */
+  surfaces?: {
+    /** Path relative to the manifest, with {x} and {y} for the base tile. */
+    path: string;
+    /** Base tile size (metres). */
+    baseSize: number;
+    surfaces: string[];
+    sources: { dataset: string; attribution: string; license: string; url: string }[];
+    /** Base tiles with a file: [x, y]. */
+    tiles: [number, number][];
+  } | null;
   /** Surveyed road markings (pipeline/build_markings.py), one file per root tile. */
   markings?: {
     dataset: string;
@@ -292,6 +303,7 @@ export class TileIndex {
   private readonly rootState = new Map<number, { loaded: boolean; roads: boolean }>();
   private railRoots: Set<number> | null = null;
   private markingRoots: Set<number> | null = null;
+  private surfaceSet: Set<number> | null = null;
 
   constructor(manifest: TerrainManifest, baseUrl: string) {
     this.manifest = manifest;
@@ -370,6 +382,22 @@ export class TileIndex {
     const [rx, ry] = this.rootOf(info);
     if (!this.rootState.get(rx * 65536 + ry)?.roads) return null;
     return this.baseUrl + roads.path.replace('{x}', String(rx)).replace('{y}', String(ry));
+  }
+
+  /** The road-surface base tiles (pipeline/build_surfaces.py) in the grid box [x0, x1) × [z0, z1)
+   *  (metres from the grid origin) that have a file: [tx, tz, url] each. */
+  surfaceTiles(x0: number, z0: number, x1: number, z1: number): [number, number, string][] {
+    const m = this.manifest.surfaces;
+    if (!m) return [];
+    this.surfaceSet ??= new Set(m.tiles.map(([x, y]) => x * 65536 + y));
+    const out: [number, number, string][] = [];
+    const b = m.baseSize;
+    for (let tz = Math.floor(z0 / b); tz * b < z1; tz++) {
+      for (let tx = Math.floor(x0 / b); tx * b < x1; tx++) {
+        if (this.surfaceSet.has(tx * 65536 + tz)) out.push([tx, tz, this.baseUrl + m.path.replace('{x}', String(tx)).replace('{y}', String(tz))]);
+      }
+    }
+    return out;
   }
 
   /** URL of the road-marking file of the root tile holding a tile, or null if it has none. */

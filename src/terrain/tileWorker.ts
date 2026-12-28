@@ -11,6 +11,7 @@ import { Builder } from './meshBuilder.ts';
 import { buildJunctions, emitJunctions, junctionsDrawn, type Junction, type JunctionOptions } from './junctions.ts';
 import { emitWalls, type WallParams } from './walls.ts';
 import { emitMarkingAreas, markRoads, parseMarkingFile, type MarkingArea, type MarkingFile, type RawMarkingFile } from './markings.ts';
+import { emitSurfaces, parseSurfaceTile, STYLE_VALUES, SURFACE_OUTER, SurfaceIndex, surfaceKey, type RawSurfaceTile, type SurfaceFile, type SurfaceTile } from './surfaces.ts';
 
 export interface TileWorkerRequest {
   id: number;
@@ -28,7 +29,7 @@ export interface TileWorkerRequest {
   waterMesh?: WaterMeshParams | null;
   /** Also build the road ribbons on this tile from this road file (with a mesh only), with the
    *  surveyed markings of this file, if any, and their painted shapes when `paint` is set. */
-  roads?: { url: string; markingsUrl?: string | null; paint?: boolean; params: RoadMeshParams } | null;
+  roads?: { url: string; markingsUrl?: string | null; paint?: boolean; surfaces?: SurfaceRequest | null; params: RoadMeshParams } | null;
   /** Also build edge posts and guard rails (with roads only); rails from this file, if any. */
   furniture?: FurnitureRequest | null;
 }
@@ -92,6 +93,52 @@ function junctions(file: RoadFile, drivenHalf: number[], options: JunctionOption
   let js = junctionsOf.get(file);
   if (!js) junctionsOf.set(file, (js = buildJunctions(file.roads, meetsOf.get(file) ?? [], drivenHalf, options)));
   return js;
+}
+
+/** Road surfaces as polygons (surfaces.ts) instead of the ribbons of the classes they cover. */
+export interface SurfaceRequest {
+  /** The base tiles under the tile that have surfaces: [tx, tz, url] each. */
+  tiles: [number, number, string][];
+  /** Base tile size (metres): the polygons are stored per base tile. */
+  baseSize: number;
+  /** Per class: drawn as surfaces (ribbons only on bridge decks). */
+  classes: boolean[];
+  /** Per class, STYLE_VALUES each (surfaces.ts SurfaceStyle): shoulder width, sidewalk, fraying, chip seal. */
+  style: number[];
+}
+
+/** Parsed surface tiles, by URL; the most recently used ones are kept. */
+const surfaceTiles = new Map<string, Promise<SurfaceTile>>();
+const SURFACE_TILES_KEPT = 256;
+
+function surfaceTile(tx: number, tz: number, url: string): Promise<SurfaceTile> {
+  let tile = surfaceTiles.get(url);
+  if (tile) {
+    surfaceTiles.delete(url);
+    surfaceTiles.set(url, tile);
+  } else {
+    if (surfaceTiles.size >= SURFACE_TILES_KEPT) surfaceTiles.delete(surfaceTiles.keys().next().value!);
+    tile = readTile(url).then((r) => parseSurfaceTile(tx, tz, JSON.parse(new TextDecoder().decode(r.data)) as RawSurfaceTile));
+    tile.catch(() => surfaceTiles.delete(url));
+    surfaceTiles.set(url, tile);
+  }
+  return tile;
+}
+
+/** The surface tiles of a request, together (null if any fails: the ribbons). */
+async function surfaceFile(req: SurfaceRequest): Promise<SurfaceFile | null> {
+  try {
+    const tiles = await Promise.all(req.tiles.map(([tx, tz, url]) => surfaceTile(tx, tz, url)));
+    return { tiles: new Map(tiles.map((t) => [surfaceKey(t.tx, t.tz), t])) };
+  } catch {
+    return null;
+  }
+}
+
+/** Signed distance to the drawn surface's edge (furniture placement against the real edges). */
+function surfaceEdge(file: SurfaceFile, baseSize: number): (x: number, z: number) => number {
+  const idx = new SurfaceIndex(file, baseSize);
+  return (x, z) => (idx.at(x, z) ? idx.d : NaN);
 }
 
 /** Painted shapes lie this much above the ribbons (metres). */
@@ -159,6 +206,21 @@ function offRoad(a: MarkingArea, decks: BridgeIndex, ri: RoadIndex): boolean {
   return false;
 }
 
+/** Painted shapes reaching this far beyond a surface polygon's edge are left out (metres). */
+const PAINT_SURFACE_REACH = 0.3;
+
+/** offRoad against the drawn surface polygons, where they cover a vertex (the ribbons elsewhere). */
+function offSurface(a: MarkingArea, decks: BridgeIndex, ri: RoadIndex, idx: SurfaceIndex): boolean {
+  if (Number.isFinite(decks.heightAt(0.5 * (a.minX + a.maxX), 0.5 * (a.minZ + a.maxZ), 1))) return true;
+  for (let i = 0; i < a.xz.length; i += 2) {
+    const x = a.xz[i], z = a.xz[i + 1];
+    if (idx.covers(x, z)) {
+      if (!idx.at(x, z) || (idx.surface === SURFACE_OUTER && idx.d > PAINT_SURFACE_REACH)) return true;
+    } else if (!ri.closest(x, z, 25) || ri.clear > PAINT_REACH) return true;
+  }
+  return false;
+}
+
 /** Guard rails per root, placed beside that root's roads; kept as long as the road file. */
 const railFiles = new Map<string, Promise<RailFile>>();
 
@@ -211,9 +273,46 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         }
       }
       const ri = roadIndex(file, rp.drivenHalf);
-      let shapes: { drawn: Uint8Array; emit: (out: RoadMeshOut) => void } | undefined;
+      let shapes: { drawn: Uint8Array; emit: (out: RoadMeshOut) => void; separate?: boolean } | undefined;
       const paint = req.roads.paint && markings && markings.areas.length > 0 ? markings : null;
-      if (rp.junctions || paint) {
+      const sr = req.roads.surfaces;
+      const surfaces = sr ? await surfaceFile(sr) : null;
+      if (surfaces && sr) {
+        // Surfaces replace the junction shapes and the ribbons of their classes (but on decks).
+        const surf = surfaces;
+        rp.junctions = null;
+        rp.surfaced = sr.classes;
+        const decks = deckIndex(file);
+        const lift = rp.lifts[0] ?? 0.03;
+        const roads = file.roads;
+        const style = (x: number, z: number, out: number[]) => {
+          out.length = STYLE_VALUES;
+          if (!ri.closest(x, z, 40)) {
+            out.fill(0);
+            return;
+          }
+          const cls = roads[ri.road].cls;
+          for (let k = 0; k < STYLE_VALUES; k++) out[k] = sr.style[cls * STYLE_VALUES + k] ?? 0;
+        };
+        const sidx = new SurfaceIndex(surf, sr.baseSize);
+        shapes = {
+          drawn: new Uint8Array(0),
+          separate: true,
+          emit: (out) => {
+            emitSurfaces(surf, sr.baseSize, heights, rp, out, lift, style, lift + PAINT_LIFT);
+            if (paint) emitMarkingAreas(paint, heights, rp, out, lift + PAINT_LIFT, (a) => offSurface(a, decks, ri, sidx));
+            // City-surveyed shapes, from the base tile holding their centre where it is at hand.
+            const b = sr.baseSize;
+            for (const [key, tile] of surf.tiles) {
+              if (!tile.paint.length) continue;
+              emitMarkingAreas({ areas: tile.paint }, heights, rp, out, lift + PAINT_LIFT, (a) => {
+                const owner = surfaceKey(Math.floor((a.minX + a.maxX) / (2 * b)), Math.floor((a.minZ + a.maxZ) / (2 * b)));
+                return (owner !== key && surf.tiles.has(owner)) || offSurface(a, decks, ri, sidx);
+              });
+            }
+          },
+        };
+      } else if (rp.junctions || paint) {
         const js = rp.junctions ? junctions(file, rp.drivenHalf, rp.junctions) : [];
         const drawn = junctionsDrawn(js, rp.halfWidths);
         const decks = deckIndex(file);
@@ -231,6 +330,7 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
       if (f) {
         const out = new Builder();
         const index = roadIndex(file, f.params.drivenHalf);
+        index.edge = surfaces && sr ? surfaceEdge(surfaces, sr.baseSize) : null;
         // Bridges and walls first: far away only they are drawn (TerrainManager sets the draw range).
         if (f.bridges && file.bridges.length > 0) {
           const p = f.params;
@@ -258,6 +358,8 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     if (waterMesh?.mist) transfer.push(waterMesh.mist.buffer);
     if (mesh) transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colours.buffer, mesh.detail.buffer);
     if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.join.buffer, roads.mark.buffer, roads.mark2.buffer, roads.indices.buffer);
+    const rs = roads?.shapes;
+    if (rs) transfer.push(rs.positions.buffer, rs.normals.buffer, rs.road.buffer, rs.join.buffer, rs.indices.buffer);
     if (furniture) transfer.push(furniture.positions.buffer, furniture.normals.buffer, furniture.colours.buffer, furniture.glow.buffer, furniture.indices.buffer);
     const msg: TileWorkerResponse = { id: req.id, heights, materials, water, mesh, waterMesh, roads, furniture, bytes };
     scope.postMessage(msg, transfer);

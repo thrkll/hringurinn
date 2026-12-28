@@ -185,6 +185,29 @@ cycle symbols): one polygon per stripe or symbol, kept as outlines with holes in
 
 > Road markings: **Road markings © Vegagerðin (Icelandic Road and Coastal Administration)**, CC BY 4.0
 
+**Road surfaces** (`pipeline/build_surfaces.py`, `pipeline/demtiles/surfaces.py`, after
+`build_markings.py`) turn the road lines into the carriageways' real outlines, per base tile:
+- *Widths*: on national roads each side follows Vegagerðin's surveyed edge line, tracked along the
+  road (a Viterbi pass over the candidate lines every 2 m; the asphalt reaches 0.35 m beyond the
+  line); gaps up to 60 m are bridged, longer ones ease to the class width. Other roads use their
+  class width.
+- *City surveys*: where Reykjavík's LUKR maps the carriageways and car parks (Samgönguflákar,
+  `TEG` 11–15 and 21–23, fetched by `pipeline/fetch_cityroads.py` with
+  `pipeline/cityroads/reykjavik.json`), those polygons replace the lines' own outline. Its
+  painted lines (`marking_lines`, `LINUGERD` gives the dash) and kerbs (edges, `FLOKKUR` 2145)
+  are drawn as they were surveyed.
+- *Shape*: signed distance fields at 0.5 m (ribbons of the lines, the city polygons), unioned
+  with round fillets where roads meet (on the joining road's side only), contoured by marching
+  squares and simplified to 4 cm: paved and gravel polygons, and an outer band 2.6 m wide for
+  shoulders and sidewalks. Each vertex keeps its distance to the edge, which the road shader
+  uses to fade and fray it. Bridge decks and tracks stay ribbons.
+- *Lines*: Vegagerðin's surveyed lines and LUKR's, plus lines generated from the class marking
+  scheme on other paved roads where they fit inside the surface.
+- `--tiles TX0 TZ0 TX1 TZ1` rebuilds some base tiles; `--jobs` sets the worker processes. The
+  whole sw region takes about 30 min (12 processes).
+
+> Road surfaces in Reykjavík: **© Reykjavíkurborg, Landupplýsingar LUKR**, used with permission
+
 **Bridges** (`bridges` in the region config, `pipeline/bridges/vegagerdin.json`, built by
 `build_terrain.py` with the roads; `pipeline/demtiles/bridges.py`):
 - *Spans* (abutment to abutment) are OpenStreetMap ways tagged `bridge` on a motor highway, from
@@ -481,6 +504,7 @@ roots/0_0.json              finer tile index for root (0, 0)
 roads/0_0.bin               road lines of root tile (0, 0), if the region has roads
 rails/0_0.json              guard rails of root tile (0, 0), if build_rails.py has run
 markings/0_0.json           road marking lines and painted shapes of root tile (0, 0), if build_markings.py has run
+surfaces/92_215.bin         road surface polygons and lines of base tile (92, 215), if build_surfaces.py has run
 trees/44_104.bin            surveyed trees of 2.56 km block (44, 104), if build_trees.py has run
 ```
 

@@ -796,6 +796,18 @@ export interface RoadMeshOut {
 export interface RoadMeshJunctions {
   drawn: Uint8Array;
   emit: (out: RoadMeshOut) => void;
+  /** Return what emit draws as RoadMeshArrays.shapes (no surveyed-marking attributes). */
+  separate?: boolean;
+}
+
+/** Shapes drawn apart from the ribbons (surface polygons, lines, painted shapes): the same
+ *  attributes but the surveyed markings, which only ribbons use. */
+export interface RoadShapeArrays {
+  positions: Float32Array;
+  normals: Float32Array;
+  road: Float32Array;
+  join: Float32Array;
+  indices: Uint16Array | Uint32Array;
 }
 
 export interface RoadMeshParams {
@@ -818,6 +830,8 @@ export interface RoadMeshParams {
   /** Where a road runs straight on into a narrower one (a lane ends), it narrows to that road's
    *  width over this many metres (default 80). */
   taper?: number;
+  /** Per class: drawn as surface polygons (surfaces.ts), so its ribbons only on bridge decks. */
+  surfaced?: boolean[];
 }
 
 /**
@@ -849,6 +863,8 @@ export interface RoadMeshArrays {
   /** ... and left and right edge offsets, left and right lane-line patterns. */
   mark2: Float32Array;
   indices: Uint16Array | Uint32Array;
+  /** With junctions.separate: the shapes (the other arrays may then be empty). */
+  shapes?: RoadShapeArrays;
 }
 
 /**
@@ -891,6 +907,8 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
   };
 
   for (const road of order) {
+    const surfacedRoad = !!p.surfaced?.[road.cls];
+    if (surfacedRoad && !road.spans) continue;
     for (let k = 0; k + 1 < road.xs.length; k++) {
       const ax = road.xs[k] - p.offsetX;
       const az = road.zs[k] - p.offsetZ;
@@ -975,6 +993,10 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
       }
       for (const t of ts) {
         const s = road.cum[k] + segLen * t;
+        if (surfacedRoad && !onDeck(road, s)) {
+          flush(road); // the surface polygons draw it
+          continue;
+        }
         if (cuts && inCut(road, s, shapes!, -1e-4)) {
           flush(road); // inside a junction shape
           continue;
@@ -988,8 +1010,16 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
     }
     flush(road);
   }
-  junctions?.emit({ pos, nrm, att, jn, idx });
-  if (idx.length === 0) return null;
+  let shapeArrays: RoadShapeArrays | undefined;
+  if (junctions?.separate) {
+    const o: RoadMeshOut = { pos: [], nrm: [], att: [], jn: [], idx: [] };
+    junctions.emit(o);
+    const n = o.pos.length / 3;
+    if (o.idx.length) {
+      shapeArrays = { positions: new Float32Array(o.pos), normals: new Float32Array(o.nrm), road: new Float32Array(o.att), join: new Float32Array(o.jn), indices: n > 65535 ? new Uint32Array(o.idx) : new Uint16Array(o.idx) };
+    }
+  } else junctions?.emit({ pos, nrm, att, jn, idx });
+  if (idx.length === 0 && !shapeArrays) return null;
   const vertexCount = pos.length / 3;
   while (mk.length < vertexCount * 4) mk.push(-1, 0, 0, 0); // junction patches: no surveyed markings
   while (mk2.length < vertexCount * 4) mk2.push(0, 0, 0, 0);
@@ -1001,7 +1031,14 @@ export function buildRoadMesh(roads: RoadLine[], h: Float32Array, p: RoadMeshPar
     mark: new Float32Array(mk),
     mark2: new Float32Array(mk2),
     indices: vertexCount > 65535 ? new Uint32Array(idx) : new Uint16Array(idx),
+    shapes: shapeArrays,
   };
+}
+
+/** Whether arc length s of a road lies on one of its bridge decks. */
+function onDeck(road: RoadLine, s: number): boolean {
+  for (const sp of road.spans ?? []) if (s >= sp.s0 - 1e-3 && s <= sp.s1 + 1e-3) return true;
+  return false;
 }
 
 /** Ribbon half width on a deck: between the kerbs (bridges.ts draws them 0.5 m wide). */

@@ -53,16 +53,27 @@ def fetch_layer(cfg: dict, layer: dict, env: tuple[float, float, float, float]) 
     url = f"{cfg['url']}/{layer['service']}/FeatureServer/{layer['layer']}/query"
     wkid = cfg["crs"].split(":")[1]
     gkey = GEOMETRY_KEYS[layer["geometry"]]
-    features, offset = [], 0
+    # Keyset paging (OBJECTID above the last one seen): the service fails pages at large offsets.
+    features, last = [], -1
     while True:
+        where = f"({layer.get('where', '1=1')}) AND OBJECTID > {last}"
         q = urllib.parse.urlencode({
-            "where": layer.get("where", "1=1"), "geometry": ",".join(f"{v:.1f}" for v in env),
+            "where": where, "geometry": ",".join(f"{v:.1f}" for v in env),
             "geometryType": "esriGeometryEnvelope", "spatialRel": "esriSpatialRelIntersects",
             "inSR": wkid, "outSR": wkid, "outFields": ",".join(layer["fields"]), "returnGeometry": "true",
-            "orderByFields": "OBJECTID", "resultOffset": offset, "resultRecordCount": cfg["page_size"], "f": "json"})
+            "orderByFields": "OBJECTID", "resultRecordCount": cfg["page_size"], "f": "json"})
         req = urllib.request.Request(f"{url}?{q}", headers={"User-Agent": "terrain-pipeline/1.0"})
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            page = json.load(resp)
+        for attempt in range(5):
+            # The service sometimes fails a page ("Unable to complete operation"): retry it.
+            try:
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    page = json.load(resp)
+            except OSError as e:
+                page = {"error": str(e)}
+            if "error" not in page:
+                break
+            print(f"  {layer['name']}: page after OBJECTID {last} failed ({page['error']}); retrying")
+            time.sleep(10 * (attempt + 1))
         if "error" in page:
             raise RuntimeError(f"{layer['name']}: {page['error']}")
         for ft in page.get("features", []):
@@ -78,10 +89,12 @@ def fetch_layer(cfg: dict, layer: dict, env: tuple[float, float, float, float]) 
                 geom = {"type": "Rings" if gkey == "rings" else "MultiLineString", "coordinates": parts}
             features.append({"properties": ft.get("attributes", {}), "geometry": geom})
         n = len(page.get("features", []))
-        print(f"  {layer['name']}: {offset + n} features", flush=True)
-        if not page.get("exceededTransferLimit") or n == 0:
+        print(f"  {layer['name']}: {len(features)} features", flush=True)
+        if n == 0:
             break
-        offset += n
+        last = max(int(ft.get("attributes", {}).get("OBJECTID", last)) for ft in page["features"])
+        if not page.get("exceededTransferLimit") and n < cfg["page_size"]:
+            break
         time.sleep(cfg.get("pause_s", 0.5))
     return {"type": "FeatureCollection", "layer": layer["name"], "source": url, "crs": cfg["crs"],
             "envelope": list(env), "attribution": cfg["attribution"], "license": cfg["license"],

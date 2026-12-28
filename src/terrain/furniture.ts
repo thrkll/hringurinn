@@ -408,13 +408,26 @@ export class RoadIndex {
     };
   }
 
+  /** Signed distance (metres, negative inside) from a grid point to the edge of the drawn road
+   *  surface there (surfaces.ts), NaN where unknown: the driven half widths become the real ones. */
+  edge: ((x: number, z: number) => number) | null = null;
+
+  /** The real half width of the road whose closest point is (cx, cz) towards (x, z): the class's
+   *  where the surface is unknown there. */
+  halfToward(x: number, z: number, cx: number, cz: number, cls: number): number {
+    const hw = this.half[cls] ?? 3;
+    const d = this.edge ? this.edge(x, z) : NaN;
+    if (!Number.isFinite(d)) return hw;
+    return Math.min(hw + 6, Math.max(0.5, Math.hypot(x - cx, z - cz) - d));
+  }
+
   /** As a ClosestRoad for placeRails. */
   closestRoad(radius = 20): ClosestRoad {
     return (x, z, out) => {
       if (!this.closest(x, z, radius)) return false;
       out[0] = this.px;
       out[1] = this.pz;
-      out[2] = this.half[this.roads[this.road].cls] ?? 3;
+      out[2] = this.halfToward(x, z, this.px, this.pz, this.roads[this.road].cls);
       out[3] = this.roads[this.road].cls;
       return true;
     };
@@ -700,8 +713,19 @@ function emitPosts(
         if (town.has(material(cx + tz * td, cz - tx * td)) && town.has(material(cx - tz * td, cz + tx * td))) continue;
         for (const side of [1, -1]) {
           if (side > 0 && p.postRightOnly[road.cls]) continue;
-          // side 1: left of the direction of travel, normal (tz, -tx).
-          const x = cx + tz * o * side, z = cz - tx * o * side;
+          // side 1: left of the direction of travel, normal (tz, -tx). Where the drawn surface is
+          // known, the same distance beyond its real edge.
+          let off = o;
+          if (index.edge) {
+            const beyond = o - (p.drivenHalf[road.cls] ?? 0);
+            for (let it = 0; it < 2; it++) {
+              // The edge lies `off - d` from the centreline along this normal.
+              const d = index.edge(cx + tz * off * side + p.offsetX, cz - tx * off * side + p.offsetZ);
+              if (!Number.isFinite(d)) break;
+              off = Math.min(o + 6, Math.max(0.5, off - d + beyond));
+            }
+          }
+          const x = cx + tz * off * side, z = cz - tx * off * side;
           if (x < 0 || x >= size || z < 0 || z >= size) continue;
           if (inJunction(road, s, side > 0 ? LEFT : RIGHT, p.postGap)) continue;
           if (skip.has(material(x, z))) continue;

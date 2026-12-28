@@ -24,7 +24,7 @@ import type { RootManifest, TileIndex, TileInfo } from './manifest.ts';
 import type { RoadMeshArrays, RoadMeshParams } from './roads.ts';
 import type { FurnitureArrays, FurnitureParams } from './furniture.ts';
 import { TileLoader } from './TileLoader.ts';
-import type { FurnitureRequest } from './tileWorker.ts';
+import type { FurnitureRequest, SurfaceRequest } from './tileWorker.ts';
 
 interface CachedTile {
   heights: Float32Array;
@@ -38,6 +38,8 @@ interface TileMesh {
   water: THREE.Mesh | null;
   mist: THREE.Points | null;
   roads: THREE.Mesh | null;
+  /** Road surface polygons, lines and painted shapes (no surveyed-marking attributes). */
+  shapes: THREE.Mesh | null;
   furniture: THREE.Mesh | null;
   gpuBytes: number;
 }
@@ -373,7 +375,35 @@ export class TerrainManager {
     return r.lift + r.liftPerCell * (cellSize - this.index.manifest.grid.resolution);
   }
 
-  private roadParams(info: TileInfo): { url: string; markingsUrl: string | null; paint: boolean; params: RoadMeshParams } | null {
+  /** The surface request of a tile (without its URL), once per region. */
+  private surfaceBase: Omit<SurfaceRequest, 'tiles'> | null = null;
+
+  private surfaceRequest(info: TileInfo): SurfaceRequest | null {
+    if (!config.roads.surfaces || !this.index.manifest.surfaces || info.level > config.roads.surfacesMaxLevel) return null;
+    const { grid } = this.index.manifest;
+    const x0 = info.west - grid.originX, z0 = grid.originY - info.north;
+    const size = info.cellSize * this.index.manifest.tiling.tileCells;
+    const tiles = this.index.surfaceTiles(x0, z0, x0 + size, z0 + size);
+    if (tiles.length === 0) return null;
+    if (!this.surfaceBase) {
+      const { grid, tiling } = this.index.manifest;
+      const r = config.roads;
+      const classes = this.index.manifest.roads?.classes ?? [];
+      this.surfaceBase = {
+        baseSize: tiling.tileCells * grid.resolution,
+        classes: classes.map((c) => c.surface === 'paved' || c.surface === 'gravel'),
+        style: classes.flatMap((c) => [
+          r.sidewalk[c.name] ?? r.classShoulder[c.name] ?? r.shoulder[c.surface] ?? 0,
+          r.sidewalk[c.name] ? 1 : 0,
+          r.wear.crumbleClass[c.name] ?? r.wear.crumble[c.surface] ?? 0,
+          r.texture.chipSeal.includes(c.name) ? 1 : 0,
+        ]),
+      };
+    }
+    return { tiles, ...this.surfaceBase };
+  }
+
+  private roadParams(info: TileInfo): { url: string; markingsUrl: string | null; paint: boolean; surfaces: SurfaceRequest | null; params: RoadMeshParams } | null {
     if (!this.roadMaterial || info.level > config.roads.maxLevel) return null;
     const url = this.index.roadFileUrl(info);
     if (!url) return null;
@@ -384,6 +414,7 @@ export class TerrainManager {
       url,
       markingsUrl: config.roads.surveyedMarkings ? this.index.markingFileUrl(info) : null,
       paint: config.roads.paintedMarkings && info.level === 0,
+      surfaces: this.surfaceRequest(info),
       params: {
         tileCells: tiling.tileCells,
         apron: tiling.apron,
@@ -573,7 +604,8 @@ export class TerrainManager {
     }
 
     let roads: THREE.Mesh | null = null;
-    if (r && this.roadMaterial) {
+    let shapes: THREE.Mesh | null = null;
+    if (r && this.roadMaterial && r.indices.length > 0) {
       const g = new THREE.BufferGeometry();
       g.setIndex(new THREE.BufferAttribute(r.indices, 1).onUpload(release));
       g.setAttribute('position', new THREE.BufferAttribute(r.positions, 3).onUpload(release));
@@ -590,6 +622,25 @@ export class TerrainManager {
       roads.renderOrder = 1; // after the terrain
       mesh.add(roads);
       gpuBytes += r.positions.byteLength + r.normals.byteLength + r.road.byteLength + r.join.byteLength + r.mark.byteLength + r.mark2.byteLength + r.indices.byteLength;
+    }
+    const rs = r?.shapes;
+    if (rs && this.roadMaterial) {
+      // Surface polygons, lines and painted shapes: no surveyed-marking attributes (the shader
+      // reads the defaults, which these vertices do not use).
+      const g = new THREE.BufferGeometry();
+      g.setIndex(new THREE.BufferAttribute(rs.indices, 1).onUpload(release));
+      g.setAttribute('position', new THREE.BufferAttribute(rs.positions, 3).onUpload(release));
+      g.setAttribute('normal', new THREE.BufferAttribute(rs.normals, 3).onUpload(release));
+      g.setAttribute('road', new THREE.BufferAttribute(rs.road, 4).onUpload(release));
+      g.setAttribute('join', new THREE.BufferAttribute(rs.join, 4).onUpload(release));
+      g.boundingBox = geometry.boundingBox;
+      g.boundingSphere = geometry.boundingSphere;
+      shapes = new THREE.Mesh(g, this.roadMaterial);
+      shapes.name = `road surfaces ${info.key}`;
+      shapes.matrixAutoUpdate = false;
+      shapes.renderOrder = 1; // with the ribbons, after them (added later)
+      mesh.add(shapes);
+      gpuBytes += rs.positions.byteLength + rs.normals.byteLength + rs.road.byteLength + rs.join.byteLength + rs.indices.byteLength;
     }
     let furniture: THREE.Mesh | null = null;
     if (f && this.furnitureMaterial) {
@@ -611,7 +662,7 @@ export class TerrainManager {
       mesh.add(furniture);
       gpuBytes += f.positions.byteLength + f.normals.byteLength + f.colours.byteLength + f.glow.byteLength + f.indices.byteLength;
     }
-    return { mesh, water, mist, roads, furniture, gpuBytes };
+    return { mesh, water, mist, roads, shapes, furniture, gpuBytes };
   }
 
   private disposeMesh(key: string, tm: TileMesh): void {
@@ -625,6 +676,7 @@ export class TerrainManager {
       if (k >= 0) this.mistTiles.splice(k, 1);
     }
     tm.roads?.geometry.dispose();
+    tm.shapes?.geometry.dispose();
     tm.furniture?.geometry.dispose();
     this.meshes.delete(key);
   }

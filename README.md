@@ -211,11 +211,13 @@ the aerial photos used for roof colours, plus OSM `natural=tree` nodes, by
 register of road restraint systems (CC BY 4.0), by `pipeline/build_rails.py`, and road markings
 on the national roads (lines, and painted shapes such as stop lines, crossings and arrows) from
 its register of surface markings (CC BY 4.0), by
-`pipeline/build_markings.py`. Bridges are built
+`pipeline/build_markings.py`. Road surfaces are polygons of the carriageways at their surveyed
+widths (Vegagerðin's edge lines; in Reykjavík the city's own survey of carriageways, painted
+lines and kerbs), by `pipeline/build_surfaces.py`. Bridges are built
 with the roads by `build_terrain.py`: spans from OpenStreetMap bridge ways, structure, width and
 name from Vegagerðin's bridge register (CC BY 4.0). Run
 `build_buildings.py`, `build_places.py`, `build_features.py`, `build_ground.py`, `build_rails.py`,
-`build_markings.py` and `build_trees.py` (after `build_buildings.py`) after `build_terrain.py`,
+`build_markings.py`, `build_surfaces.py` (after `build_markings.py`) and `build_trees.py` (after `build_buildings.py`) after `build_terrain.py`,
 which replaces the region's folder.
 
 ```bash
@@ -228,6 +230,7 @@ python -m venv .venv
 .venv/Scripts/python pipeline/build_ground.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_rails.py pipeline/regions/sw.json
 .venv/Scripts/python pipeline/build_markings.py pipeline/regions/sw.json
+.venv/Scripts/python pipeline/build_surfaces.py pipeline/regions/sw.json    # road surfaces
 .venv/Scripts/python pipeline/build_trees.py pipeline/regions/sw.json      # about 20 min (photo tiles cached)
 ```
 
@@ -249,6 +252,9 @@ download the data manually.
 > `vegakerfi_ist120_2024_1` and `vegirinatturuislands_2022_1`, guard rails from
 > `vegrid_2024_1` and bridges from `bru_bryr_2024_1`, downloaded December 2026, licensed
 > under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://gagnaveita.vegagerdin.is/>.
+>
+> Road surfaces, painted lines and kerbs in Reykjavík: **© Reykjavíkurborg, Landupplýsingar LUKR**,
+> used with permission. Source: <https://reykjavik.is/upplysingar-um-gagnauttekt-lukr>.
 >
 > Streets, bridge spans, buildings and place names: **© OpenStreetMap contributors**, available under the
 > [Open Database Licence (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).

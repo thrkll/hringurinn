@@ -262,6 +262,11 @@ export const config = {
     /** Also the painted shapes of the survey (stop lines, give-way triangles, crossings, arrows,
      *  hatching, text), on the finest tiles only; `?paint=0` leaves them out. */
     paintedMarkings: num('paint', 1) > 0,
+    /** Road surfaces as polygons (pipeline/build_surfaces.py) where the region has them, instead of
+     *  ribbons and junction shapes (?surf=0 for the ribbons). */
+    surfaces: num('surf', 1) > 0,
+    /** ... on tiles up to this level (finer polygons than coarse tiles need: ribbons beyond). */
+    surfacesMaxLevel: 0,
     /**
      * Photographed paved surface (pipeline/build_road_textures.py: R asphalt, G chip seal, both
      * `metres` per repeat). Two lookups at different scales and angles, in ground coordinates,

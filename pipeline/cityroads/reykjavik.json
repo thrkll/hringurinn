@@ -12,7 +12,7 @@
     {"name": "surfaces", "service": "Samgonguflakar", "layer": 0, "geometry": "polygon",
      "where": "1=1", "fields": ["OBJECTID", "TEG", "GOTUFLOKKUR", "VEG_FL_TH", "SLIT_GERD", "SVF", "DAGS_UPPR"]},
     {"name": "edges", "service": "Samgongulinur", "layer": 0, "geometry": "polyline",
-     "where": "1=1", "fields": ["OBJECTID", "FLOKKUR", "GATALIN", "VINNSLA_F"]},
+     "where": "FLOKKUR IN ('2145', '2141', '21410')", "fields": ["OBJECTID", "FLOKKUR", "GATALIN", "VINNSLA_F"]},
     {"name": "centrelines", "service": "Midlinur_gatna", "layer": 0, "geometry": "polyline",
      "where": "1=1", "fields": ["OBJECTID", "GOTUFLOKKUR", "VEGNR", "STEFNA", "HRADI", "NAFN", "EIGANDI", "UMFERDARTAKMARKANIR"]},
     {"name": "marking_lines", "service": "Yfirbordsmerkingar_linur", "layer": 0, "geometry": "polyline",

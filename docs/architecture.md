@@ -525,6 +525,16 @@ stores the car's projected position and heading every 5 s when it is dry and int
   whose legs all lie in line, by their own direction over their first 10 m, with the same road
   running through gets no junction shape (`isMerge`): the overlap mask opens the edges where the
   carriageways overlap, so the ramp lane peels off or joins without a patch.
+- **Road surfaces** (`surfaces.ts`, `pipeline/build_surfaces.py`): where the manifest has
+  `surfaces`, paved and gravel roads are drawn as polygons of their real outline per base tile
+  (1.28 km), not as ribbons: the carriageways at their surveyed widths with round corners where
+  roads meet, an outer band for shoulders and sidewalks, and the painted lines and kerbs. The
+  worker fetches the base tiles under a tile, triangulates the polygons once (earcut) and clips
+  them to the base tile and the tile's grid triangles, so they lie on the drawn terrain at every
+  level of detail; each vertex carries its distance to the edge for the shader's fade and fray.
+  Junction shapes are off, ribbons remain on bridge decks and for tracks. `RoadNetwork` loads the
+  base tiles within 400 m of the car for grip (`SurfaceIndex`, on the same triangles) and edge
+  posts stand the same distance beyond the real edge. `?surf=0` returns to the ribbons.
 - **Roads** are ribbon meshes. Each tile up to `roads.maxLevel` (default 2, i.e. 40 m samples,
   about 3–5 km from the camera) gets one road mesh, built in the worker together with the tile
   mesh and attached to it as a child:
