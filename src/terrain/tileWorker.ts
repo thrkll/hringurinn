@@ -109,7 +109,7 @@ export interface SurfaceRequest {
 
 /** Parsed surface tiles, by URL; the most recently used ones are kept. */
 const surfaceTiles = new Map<string, Promise<SurfaceTile>>();
-const SURFACE_TILES_KEPT = 256;
+const SURFACE_TILES_KEPT = 24; // a dense tile with its triangles and grid holds 10–20 MB
 
 function surfaceTile(tx: number, tz: number, url: string): Promise<SurfaceTile> {
   let tile = surfaceTiles.get(url);

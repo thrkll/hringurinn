@@ -373,7 +373,7 @@ const install = (from) => page.evaluate(([P, top, from]) => {
   const L = P;
   const st = (a.__hw = { idx: from, s: P[from][2], dev: 0, speed: 0, offRoad: [], jolts: [], stops: [], done: false, health0: a.health.health, log: [] });
   const body = a.vehicle.body;
-  let vyPrev = 0, offFrom = -1, slow = 0, tPrev = performance.now(), grace = 0;
+  let vyPrev = 0, offFrom = -1, offAt = null, offDev = 0, slow = 0, tPrev = performance.now(), grace = 0;
   const place = (i) => {
     grace = 1.5; // seconds of driving before the checks resume (the car settles)
     const q = L[Math.min(L.length - 1, i + 3)];
@@ -421,9 +421,12 @@ const install = (from) => page.evaluate(([P, top, from]) => {
     ctl.brake = speed > limit + 2 ? Math.min(1, (speed - limit) / 6) : 0;
     // A wheel off the road surface while the car is on the route line: a gap between road lines.
     const on = a.roadShare;
-    if (on < 1 && best < 1.5 && !grace) { if (offFrom < 0) offFrom = st.s; }
+    if (on < 1 && best < 1.5 && !grace) {
+      if (offFrom < 0) { offFrom = st.s; offAt = [Math.round(p.x), Math.round(p.z)]; offDev = 0; }
+      offDev = Math.max(offDev, best);
+    }
     else if (offFrom >= 0) {
-      if (st.s - offFrom >= 2) st.offRoad.push({ s: Math.round(offFrom), to: Math.round(st.s), x: Math.round(p.x), z: Math.round(p.z) });
+      if (st.s - offFrom >= 2) st.offRoad.push({ s: Math.round(offFrom), to: Math.round(st.s), x: offAt[0], z: offAt[1], dev: Number(offDev.toFixed(1)) });
       offFrom = -1;
     }
     // A jolt: the vertical speed changes by over 1.5 m/s within a tick (a step in the surface).
@@ -501,7 +504,7 @@ await browser.close();
 report.drive = drive;
 writeFileSync(`${out}/report.json`, JSON.stringify(report, null, 1));
 console.log(`drive: ${(drive.reached / 1000).toFixed(1)} of ${(total / 1000).toFixed(1)} km in ${drive.minutes} min${drive.done ? '' : ' (did not finish)'}`);
-console.log(`  off the road surface on the route line: ${drive.offRoad.length}${drive.offRoad.map((o) => `\n    ${(o.s / 1000).toFixed(2)}–${(o.to / 1000).toFixed(2)} km at ${o.x},${o.z} ${toLatLon(o.x, o.z)}`).join('')}`);
+console.log(`  off the road surface on the route line: ${drive.offRoad.length}${drive.offRoad.map((o) => `\n    ${(o.s / 1000).toFixed(2)}–${(o.to / 1000).toFixed(2)} km from ${o.x},${o.z} (off the line ≤ ${o.dev} m) ${toLatLon(o.x, o.z)}`).join('')}`);
 console.log(`  jolts: ${drive.jolts.length}${drive.jolts.map((j) => `\n    ${(j.s / 1000).toFixed(2)} km at ${j.x},${j.z} ${toLatLon(j.x, j.z)}: Δvy ${j.dvy} m/s at ${j.speed} m/s`).join('')}`);
 console.log(`  stops: ${drive.stops.length}${drive.stops.map((j) => `\n    ${(j.s / 1000).toFixed(2)} km at ${j.x},${j.z} ${toLatLon(j.x, j.z)}: ${j.why} (health ${j.health})`).join('')}`);
 console.log(`  page errors: ${JSON.stringify(pageErrors)}`);

@@ -53,6 +53,12 @@ CORNER = {"motorway": 14, "trunk_wide": 12, "trunk": 10, "paved": 8, "paved_narr
           "gravel_narrow": 4, "oneway_1": 10, "oneway_2": 10, "oneway_3": 10, "roundabout": 6, "roundabout_2": 6,
           "ramp": 8, "street_main": 6, "street": 5, "street_service": 3, "street_gravel": 3}
 CORNER_WINDOW = 45.0  # round corners are computed within this of the meeting point (m)
+CORNER_FADE = 22.0  # ... and fade out from this distance to the window's edge (m): a corner
+# between two roads running close together would otherwise fill the strip between them and stop
+# in a step at the window's edge
+TAPER = 40.0  # a road leaving or joining another at a shallow angle widens out over this (m)
+TAPER_ANGLE = 30.0  # ... below this angle (degrees)
+MIN_HOLE = 8.0  # holes in the paved surface smaller than this are paved over (m²)
 BENDS = dict(maxTrim=35, maxOffset=2.5, chordError=0.035, maxStepDegrees=6)  # config.ts roads.bends
 
 
@@ -373,6 +379,16 @@ def load_city_polygons(cache: Path, grid: dict) -> list[dict]:
     return out
 
 
+AMID_RUN = 60.0  # stretches of road lines shorter than this, amid the city survey, are its (m)
+AMID_REACH = 8.0  # ... where every vertex has the survey within this (m)
+_AMID_DIRS = [(math.cos(a), math.sin(a)) for a in np.arange(8) * math.pi / 4]
+
+
+def _amid(x: float, z: float, polys: list[dict], index: dict, cell: float) -> bool:
+    """Whether a city polygon lies within AMID_REACH of (x, z)."""
+    return any(covered(x + AMID_REACH * c, z + AMID_REACH * s, polys, index, cell) for c, s in _AMID_DIRS)
+
+
 def covered(x: float, z: float, polys: list[dict], index: dict, cell: float) -> bool:
     for k in index.get((int(x // cell), int(z // cell)), ()):
         p = polys[k]
@@ -591,10 +607,10 @@ def prepare(roads: list[Road], classes: list[dict], edges: SegHash, city: list[d
             continue
         hw = hw_cls[r.cls]
         prof = track_edges(r, hw, edges) if classes[r.cls]["surface"] == "paved" and len(edges.segs) else None
-        r.tracked = prof is not None
         if prof is not None:
             tracked += 1
-            r.resample(4.0)
+            r.resample(4.0)  # (resets the road's state)
+            r.tracked = True
             ss = np.linspace(0, r.length, len(prof[0]))
             r.wl = np.interp(r.cum, ss, fill_profile(prof[0], hw))
             r.wr = np.interp(r.cum, ss, fill_profile(prof[1], hw))
@@ -664,6 +680,7 @@ def prepare(roads: list[Road], classes: list[dict], edges: SegHash, city: list[d
         if city:
             for i in range(n):
                 keep[i] = not covered(r.xs[i], r.zs[i], city, cindex, cell)
+        cov = ~keep
         for s0, s1 in decks.get(r.id, ()):
             keep &= ~((r.cum > s0 + 0.01) & (r.cum < s1 - 0.01))
         runs = []
@@ -677,6 +694,13 @@ def prepare(roads: list[Road], classes: list[dict], edges: SegHash, city: list[d
                 j += 1
             runs.append((i, j))
             i = j + 1
+        if city and cov.any():
+            # A short stretch going on from the city survey and lying amid it (a line on the
+            # verge between two surveyed carriageways) is the survey's: not drawn again.
+            runs = [(a, b) for a, b in runs
+                    if not (r.cum[b] - r.cum[a] < AMID_RUN
+                            and ((a > 0 and cov[a - 1]) or (b < n - 1 and cov[b + 1]))
+                            and all(_amid(r.xs[k], r.zs[k], city, cindex, cell) for k in range(a, b + 1)))]
         r.runs = runs
         r.decks = decks.get(r.id, [])
     # Meeting points: a road end on another road (not running straight on).
@@ -718,6 +742,8 @@ def prepare(roads: list[Road], classes: list[dict], edges: SegHash, city: list[d
                     nx, nz = -nx, -nz
                 rad = min(CORNER.get(name_of[r.cls], 5), CORNER.get(name_of[r2.cls], 5))
                 ang = math.degrees(math.asin(min(1.0, sin)))
+                if ang < TAPER_ANGLE and d <= hw2 + 0.5:
+                    _taper_into(r, e, r2, s2)
                 if ang < 40:
                     rad *= max(0.15, ang / 40)
                 px, pz, _, _ = r2.point(s2)
@@ -726,6 +752,37 @@ def prepare(roads: list[Road], classes: list[dict], edges: SegHash, city: list[d
     corners += _crossings(roads, drawn, name_of)
     print(f"  {n_ends} meeting points, {len(corners) - n_ends} crossings ({time.time() - t0:.0f} s)")
     return corners
+
+
+def _taper_into(r: Road, e: int, r2: Road, s2: float) -> None:
+    """Road r's end e lies on road r2 at a shallow angle (a lane opening or closing): r's half
+    widths start at r2's edges there and widen to its own over TAPER metres, so that its edge
+    does not jut out of r2's at once."""
+    L = min(TAPER, 0.6 * r.length)
+    if L < 5.0:
+        return
+    x, z, tx, tz = r.point(0.0 if e == 0 else r.length)
+    qx, qz, ux, uz = r2.point(s2)
+    o = (x - qx) * uz - (z - qz) * ux  # r's end off r2's centreline, + to r2's left (dz, -dx)
+    c = tz * uz + tx * ux  # r's left normal along r2's
+    if abs(c) < 0.5:
+        return
+    hl2 = float(np.interp(s2, r2.cum, r2.wl))
+    hr2 = float(np.interp(s2, r2.cum, r2.wr))
+    # How far r2's surface reaches beyond r's centreline, on r's left and right.
+    if c > 0:
+        allow = ((hl2 - o) / c, (hr2 + o) / c)
+    else:
+        allow = ((hr2 + o) / -c, (hl2 - o) / -c)
+    f = np.clip((r.cum if e == 0 else r.length - r.cum) / L, 0.0, 1.0)
+    f = f * f * (3.0 - 2.0 * f)
+    # (A side may start a little inside the centreline, where the line starts beyond r2's edge.)
+    end = 0 if e == 0 else -1
+    lo = (min(1.0, r.wr[end] - 0.5), min(1.0, r.wl[end] - 0.5))
+    for w, a, m in ((r.wl, allow[0], lo[0]), (r.wr, allow[1], lo[1])):
+        a = max(-max(0.0, m), a)
+        w[:] = np.where(w > a, a + (w - a) * f, w)
+    r.caps[e] = True  # its end now lies within r2: a round one would bulge where a side is narrow
 
 
 def _drawn_at(r: Road, s: float) -> bool:
@@ -848,11 +905,9 @@ def build_tile(tx: int, tz: int, size: float, roads: list[Road], classes: list[d
             continue
         stamp_road(fp if surface[r.cls] == "paved" else fg, r, reach)
         any_road = True
-    for p in city:
-        b = p["box"]
-        if b[2] < box[0] or b[0] > box[2] or b[3] < box[1] or b[1] > box[3]:
-            continue
-        S.polygon_sdf(fc, p["rings"], 3.0, fc.f)
+    here = [p["rings"] for p in city if not (p["box"][2] < box[0] or p["box"][0] > box[2] or p["box"][3] < box[1] or p["box"][1] > box[3])]
+    if here:
+        S.polygons_sdf(fc, here, 3.0, fc.f)
         any_road = True
     if not any_road:
         return None
@@ -876,7 +931,11 @@ def build_tile(tx: int, tz: int, size: float, roads: list[Road], classes: list[d
         # cap would round into the far edge).
         if nx or nz:
             ru = np.where((gx - px) * nx + (gz - pz) * nz > 0, ru, S.BIG)
+        t = np.clip((np.hypot(gx - x, gz - z) - CORNER_FADE) / (W - 1.0 - CORNER_FADE), 0.0, 1.0)
+        plain = np.minimum(da, db)
+        ru = np.where(ru < plain, plain - (plain - ru) * (1.0 - t * t * (3.0 - 2.0 * t)), ru)
         np.minimum(target.f[sl], ru, out=target.f[sl], casting="unsafe")
+    _fill_holes(fp.f, np.minimum(fp.f, fc.f))
     fr = np.minimum(fp.f, fg.f)  # all road lines
     paved = np.minimum(fp.f, fc.f)
     gravel_shape = np.maximum(fg.f, -paved)
@@ -919,6 +978,59 @@ def build_tile(tx: int, tz: int, size: float, roads: list[Road], classes: list[d
     return [tx, tz, rings_out, polys_out, tile_lines(tx, tz, size, x0, z0, paved, roads, classes, lines, line_boxes)]
 
 
+def _fill_holes(f: np.ndarray, paved: np.ndarray) -> None:
+    """Paves over small holes in the paved surface (slivers between road lines), with the edge
+    band around them: the field is set inside the surface there."""
+    from scipy import ndimage
+    band = paved > -EDGE_BAND["paved"]
+    lab, n = ndimage.label(band)
+    if n == 0:
+        return
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    edge = np.unique(np.concatenate((lab[0], lab[-1], lab[:, 0], lab[:, -1])))
+    small = sizes * PX * PX < MIN_HOLE
+    small[0] = False
+    small[edge] = False
+    if small.any():
+        f[small[lab]] = -EDGE_BAND["paved"] - 0.05
+
+
+DUP_REACH = 0.2  # a painted line this close to a longer one, along it, is the same line (m)
+
+
+def _duplicates(lines: list[dict], sampled: list) -> list[np.ndarray]:
+    """Per sampled line, the samples lying on a longer line of the same kind, running along it
+    (surveys overlap where one feature ends and the next begins, or hold a line twice)."""
+    from scipy.spatial import cKDTree
+    dup = [np.zeros(len(p), dtype=bool) for _, p, _ in sampled]
+    if len(sampled) < 2:
+        return dup
+    fine, ids, dirs = [], [], []
+    for n, (k, _, _) in enumerate(sampled):
+        f, _ = _resample(lines[k]["pts"], 0.2)
+        d = np.gradient(f, axis=0)
+        d /= np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+        fine.append(f)
+        dirs.append(d)
+        ids.append(np.full(len(f), n))
+    fine_a, ids_a, dirs_a = np.concatenate(fine), np.concatenate(ids), np.concatenate(dirs)
+    tree = cKDTree(fine_a)
+    length = np.array([float(np.hypot(*np.diff(lines[k]["pts"], axis=0).T).sum()) for k, _, _ in sampled])
+    kind = np.array([lines[k]["kind"] for k, _, _ in sampled])
+    for n, (k, pts, _) in enumerate(sampled):
+        d = np.gradient(pts, axis=0)
+        d /= np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+        for i, near in enumerate(tree.query_ball_point(pts, DUP_REACH)):
+            for j in near:
+                m = ids_a[j]
+                if m == n or kind[m] != kind[n] or (length[m], m) < (length[n], n):
+                    continue
+                if abs(float(d[i] @ dirs_a[j])) > 0.95:
+                    dup[n][i] = True
+                    break
+    return dup
+
+
 def tile_lines(tx, tz, size, x0, z0, paved, roads, classes, lines, line_boxes) -> list[list[int]]:
     """Marking lines and kerbs on a tile: surveyed ones where they lie on the paved surface, and
     generated ones on paved roads with none surveyed (centre, edge and lane lines of the class's
@@ -928,10 +1040,11 @@ def tile_lines(tx, tz, size, x0, z0, paved, roads, classes, lines, line_boxes) -
     inbox = lambda pts: (pts[:, 0] >= bx0) & (pts[:, 0] <= bx1) & (pts[:, 1] >= bz0) & (pts[:, 1] <= bz1)
     out = []
     hit = np.nonzero((line_boxes[:, 2] >= bx0) & (line_boxes[:, 0] <= bx1) & (line_boxes[:, 3] >= bz0) & (line_boxes[:, 1] <= bz1))[0] if len(lines) else []
-    for k in hit:
+    sampled = [(k, *_resample(lines[k]["pts"], 1.0)) for k in hit]
+    dup = _duplicates(lines, sampled)
+    for (k, pts, ss), d in zip(sampled, dup):
         ln = lines[k]
-        pts, ss = _resample(ln["pts"], 1.0)
-        ok = inbox(pts)
+        ok = inbox(pts) & ~d
         if ln["kind"] == 0:
             ok &= F(pts) < 0.2
         out += line_records(pts, ss, ok, ln["kind"], ln["on"], ln["off"], ln["width"])

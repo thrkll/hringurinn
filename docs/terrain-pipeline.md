@@ -195,14 +195,20 @@ cycle symbols): one polygon per stripe or symbol, kept as outlines with holes in
   `TEG` 11–15 and 21–23, fetched by `pipeline/fetch_cityroads.py` with
   `pipeline/cityroads/reykjavik.json`), those polygons replace the lines' own outline. Its
   painted lines (`marking_lines`, `LINUGERD` gives the dash) and kerbs (edges, `FLOKKUR` 2145)
-  are drawn as they were surveyed.
-- *Shape*: signed distance fields at 0.5 m (ribbons of the lines, the city polygons), unioned
-  with round fillets where roads meet (on the joining road's side only), contoured by marching
-  squares and simplified to 4 cm: paved and gravel polygons, and an outer band 2.6 m wide for
-  shoulders and sidewalks. Each vertex keeps its distance to the edge, which the road shader
+  are drawn as they were surveyed. A road line's short stretch (under 60 m) going on from the
+  survey and lying amid it (within 8 m all along) is not drawn: it lies on a verge between
+  surveyed carriageways.
+- *Shape*: signed distance fields at 0.5 m (ribbons of the lines, the city polygons as one
+  union so that adjacent survey pieces leave no seam), unioned with round fillets where roads
+  meet (on the joining road's side only; faded out 22–44 m from the meeting point) and where
+  they cross. A road leaving or joining another at under 30° starts at the other's edges and
+  widens to its own width over 40 m (a lane opening or closing); holes under 8 m² in the paved
+  surface are paved over. Contoured by marching squares and simplified to 4 cm: paved and
+  gravel polygons, and an outer band 2.6 m wide for shoulders and sidewalks. Each vertex keeps its distance to the edge, which the road shader
   uses to fade and fray it. Bridge decks and tracks stay ribbons.
 - *Lines*: Vegagerðin's surveyed lines and LUKR's, plus lines generated from the class marking
-  scheme on other paved roads where they fit inside the surface.
+  scheme on other paved roads where they fit inside the surface. A line lying on a longer one of
+  the same kind (a carriageway drawn twice) is dropped.
 - `--tiles TX0 TZ0 TX1 TZ1` rebuilds some base tiles; `--jobs` sets the worker processes. The
   whole sw region takes about 30 min (12 processes).
 

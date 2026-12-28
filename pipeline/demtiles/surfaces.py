@@ -45,11 +45,17 @@ class Field:
         return (slice(i0, i1), slice(j0, j1)), xs[None, :], zs[:, None]
 
 
-def ribbon_sdf(xs, zs, ax, az, bx, bz, wl0, wl1, wr0, wr1, cap_start=False, cap_end=False):
+CAP_EXT = 1.0  # flat caps reach this far beyond a ribbon's end (m)
+
+
+def ribbon_sdf(xs, zs, ax, az, bx, bz, wl0, wl1, wr0, wr1, cap_start=False, cap_end=False,
+               joint_start=False, joint_end=False):
     """Signed distance from sample points (broadcast xs, zs) to one segment of a ribbon whose
     left and right half widths vary linearly along it (+ left = (dz, -dx) of the direction).
     Flat caps: points before the start (cap_start) or beyond the end (cap_end) are not covered
-    by this segment (inf)."""
+    by this segment (inf). At a joint with the next segment (joint_start, joint_end) the end is
+    rounded with each side's own half width (a blend of the two would bulge out of the narrower
+    side of the next segment where they differ)."""
     dx, dz = bx - ax, bz - az
     ll = dx * dx + dz * dz
     if ll < 1e-12:
@@ -67,10 +73,24 @@ def ribbon_sdf(xs, zs, ax, az, bx, bz, wl0, wl1, wr0, wr1, cap_start=False, cap_
     wl = wl0 + (wl1 - wl0) * tc
     wr = wr0 + (wr1 - wr0) * tc
     d = dist - (0.5 * (wl + wr) + 0.5 * (wl - wr) * sn)
+    # Beside the segment: the exact distance to the strip, continuous across the centreline
+    # (dist - w jumps there where the half widths differ, which contouring would smear).
+    lat = (px * dz - pz * dx) / np.sqrt(ll)
+    d = np.where((t >= 0.0) & (t <= 1.0), np.maximum(lat - wl, -lat - wr), d)
+    if joint_start or joint_end:
+        # Past a joint: a quarter disc of each side's half width, continuous across the axis.
+        # (A negative half width puts that edge across the centreline: the other side's disc
+        # stops at it.)
+        q = np.minimum(np.maximum(dist - wl, -lat - np.minimum(wr, 0.0)), np.maximum(dist - wr, lat - np.minimum(wl, 0.0)))
+        if joint_start:
+            d = np.where(t < 0, q, d)
+        if joint_end:
+            d = np.where(t > 1, q, d)
+    # (A flat cap reaches CAP_EXT beyond the end, so that ribbons meeting there overlap.)
     if cap_start:
-        d = np.where(t < 0, np.inf, d)
+        d = np.where(t * np.sqrt(ll) < -CAP_EXT, np.inf, d)
     if cap_end:
-        d = np.where(t > 1, np.inf, d)
+        d = np.where((t - 1) * np.sqrt(ll) > CAP_EXT, np.inf, d)
     return d
 
 
@@ -99,7 +119,8 @@ def stamp_ribbon(field: Field, xs: np.ndarray, zs: np.ndarray, wl: np.ndarray, w
             sl = (slice(i[0], i[-1] + 1), slice(j[0], j[-1] + 1))
             gx, gz = gx0[:, sl[1]], gz0[sl[0], :]
             target = out
-        d = ribbon_sdf(gx, gz, ax, az, bx, bz, wl[k], wl[k + 1], wr[k], wr[k + 1], cap_start and k == 0, cap_end and k == n - 2)
+        d = ribbon_sdf(gx, gz, ax, az, bx, bz, wl[k], wl[k + 1], wr[k], wr[k + 1], cap_start and k == 0, cap_end and k == n - 2,
+                       k > 0, k < n - 2)
         if d is None:
             continue
         np.minimum(target[sl], d, out=target[sl], casting="unsafe")
@@ -151,6 +172,89 @@ def polygon_sdf(field: Field, rings: list[np.ndarray], reach: float, out: np.nda
             np.minimum(sub, np.sqrt(qx * qx + qz * qz), out=sub)
     d = np.where(inside, -np.minimum(dist, reach), np.where(np.isfinite(dist), dist, BIG)).astype(np.float32)
     np.minimum(out[sl], d, out=out[sl])
+
+
+def _parity(rings: list[np.ndarray], xr: np.ndarray, zr: np.ndarray, px: float) -> np.ndarray:
+    """Inside a polygon (outline and holes): even-odd count of edge crossings left of each sample."""
+    ni, nj = len(zr), len(xr)
+    diff = np.zeros((ni, nj + 1), dtype=np.int32)
+    for r in rings:
+        a, b = r, np.roll(r, -1, axis=0)
+        cond = (a[None, :, 1] > zr[:, None]) != (b[None, :, 1] > zr[:, None])
+        ri, ei = np.nonzero(cond)
+        if len(ri) == 0:
+            continue
+        xc = a[ei, 0] + (zr[ri] - a[ei, 1]) * (b[ei, 0] - a[ei, 0]) / (b[ei, 1] - a[ei, 1])
+        col = np.clip(np.ceil((xc - xr[0]) / px), 0, nj).astype(np.int64)
+        np.add.at(diff, (ri, col), 1)
+    return (np.cumsum(diff, axis=1)[:, :nj] & 1).astype(bool)
+
+
+def polygons_sdf(field: Field, polys: list[list[np.ndarray]], reach: float, out: np.ndarray) -> None:
+    """Minimum of `out` (the field's array) and the signed distance to the union of polygons
+    (each a list of rings: outline and holes). Surveys split surfaces into pieces that share
+    edges; a minimum of the pieces' own distances would stay near zero along every shared edge,
+    so the distance here is to the edge pieces (at most 1 m long) that separate inside from
+    outside (tested 0.6 m to either side), exact within `reach`."""
+    if not polys:
+        return
+    ni, nj = out.shape
+    px = field.px
+    xr = field.x0 + (np.arange(nj) + 0.5) * px
+    zr = field.z0 + (np.arange(ni) + 0.5) * px
+    inside = np.zeros((ni, nj), dtype=bool)
+    for rings in polys:
+        allp = np.concatenate(rings)
+        w = field.window(allp[:, 0].min(), allp[:, 1].min(), allp[:, 0].max(), allp[:, 1].max())
+        if w is None:
+            continue
+        sl, gx, gz = w
+        inside[sl] |= _parity(rings, gx[0], gz[:, 0], px)
+
+    def inside_at(x: np.ndarray, z: np.ndarray) -> np.ndarray:
+        j = np.floor((x - field.x0) / px).astype(np.int64)
+        i = np.floor((z - field.z0) / px).astype(np.int64)
+        ok = (i >= 0) & (i < ni) & (j >= 0) & (j < nj)
+        res = np.zeros(len(x), dtype=bool)
+        res[ok] = inside[i[ok], j[ok]]
+        return res
+
+    segs = []
+    for rings in polys:
+        for r in rings:
+            a, b = r, np.roll(r, -1, axis=0)
+            ln = np.hypot(b[:, 0] - a[:, 0], b[:, 1] - a[:, 1])
+            n = np.maximum(1, np.ceil(ln / 1.0)).astype(np.int64)
+            k = np.repeat(np.arange(len(a)), n)
+            f0 = np.concatenate([np.arange(c) / c for c in n])
+            f1 = f0 + 1.0 / np.repeat(n, n)
+            p0 = a[k] + (b[k] - a[k]) * f0[:, None]
+            p1 = a[k] + (b[k] - a[k]) * f1[:, None]
+            segs.append(np.concatenate([p0, p1], axis=1))
+    segs = np.concatenate(segs)
+    d = segs[:, 2:] - segs[:, :2]
+    ll = np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)
+    nx, nz = d[:, 1] / ll, -d[:, 0] / ll
+    mx, mz = 0.5 * (segs[:, 0] + segs[:, 2]), 0.5 * (segs[:, 1] + segs[:, 3])
+    edge = inside_at(mx + 0.6 * nx, mz + 0.6 * nz) != inside_at(mx - 0.6 * nx, mz - 0.6 * nz)
+    dist = np.full((ni, nj), np.inf)
+    for ax, az, bx, bz in segs[edge]:
+        j = np.searchsorted(xr, [min(ax, bx) - reach, max(ax, bx) + reach])
+        i = np.searchsorted(zr, [min(az, bz) - reach, max(az, bz) + reach])
+        if j[0] >= j[1] or i[0] >= i[1]:
+            continue
+        dx, dz = bx - ax, bz - az
+        l2 = dx * dx + dz * dz
+        if l2 < 1e-12:
+            continue
+        ppx = xr[None, j[0]:j[1]] - ax
+        ppz = zr[i[0]:i[1], None] - az
+        t = np.clip((ppx * dx + ppz * dz) / l2, 0.0, 1.0)
+        qx, qz = ppx - t * dx, ppz - t * dz
+        sub = dist[i[0]:i[1], j[0]:j[1]]
+        np.minimum(sub, np.sqrt(qx * qx + qz * qz), out=sub)
+    res = np.where(inside, -np.minimum(dist, reach), np.where(np.isfinite(dist), dist, BIG)).astype(np.float32)
+    np.minimum(out, res, out=out)
 
 
 def round_union(a: np.ndarray, b: np.ndarray, r: float) -> np.ndarray:

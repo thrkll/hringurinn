@@ -218,7 +218,7 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
           // Map-space noise for wear on surface polygons (no along/across coordinates there).
           vec2 mw = vHazeWorld.xz;
           float mwFar = 1.0 - smoothstep(0.08, 0.3, length(fwidth(mw)));
-          float blot = texture(uDetail, mw * 0.019).r + 0.6 * texture(uDetail, mw.yx * 0.047 + 0.31).g;
+          float blot = texture(uDetail, mw * 0.019).r + 0.6 * texture(uDetail, mw.yx * 0.047 + 0.31).r;
           float wig = texture(uDetail, mw * 0.11).b;
           // The road's own age (from its id): wear grows with it.
           float age = vJoin.w;
@@ -360,7 +360,8 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
               col *= 1.0 + uRoadWear.y * (fract(age * 7.31) - 0.5);
               float sWorn = smoothstep(0.25, 1.0, age);
               // Repairs: irregular blots of fresher (darker) asphalt, more on older roads.
-              float bt = 1.33 - 0.25 * uRoadWear.z * sWorn;
+              // (blot: median 0.8, 95th percentile 1.12): up to about 8 % of an old road.
+              float bt = 1.24 - 1.0 * uRoadWear.z * sWorn;
               float bw = max(fwidth(blot), 0.004);
               float repair = smoothstep(bt - bw, bt + bw, blot) * mwFar;
               col *= 1.0 - 0.17 * repair;
