@@ -373,7 +373,7 @@ export class TerrainManager {
     return r.lift + r.liftPerCell * (cellSize - this.index.manifest.grid.resolution);
   }
 
-  private roadParams(info: TileInfo): { url: string; markingsUrl: string | null; params: RoadMeshParams } | null {
+  private roadParams(info: TileInfo): { url: string; markingsUrl: string | null; paint: boolean; params: RoadMeshParams } | null {
     if (!this.roadMaterial || info.level > config.roads.maxLevel) return null;
     const url = this.index.roadFileUrl(info);
     if (!url) return null;
@@ -383,6 +383,7 @@ export class TerrainManager {
     return {
       url,
       markingsUrl: config.roads.surveyedMarkings ? this.index.markingFileUrl(info) : null,
+      paint: config.roads.paintedMarkings && info.level === 0,
       params: {
         tileCells: tiling.tileCells,
         apron: tiling.apron,

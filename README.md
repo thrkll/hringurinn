@@ -209,7 +209,8 @@ by `pipeline/build_ground.py` (`pipeline/ground/osm.json`). Trees in town are cr
 the aerial photos used for roof colours, plus OSM `natural=tree` nodes, by
 `pipeline/build_trees.py` (`--rewrite` rewrites the files from the cached crowns). Guard rails come from Vegagerðin's
 register of road restraint systems (CC BY 4.0), by `pipeline/build_rails.py`, and road markings
-on the national roads from its register of surface markings (CC BY 4.0), by
+on the national roads (lines, and painted shapes such as stop lines, crossings and arrows) from
+its register of surface markings (CC BY 4.0), by
 `pipeline/build_markings.py`. Bridges are built
 with the roads by `build_terrain.py`: spans from OpenStreetMap bridge ways, structure, width and
 name from Vegagerðin's bridge register (CC BY 4.0). Run

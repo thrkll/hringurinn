@@ -6,9 +6,17 @@
  * road shader draws those patterns instead of its own markings. Edge lines keep the shader's
  * position (the class width), since the ribbon has that width; centre lines take the surveyed
  * offset (2+1 roads). Roads with too little of them surveyed keep the shader's markings.
+ *
+ * The painted shapes (stop lines, give-way triangles, crossings, arrows, hatching, text) are drawn
+ * as they were surveyed: triangulated, clipped to the tile's height-grid triangles (so they lie on
+ * the drawn surface) and appended to the road mesh after the ribbons and junction patches, in the
+ * road material's paint mode (class attribute PAINT_MODE).
  * Pure: no Three.js or DOM (the tile worker and the Node tests use it).
  */
-import { pointAt, type RoadLine } from './roads.ts';
+import earcut from 'earcut';
+import { sampleGrid } from './heightGrid.ts';
+import { clip } from './junctions.ts';
+import { pointAt, type RoadLine, type RoadMeshOut, type RoadMeshParams } from './roads.ts';
 
 /** Shader pattern codes (RoadMaterial.ts markLine): index = code; 0 = no line. "a|b": a on the left. */
 export const MARK_PATTERNS = ['none', 'solid', '3/9', '9/3', '1/3', '2/2', '3/3', '1/1', '3/1', '5/5', 'double', 'solid|3/9', '3/9|solid'];
@@ -24,13 +32,33 @@ export interface MarkingFile {
   /** Per segment: kind (0 centre, 1 edge, 2 lane), pattern code, x0, z0, x1, z1 (grid metres). */
   segs: Float64Array;
   hash: Map<number, number[]>;
+  areas: MarkingArea[];
+}
+
+/** A painted shape: outline and holes (grid metres, flat x, z pairs; earcut's hole indices). */
+export interface MarkingArea {
+  kind: number;
+  xz: number[];
+  holes: number[];
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+  /** Triangle indices into xz, once triangulated. */
+  tris?: number[];
 }
 
 export interface RawMarkingFile {
   kinds: string[];
   patterns: string[];
   lines: number[][];
+  areaKinds?: string[];
+  /** kind, rings, then per ring: points, x0, z0, dx, dz, ... (centimetres, delta coded). */
+  areas?: number[][];
 }
+
+/** The class attribute of painted shapes in the road mesh (RoadMaterial.ts paint mode). */
+export const PAINT_MODE = 128;
 
 const cellKey = (cx: number, cz: number) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
 
@@ -59,7 +87,89 @@ export function parseMarkingFile(raw: RawMarkingFile): MarkingFile {
       z = nz;
     }
   }
-  return { segs: new Float64Array(segs), hash };
+  const areas: MarkingArea[] = [];
+  for (const a of raw.areas ?? []) {
+    const xz: number[] = [];
+    const holes: number[] = [];
+    let i = 2;
+    for (let r = 0; r < a[1]; r++) {
+      const n = a[i++];
+      if (r > 0) holes.push(xz.length / 2);
+      let x = 0, z = 0;
+      for (let k = 0; k < n; k++, i += 2) {
+        x += a[i];
+        z += a[i + 1];
+        xz.push(x / 100, z / 100);
+      }
+    }
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (let k = 0; k < xz.length; k += 2) {
+      minX = Math.min(minX, xz[k]);
+      maxX = Math.max(maxX, xz[k]);
+      minZ = Math.min(minZ, xz[k + 1]);
+      maxZ = Math.max(maxZ, xz[k + 1]);
+    }
+    areas.push({ kind: a[0], xz, holes, minX, minZ, maxX, maxZ });
+  }
+  return { segs: new Float64Array(segs), hash, areas };
+}
+
+/**
+ * Appends the painted shapes lying on one tile to a road mesh (buildRoadMesh's emit), `lift`
+ * metres above the tile's surface. Shapes `skip` refuses (on a bridge deck, off the drawn road)
+ * are left out. A shape is drawn on every tile it touches, each tile its own part.
+ */
+export function emitMarkingAreas(file: MarkingFile, h: Float32Array, p: RoadMeshParams, out: RoadMeshOut, lift: number, skip?: (a: MarkingArea) => boolean): void {
+  const c = p.cellSize, T = p.tileCells, size = T * c;
+  const inv = 1 / c;
+  const e = c * 0.5;
+  const height = (x: number, z: number) => sampleGrid(h, T, p.apron, x * inv, z * inv);
+  for (let n = 0; n < file.areas.length; n++) {
+    const a = file.areas[n];
+    if (a.maxX < p.offsetX || a.minX > p.offsetX + size || a.maxZ < p.offsetZ || a.minZ > p.offsetZ + size) continue;
+    if (skip?.(a)) continue;
+    a.tris ??= earcut(a.xz, a.holes.length ? a.holes : undefined);
+    const hash = ((n * 2654435761) >>> 0) / 4294967296; // wear variety per shape
+    for (let t = 0; t < a.tris.length; t += 3) {
+      const tri: number[] = [];
+      for (let k = 0; k < 3; k++) tri.push(a.xz[a.tris[t + k] * 2] - p.offsetX, a.xz[a.tris[t + k] * 2 + 1] - p.offsetZ);
+      const i0 = Math.max(0, Math.floor(Math.min(tri[0], tri[2], tri[4]) * inv)), i1 = Math.min(T - 1, Math.floor(Math.max(tri[0], tri[2], tri[4]) * inv));
+      const k0 = Math.max(0, Math.floor(Math.min(tri[1], tri[3], tri[5]) * inv)), k1 = Math.min(T - 1, Math.floor(Math.max(tri[1], tri[3], tri[5]) * inv));
+      for (let gj = k0; gj <= k1; gj++) {
+        for (let gi = i0; gi <= i1; gi++) {
+          const X0 = gi * c, Z0 = gj * c;
+          let sq = clip(tri, -1, 0, -X0);
+          if (sq.length >= 6) sq = clip(sq, 1, 0, X0 + c);
+          if (sq.length >= 6) sq = clip(sq, 0, -1, -Z0);
+          if (sq.length >= 6) sq = clip(sq, 0, 1, Z0 + c);
+          if (sq.length < 6) continue;
+          // The cell's two triangles (as heightGrid.ts): below and above the diagonal.
+          for (const piece of [clip(sq, 1, 1, X0 + Z0 + c), clip(sq, -1, -1, -(X0 + Z0 + c))]) {
+            if (piece.length < 6) continue;
+            const base = out.pos.length / 3;
+            for (let v = 0; v < piece.length; v += 2) {
+              const x = piece[v], z = piece[v + 1];
+              out.pos.push(x, height(x, z) + lift, z);
+              const gx = (height(x + e, z) - height(x - e, z)) / (2 * e);
+              const gz = (height(x, z + e) - height(x, z - e)) / (2 * e);
+              const nl = Math.hypot(gx, 1, gz);
+              out.nrm.push(-gx / nl, 1 / nl, -gz / nl);
+              out.att.push(x, z, 99, PAINT_MODE); // tile coordinates: small numbers for the wear pattern
+              out.jn.push(99, 99, 99, hash);
+            }
+            // A convex piece: a fan, wound counter-clockwise seen from above (front faces up).
+            const P = out.pos;
+            for (let v = 1; v + 1 < piece.length / 2; v++) {
+              const ia = base, ib = base + v, ic = base + v + 1;
+              const ax = P[ia * 3], az = P[ia * 3 + 2];
+              if ((P[ib * 3 + 2] - az) * (P[ic * 3] - ax) - (P[ib * 3] - ax) * (P[ic * 3 + 2] - az) >= 0) out.idx.push(ia, ib, ic);
+              else out.idx.push(ia, ic, ib);
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 /** Values per profile sample: centre pattern, centre offset (m, + left), left and right edge

@@ -591,7 +591,12 @@ stores the car's projected position and heading every 5 s when it is dry and int
       paved shoulder), and lane lines. The ribbons carry it in `mark` and `mark2`, with a pair of
       cross-sections 6 cm apart wherever it changes, and the shader draws it instead of the
       class's markings (a side never surveyed keeps the class's edge line; roads with under 40 %
-      surveyed keep everything). `?marks=0` turns it off;
+      surveyed keep everything). The painted shapes (stop lines, give-way triangles, crossings,
+      arrows, hatching, text) are triangulated (earcut) and clipped to the tile's cell triangles
+      like the junction patches, on level-0 tiles only, and appended to the road mesh after them
+      (class 128: the shader paints them white and worn). Shapes on a bridge deck, or reaching
+      more than 1 m beyond every drawn road's driven edge (a wider carriageway than ours, or a
+      road we lack), are left out. `?marks=0` turns all of it off, `?paint=0` the shapes;
     - asphalt with Icelandic markings: white, a dashed centre line (3 m line, 9 m gap),
       dashed or solid edge lines, and lane lines on 2+1 and divided roads, all faded out near
       junctions, plus a gravel shoulder strip (`roads.shoulder`) that runs into the gravel verge

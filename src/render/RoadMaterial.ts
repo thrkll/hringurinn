@@ -11,6 +11,8 @@
  *
  * Where a road has surveyed markings (the `mark` attribute, src/terrain/markings.ts), their
  * centre and edge line patterns replace the class's; lane lines of multi-lane classes stay.
+ * Surveyed painted shapes (stop lines, crossings, arrows …) carry class 128 (paint mode): paint
+ * colour, worn like the lines, a little fainter where they get small on screen.
  *
  * The `join` attribute (roads.ts findJunctions) opens the shoulder or sidewalk where another road
  * joins, with a rounded kerb, breaks the edge lines there and stops centre lines in crossings.
@@ -161,9 +163,11 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
         /* glsl */ `#include <color_fragment>
         {
           // Junction patches (junctions.ts) carry class + 64 and plane coordinates: plain surface.
-          float patchMode = step(63.5, vRoad.w);
+          // Painted shapes (markings.ts) carry 128 and tile coordinates.
+          float paintMode = step(127.5, vRoad.w);
+          float patchMode = step(63.5, vRoad.w) - paintMode;
           float notPatch = 1.0 - patchMode;
-          int ci = int(vRoad.w + 0.5 - 64.0 * patchMode);
+          int ci = int(vRoad.w + 0.5 - 64.0 * patchMode - 128.0 * paintMode);
           vec4 rc = uRoadClass[ci];
           float shoulder = uRoadShoulder[ci];
           float a = vRoad.x;
@@ -292,6 +296,13 @@ export function createRoadMaterial(atmosphere: Atmosphere, classes: RoadClassInf
             float rut = 1.0 - smoothstep(0.18, 0.42, abs(aa - 0.75));
             col = uTrack * (1.0 + 0.5 * grain);
             alpha *= mix(0.25, 0.85, rut);
+          }
+          if (paintMode > 0.5) {
+            col = uMarking;
+            onShoulder = 0.0;
+            float wornPaint = uRoadMarkWear * smoothstep(0.35, 0.7, fine.r) * smoothstep(0.3, 1.0, vJoin.w);
+            alpha = 0.92 * (1.0 - wornPaint) * mix(1.0, 0.45, smoothstep(0.1, 0.4, max(fa, fs)));
+            mark = 1.0;
           }
           diffuseColor.rgb = mix(col, shoulderCol, onShoulder);
           // Wet: darker, and at grazing angles a sheen of the sky (Fresnel-like).

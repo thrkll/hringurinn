@@ -836,7 +836,7 @@ export function junctionsDrawn(junctions: Junction[], halfWidths: number[]): Uin
 }
 
 /** Keeps the points of a polygon (x, z pairs) with a·x + b·z ≤ c (Sutherland–Hodgman). */
-function clip(poly: number[], a: number, b: number, c: number): number[] {
+export function clip(poly: number[], a: number, b: number, c: number): number[] {
   const out: number[] = [];
   const n = poly.length / 2;
   for (let i = 0; i < n; i++) {

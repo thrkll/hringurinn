@@ -259,6 +259,9 @@ export const config = {
     /** Draw the surveyed markings (pipeline/build_markings.py) where a road has them; `?marks=0`
      *  draws the shader's own everywhere. */
     surveyedMarkings: num('marks', 1) > 0,
+    /** Also the painted shapes of the survey (stop lines, give-way triangles, crossings, arrows,
+     *  hatching, text), on the finest tiles only; `?paint=0` leaves them out. */
+    paintedMarkings: num('paint', 1) > 0,
     /**
      * Photographed paved surface (pipeline/build_road_textures.py: R asphalt, G chip seal, both
      * `metres` per repeat). Two lookups at different scales and angles, in ground coordinates,

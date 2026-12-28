@@ -179,8 +179,9 @@ and cached like the roads.
 marking of regulation 250/2024 (centre lines L11–L24, lane lines L31/L32, edge lines L41–L44);
 for broken lines `LINAGERD` gives the dash (93 = 9 m line, 3 m gap). The service fails on a
 handful of curved geometries, mid-page: such pages are split until only those features are left
-out (24 in sw). The marking polygons (`yfirbordsmerki_flakar_2024_1`: crossings, stop lines,
-give-way triangles, arrows) are not used yet.
+out (24 in sw). The painted shapes come from `gis:yfirbordsmerki_flakar_2024_1` (stop lines M11,
+give-way triangles M12, crossings M13, hatching N11, arrows N21/N24, text N3X, speed humps,
+cycle symbols): one polygon per stripe or symbol, kept as outlines with holes in centimetres.
 
 > Road markings: **Road markings © Vegagerðin (Icelandic Road and Coastal Administration)**, CC BY 4.0
 
@@ -479,7 +480,7 @@ roots/0_0.json              finer tile index for root (0, 0)
 4/0_0.bin                   level 4 (160 m), 1 tile
 roads/0_0.bin               road lines of root tile (0, 0), if the region has roads
 rails/0_0.json              guard rails of root tile (0, 0), if build_rails.py has run
-markings/0_0.json           road marking lines of root tile (0, 0), if build_markings.py has run
+markings/0_0.json           road marking lines and painted shapes of root tile (0, 0), if build_markings.py has run
 trees/44_104.bin            surveyed trees of 2.56 km block (44, 104), if build_trees.py has run
 ```
 

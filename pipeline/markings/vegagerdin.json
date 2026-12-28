@@ -1,6 +1,6 @@
 {
-  "$comment": "Road markings from Vegagerðin's register of surface markings (yfirborðsmerkingar, the national roads; surveyed and kept up to date by the road districts). Lines (yfirbordsmerki_linur): TEGUND is the marking of regulation 250/2024 (legend: vegasja.vegagerdin.is/arcgis/rest/services/data/yfibordmerkingar/MapServer). L11 solid centre line (no overtaking), L12 double solid, L21 'hálfbrotin' warning line, L23 'fullbrotin' broken centre line, L22/L24 solid beside broken (.V solid on the left of the line's direction, .H on the right), L31/L32 solid/broken lane line, L41/L42 solid/broken edge line, L44 broken line. For single broken lines LINAGERD is the dash: line metres then gap metres (93 = 9 m line, 3 m gap). `types` maps TEGUND to [kind, pattern] (pattern null: from LINAGERD via `dashes`); others are left out (N11 hatching, N41). The game draws them in the road shader (src/terrain/markings.ts).",
-  "dataset": "Vegagerðin: yfirbordsmerki_linur_2024_1 (road markings)",
+  "$comment": "Road markings from Vegagerðin's register of surface markings (yfirborðsmerkingar, the national roads; surveyed and kept up to date by the road districts). Lines (yfirbordsmerki_linur): TEGUND is the marking of regulation 250/2024 (legend: vegasja.vegagerdin.is/arcgis/rest/services/data/yfibordmerkingar/MapServer). L11 solid centre line (no overtaking), L12 double solid, L21 'hálfbrotin' warning line, L23 'fullbrotin' broken centre line, L22/L24 solid beside broken (.V solid on the left of the line's direction, .H on the right), L31/L32 solid/broken lane line, L41/L42 solid/broken edge line, L44 broken line. For single broken lines LINAGERD is the dash: line metres then gap metres (93 = 9 m line, 3 m gap). `types` maps TEGUND to [kind, pattern] (pattern null: from LINAGERD via `dashes`); others are left out (N11 hatching, N41). The game draws them in the road shader (src/terrain/markings.ts). Areas (yfirbordsmerki_flakar, exact painted shapes): `area_types` maps TEGUND (or its prefix before the first dot) to a kind: M11 stop line, M12 give-way triangles, M13.Z zebra crossing, M13.L crossing between two lines, N11 hatched no-go area, N21 lane arrows, N24 merge arrows, N3X text and numbers, HH/HR speed-hump markings; features without TEGUND are symbols (bicycles).",
+  "dataset": "Vegagerðin: yfirbordsmerki_linur_2024_1 (marking lines)",
   "attribution": "Road markings © Vegagerðin (Icelandic Road and Coastal Administration)",
   "license": "CC BY 4.0",
   "license_url": "https://creativecommons.org/licenses/by/4.0/",
@@ -95,5 +95,29 @@
     "31": "3/1",
     "505": "5/5"
   },
-  "default_dash": "3/9"
+  "default_dash": "3/9",
+  "area_type_name": "gis:yfirbordsmerki_flakar_2024_1",
+  "area_kinds": [
+    "stop",
+    "giveway",
+    "crossing",
+    "hatch",
+    "arrow",
+    "text",
+    "hump",
+    "symbol"
+  ],
+  "area_types": {
+    "M11": "stop",
+    "M12": "giveway",
+    "M13": "crossing",
+    "N11": "hatch",
+    "N21": "arrow",
+    "N24": "arrow",
+    "N3X": "text",
+    "HH": "hump",
+    "HR": "hump",
+    "None": "symbol"
+  },
+  "area_simplify_m": 0.02
 }

@@ -10,7 +10,7 @@ import { finishArrays, furnitureInto, parseRailFile, placeRails, RAIL_DECK_MARGI
 import { Builder } from './meshBuilder.ts';
 import { buildJunctions, emitJunctions, junctionsDrawn, type Junction, type JunctionOptions } from './junctions.ts';
 import { emitWalls, type WallParams } from './walls.ts';
-import { markRoads, parseMarkingFile, type RawMarkingFile } from './markings.ts';
+import { emitMarkingAreas, markRoads, parseMarkingFile, type MarkingArea, type MarkingFile, type RawMarkingFile } from './markings.ts';
 
 export interface TileWorkerRequest {
   id: number;
@@ -27,8 +27,8 @@ export interface TileWorkerRequest {
   mesh: MeshParams | null;
   waterMesh?: WaterMeshParams | null;
   /** Also build the road ribbons on this tile from this road file (with a mesh only), with the
-   *  surveyed markings of this file, if any. */
-  roads?: { url: string; markingsUrl?: string | null; params: RoadMeshParams } | null;
+   *  surveyed markings of this file, if any, and their painted shapes when `paint` is set. */
+  roads?: { url: string; markingsUrl?: string | null; paint?: boolean; params: RoadMeshParams } | null;
   /** Also build edge posts and guard rails (with roads only); rails from this file, if any. */
   furniture?: FurnitureRequest | null;
 }
@@ -94,6 +94,9 @@ function junctions(file: RoadFile, drivenHalf: number[], options: JunctionOption
   return js;
 }
 
+/** Painted shapes lie this much above the ribbons (metres). */
+const PAINT_LIFT = 0.01;
+
 /** Road furniture and bridges for a tile (TerrainManager.furnitureRequest). */
 export interface FurnitureRequest {
   /** Edge posts and guard rails (the base level only). */
@@ -126,17 +129,34 @@ function roadIndex(file: RoadFile, drivenHalf: number[]): RoadIndex {
   return index;
 }
 
-/** Road files whose roads have their surveyed marking profiles (markings.ts), by marking file. */
-const marked = new WeakMap<RoadFile, Promise<void>>();
+/** The surveyed markings of each road file, once its roads have their marking profiles (markings.ts). */
+const marked = new WeakMap<RoadFile, Promise<MarkingFile>>();
 
-function withMarkings(file: RoadFile, url: string, drivenHalf: number[]): Promise<void> {
+function withMarkings(file: RoadFile, url: string, drivenHalf: number[]): Promise<MarkingFile> {
   let done = marked.get(file);
   if (!done) {
-    done = readTile(url).then((r) => markRoads(file.roads, parseMarkingFile(JSON.parse(new TextDecoder().decode(r.data)) as RawMarkingFile), drivenHalf));
+    done = readTile(url).then((r) => {
+      const m = parseMarkingFile(JSON.parse(new TextDecoder().decode(r.data)) as RawMarkingFile);
+      markRoads(file.roads, m, drivenHalf);
+      return m;
+    });
     done.catch(() => marked.delete(file)); // retried with the next tile
     marked.set(file, done);
   }
   return done;
+}
+
+/** Painted shapes left out: on a bridge deck (drawn with the deck's own markings), or reaching
+ *  more than PAINT_REACH metres beyond the driven edge of every road (a carriageway wider than
+ *  ours, or a road we do not have): paint on the verge looks worse than none. */
+const PAINT_REACH = 1;
+
+function offRoad(a: MarkingArea, decks: BridgeIndex, ri: RoadIndex): boolean {
+  if (Number.isFinite(decks.heightAt(0.5 * (a.minX + a.maxX), 0.5 * (a.minZ + a.maxZ), 1))) return true;
+  for (let i = 0; i < a.xz.length; i += 2) {
+    if (!ri.closest(a.xz[i], a.xz[i + 1], 25) || ri.clear > PAINT_REACH) return true;
+  }
+  return false;
 }
 
 /** Guard rails per root, placed beside that root's roads; kept as long as the road file. */
@@ -182,19 +202,29 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     if (mesh && req.roads) {
       const file = await roadFile(req.roads.url, req.roads.params.drivenHalf);
       const rp = req.roads.params;
+      let markings: MarkingFile | null = null;
       if (req.roads.markingsUrl) {
         try {
-          await withMarkings(file, req.roads.markingsUrl, rp.drivenHalf);
+          markings = await withMarkings(file, req.roads.markingsUrl, rp.drivenHalf);
         } catch {
           // no surveyed markings: the shader's own
         }
       }
       const ri = roadIndex(file, rp.drivenHalf);
       let shapes: { drawn: Uint8Array; emit: (out: RoadMeshOut) => void } | undefined;
-      if (rp.junctions) {
-        const js = junctions(file, rp.drivenHalf, rp.junctions);
+      const paint = req.roads.paint && markings && markings.areas.length > 0 ? markings : null;
+      if (rp.junctions || paint) {
+        const js = rp.junctions ? junctions(file, rp.drivenHalf, rp.junctions) : [];
         const drawn = junctionsDrawn(js, rp.halfWidths);
-        shapes = { drawn, emit: (out) => emitJunctions(js, drawn, heights, rp, out) };
+        const decks = deckIndex(file);
+        shapes = {
+          drawn,
+          emit: (out) => {
+            emitJunctions(js, drawn, heights, rp, out);
+            // Painted shapes last: drawn over ribbons and junctions (the material is blended).
+            if (paint) emitMarkingAreas(paint, heights, rp, out, (rp.lifts[0] ?? 0.03) + PAINT_LIFT, (a) => offRoad(a, decks, ri));
+          },
+        };
       }
       roads = buildRoadMesh(file.roads, heights, rp, (x, z, road, centre, level) => ri.clearOf(x, z, road, rp.halfWidths, centre ? road.cls : Infinity, centre, level), shapes);
       const f = req.furniture;
