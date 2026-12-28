@@ -1507,7 +1507,8 @@ def _wall_ok(rc: RoadClass, pr: Profile, res: float) -> np.ndarray:
     margin = int(math.ceil(_wall_dists(rc, res)[2] / step))
     for flag in (pr.deck, pr.dip):
         if flag is not None and flag.any():
-            near = np.convolve(flag.astype(float), np.ones(2 * margin + 1), mode="same") > 0
+            # ("same" would return the kernel's length on a line shorter than it.)
+            near = np.convolve(flag.astype(float), np.ones(2 * margin + 1))[margin : margin + n] > 0
             ok &= ~near
     ok[:margin] = ok[-margin:] = False
     nl = _left_normals(pr.pts)
