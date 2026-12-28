@@ -20,6 +20,7 @@ export interface TileJob {
   waterMesh?: TileWorkerRequest['waterMesh'];
   roads?: TileWorkerRequest['roads'];
   furniture?: TileWorkerRequest['furniture'];
+  carve?: TileWorkerRequest['carve'];
   onDone: (res: TileWorkerResponse) => void;
   onError: (message: string) => void;
 }
@@ -99,6 +100,7 @@ export class TileLoader {
         waterMesh: best.waterMesh,
         roads: best.roads,
         furniture: best.furniture,
+        carve: best.carve,
       };
       const transfer: Transferable[] = [];
       if (best.heights) transfer.push(best.heights.buffer);

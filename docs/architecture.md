@@ -141,6 +141,11 @@ same rule is used by:
 - `toRapierHeights()`, for the collider, which uses the same base-level heights. Rapier
   heightfields are column-major, with rows along z.
 
+Road surfaces with their own heights (below) add a second surface: the terrain is lowered
+under them (`carveTerrain`, on decode, so mesh, heightfield and sampler share it), and the drawn
+polygons are also a trimesh collider and `HeightSampler.heightAt` returns their height
+(`RoadNetwork.surfaceHeight`; `terrainAt` gives the terrain alone).
+
 `tests/terrain.test.ts` checks this on real tiles, with differences below 1 cm. The vehicle is
 always on base-level (10 m) tiles, because the LOD rule always splits down to level 0 around the
 camera, so what is drawn under the vehicle is exactly what it drives on.
@@ -191,7 +196,10 @@ camera, so what is drawn under the vehicle is exactly what it drives on.
   60 m of the vehicle has no collider yet, the simulation **pauses**, so the vehicle cannot
   fall through missing ground. Invisible walls along the region boundary keep the vehicle on the
   data. As a final safety net, the vehicle is placed back on the surface if it is ever found
-  below it.
+  below it. Where the road surfaces have their own heights, each base tile's collider is joined
+  by a trimesh of its drawn surface polygons and the slopes at their edges (from the worker's mesh job, kept with the tile's
+  cached heights; a tile the physics needs gets a mesh job for them even when it is not drawn),
+  so the car drives on what is drawn. The simulation also pauses until those are in place.
 - **Guard rails are solid** (`src/physics/RailColliders.ts`): the main thread fetches the rail
   files of roots near the car, places them like the worker (`placeRails` with
   `RoadNetwork.query`), and keeps
@@ -535,6 +543,14 @@ stores the car's projected position and heading every 5 s when it is dry and int
   Junction shapes are off, ribbons remain on bridge decks and for tracks. `RoadNetwork` loads the
   base tiles within 400 m of the car for grip (`SurfaceIndex`, on the same triangles) and edge
   posts stand the same distance beyond the real edge. `?surf=0` returns to the ribbons.
+  - *Own heights* (the files' fifth element): on base-level tiles the worker lowers the terrain
+    under the surfaces as it decodes them (`carveTerrain`) and draws surfaces, lines, paint,
+    posts and rails at the lattice heights (`surfaceGround`, `RoadMeshParams.ground`). Where an
+    edge lies above the terrain, a slope runs down to it (`emitSkirts`), drawn as a "ground
+    patch" child mesh in the terrain material with colours taken from the tile's grid
+    (`heightGrid.ts terrainPatch`). Coarser tiles, whose terrain is not lowered, draw the
+    surfaces on their terrain. The car's visual road lift applies only where it rides the
+    terrain, not the surface collider.
 - **Roads** are ribbon meshes. Each tile up to `roads.maxLevel` (default 2, i.e. 40 m samples,
   about 3–5 km from the camera) gets one road mesh, built in the worker together with the tile
   mesh and attached to it as a child:

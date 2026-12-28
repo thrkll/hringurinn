@@ -26,7 +26,23 @@ export const SURFACE_PAVED = 0, SURFACE_GRAVEL = 1, SURFACE_OUTER = 2;
  *  delta coded but d), polygons [surface, outline ring, hole rings...], lines (SurfaceLine)
  *  [kind, on, off, width, phase, x0, z0, dx, dz, ...] (cm), painted shapes (markings.ts
  *  parseMarkingAreas; in every base tile they touch). */
-export type RawSurfaceTile = [number[][], number[][], number[][]?, number[][]?];
+export type RawSurfaceTile = [number[][], number[][], number[][]?, number[][]?, RawSurfaceHeights?];
+
+/** [step (cm), nodes per side, base (cm), runs [row, column, count, residuals...], carve
+ *  [index step, depth (cm), ...]]: the drawn surfaces' heights on a lattice from the tile's corner
+ *  (build_surfaces.py encode_heights), and the terrain samples to lower under them. */
+export type RawSurfaceHeights = [number, number, number, number[], number[]] | [];
+
+/** The drawn surfaces' own heights (pipeline/build_surfaces.py): a lattice `step` metres apart
+ *  from the base tile's corner (NaN where there is no surface), and terrain samples lowered
+ *  under it: the sample's index in a grid with one sample beyond each tile edge, and how far it
+ *  is lowered (metres), in pairs. */
+export interface SurfaceHeights {
+  step: number;
+  n: number;
+  h: Float32Array;
+  carve: Float64Array;
+}
 
 /** A painted line or kerb: dashes `on` metres long every on + off (on 0: solid), `phase` metres
  *  into the pattern at its start. */
@@ -71,6 +87,8 @@ export interface SurfaceTile {
   paint: MarkingArea[];
   /** SurfaceIndex's triangle grid, once built. */
   grid?: TriangleGrid;
+  /** The surfaces' own heights, if the file has them. */
+  heights?: SurfaceHeights;
 }
 
 /** The base tiles at hand, by key (tx * 65536 + tz). */
@@ -81,7 +99,7 @@ export interface SurfaceFile {
 export const surfaceKey = (tx: number, tz: number): number => tx * 65536 + tz;
 
 export function parseSurfaceTile(tx: number, tz: number, raw: RawSurfaceTile): SurfaceTile {
-  const [rings, polys, rawLines, rawPaint] = raw;
+  const [rings, polys, rawLines, rawPaint, rawHeights] = raw;
   {
     const decoded = rings.map((r) => {
       const n = r.length / 3;
@@ -140,8 +158,91 @@ export function parseSurfaceTile(tx: number, tz: number, raw: RawSurfaceTile): S
       }
       lines.push({ kind: l[0], on: l[1] / 100, off: l[2] / 100, width: l[3] / 100, phase: l[4] / 100, xz, minX, minZ, maxX, maxZ });
     }
-    return { tx, tz, polys: out, lines, paint: parseMarkingAreas(rawPaint ?? []) };
+    return { tx, tz, polys: out, lines, paint: parseMarkingAreas(rawPaint ?? []), heights: parseHeights(rawHeights) };
   }
+}
+
+function parseHeights(raw: RawSurfaceHeights | undefined): SurfaceHeights | undefined {
+  if (!raw || raw.length < 5) return undefined;
+  const [stepCm, n, base, runs, carve] = raw as [number, number, number, number[], number[]];
+  // Heights (cm above base) predicted from the nodes decoded before (build_surfaces.py encode_heights).
+  const v = new Int32Array(n * n);
+  const has = new Uint8Array(n * n);
+  for (let k = 0; k + 2 < runs.length; ) {
+    const row = runs[k], col = runs[k + 1], count = runs[k + 2];
+    for (let i = 0; i < count; i++) {
+      const at = row * n + col + i;
+      const c = col + i;
+      const l = c > 0 && has[at - 1], u = row > 0 && has[at - n], ul = c > 0 && row > 0 && has[at - n - 1];
+      const pred = l && u && ul ? v[at - 1] + v[at - n] - v[at - n - 1] : l ? v[at - 1] : u ? v[at - n] : 0;
+      v[at] = pred + runs[k + 3 + i];
+      has[at] = 1;
+    }
+    k += 3 + count;
+  }
+  const h = new Float32Array(n * n);
+  for (let i = 0; i < n * n; i++) h[i] = has[i] ? (base + v[i]) / 100 : NaN;
+  const c = new Float64Array(carve.length);
+  for (let k = 0, at = 0; k + 1 < carve.length; k += 2) {
+    at += carve[k];
+    c[k] = at;
+    c[k + 1] = carve[k + 1] / 100;
+  }
+  return { step: stepCm / 100, n, h, carve: c };
+}
+
+/**
+ * Lowers a base tile's terrain samples, as decoded (heightGrid.ts layout: tileCells + 1 + 2 apron
+ * per side), under its drawn surfaces (the file's carve list), so the terrain never shows through
+ * them. The mesh, the physics heightfield and the height sampler all take the lowered samples.
+ */
+export function carveTerrain(h: Float32Array, tileCells: number, apron: number, heights: SurfaceHeights): void {
+  const n = tileCells + 1 + 2 * apron;
+  const m = tileCells + 3; // the file's sample grid: one sample beyond each edge
+  const c = heights.carve;
+  for (let k = 0; k + 1 < c.length; k += 2) {
+    const i = (c[k] % m) - 1 + apron, j = Math.floor(c[k] / m) - 1 + apron;
+    if (i < 0 || j < 0 || i >= n || j >= n) continue;
+    h[j * n + i] -= c[k + 1];
+  }
+}
+
+/** The drawn surface's own height at a point of its base tile (metres from the tile's corner),
+ *  bilinear between lattice nodes; NaN where the lattice has no surface. */
+export function latticeHeight(heights: SurfaceHeights, x: number, z: number): number {
+  const { step, n, h } = heights;
+  const u = x / step, v = z / step;
+  const i = Math.min(Math.max(Math.floor(u), 0), n - 2), j = Math.min(Math.max(Math.floor(v), 0), n - 2);
+  const fx = u - i, fz = v - j;
+  if (fx < -1e-6 || fz < -1e-6 || fx > 1 + 1e-6 || fz > 1 + 1e-6) return NaN;
+  const a = j * n + i;
+  return (h[a] * (1 - fx) + h[a + 1] * fx) * (1 - fz) + (h[a + n] * (1 - fx) + h[a + n + 1] * fx) * fz;
+}
+
+/**
+ * The ground of a tile (metres from its corner, `ox`, `oz` its offset from the grid origin) with
+ * the drawn surfaces' own heights where the base tiles of `file` have them, and `terrain`
+ * elsewhere.
+ */
+export function surfaceGround(file: SurfaceFile, baseSize: number, ox: number, oz: number, terrain: (x: number, z: number) => number): (x: number, z: number) => number {
+  return (x, z) => {
+    const gx = x + ox, gz = z + oz;
+    let tx = Math.floor(gx / baseSize), tz = Math.floor(gz / baseSize);
+    let tile = file.tiles.get(tx * 65536 + tz);
+    if (!tile) {
+      // On the far edge of a base tile the file has (the next one is not loaded): its own edge
+      // nodes, which the next tile shares.
+      const ex = gx - tx * baseSize < 1e-6 ? tx - 1 : tx, ez = gz - tz * baseSize < 1e-6 ? tz - 1 : tz;
+      tile = file.tiles.get(ex * 65536 + ez);
+      tx = ex;
+      tz = ez;
+    }
+    if (tile?.heights) {
+      const v = latticeHeight(tile.heights, gx - tx * baseSize, gz - tz * baseSize);
+      if (v === v) return v;
+    }
+    return terrain(x, z);
+  };
 }
 
 /** Values per vertex of a surface's style: shoulder (or sidewalk) width beyond the edge, sidewalk
@@ -152,18 +253,56 @@ export type SurfaceStyle = (x: number, z: number, out: number[]) => void;
 
 /**
  * Appends the surfaces of the base tiles (`baseSize` metres) under one tile to a road mesh,
- * `lift` metres above the tile's surface: the outer band first, then gravel, then paved (the
- * material is blended, so later surfaces are drawn over the bands beneath their edges); then,
- * with `lineLift`, the painted lines and kerbs that high.
+ * `lift` metres above their ground (their own heights where the files have them, else the
+ * terrain's): the outer band first, then gravel, then paved (the material is blended, so later
+ * surfaces are drawn over the bands beneath their edges); then, with `lineLift`, the painted
+ * lines and kerbs that high. With own heights, `skirts` receives the slopes down to the terrain
+ * (emitSkirts); `polyEnd` receives the index count after the polygons (the drivable part).
  */
-export function emitSurfaces(file: SurfaceFile, baseSize: number, h: Float32Array, p: RoadMeshParams, out: RoadMeshOut, lift: number, style: SurfaceStyle, lineLift?: number): void {
+/** Skirt triangles (emitSkirts): positions and normals (tile metres), indices. */
+export interface SkirtOut {
+  pos: number[];
+  nrm: number[];
+  idx: number[];
+}
+
+export function emitSurfaces(file: SurfaceFile, baseSize: number, h: Float32Array, p: RoadMeshParams, out: RoadMeshOut, lift: number, style: SurfaceStyle, lineLift?: number, skirts?: SkirtOut, polyEnd?: number[]): void {
   const c = p.cellSize, T = p.tileCells, size = T * c;
   const inv = 1 / c;
-  const e = c * 0.5;
-  const height = (x: number, z: number) => sampleGrid(h, T, p.apron, x * inv, z * inv);
+  const terrain = (x: number, z: number) => sampleGrid(h, T, p.apron, x * inv, z * inv);
+  // The surfaces' own heights where the files have them (normals from them a metre apart), else
+  // the terrain's (normals across half a cell).
+  // (p.ground null: the terrain's, as on tiles whose terrain is not lowered under them.)
+  const own = p.ground !== null && [...file.tiles.values()].some((t) => t.heights);
+  const height = p.ground ?? (own ? surfaceGround(file, baseSize, p.offsetX, p.offsetZ, terrain) : terrain);
+  const e = own ? 1.0 : c * 0.5;
   const tx0 = Math.floor(p.offsetX / baseSize), tx1 = Math.floor((p.offsetX + size - 1e-6) / baseSize);
   const tz0 = Math.floor(p.offsetZ / baseSize), tz1 = Math.floor((p.offsetZ + size - 1e-6) / baseSize);
   const tmp: number[] = [];
+  const styled = (poly: SurfacePolygon) => {
+    if (poly.style) return;
+    const n = poly.d.length;
+    poly.style = new Float32Array(n * STYLE_VALUES);
+    for (let i = 0; i < n; i++) {
+      style(poly.xz[i * 2], poly.xz[i * 2 + 1], tmp);
+      for (let k = 0; k < STYLE_VALUES; k++) poly.style[i * STYLE_VALUES + k] = tmp[k];
+    }
+  };
+  if (own && skirts) {
+    for (let tz = tz0; tz <= tz1; tz++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const tile = file.tiles.get(tx * 65536 + tz);
+        if (!tile?.heights) continue;
+        const bx0 = Math.max(0, tx * baseSize - p.offsetX), bx1 = Math.min(size, (tx + 1) * baseSize - p.offsetX);
+        const bz0 = Math.max(0, tz * baseSize - p.offsetZ), bz1 = Math.min(size, (tz + 1) * baseSize - p.offsetZ);
+        for (const poly of tile.polys) {
+          if (poly.maxX - p.offsetX < bx0 || poly.minX - p.offsetX > bx1 || poly.maxZ - p.offsetZ < bz0 || poly.minZ - p.offsetZ > bz1) continue;
+          styled(poly);
+          emitSkirts(poly, p.offsetX, p.offsetZ, bx0, bx1, bz0, bz1, height, terrain, lift, skirts);
+        }
+      }
+    }
+  }
   for (const surface of [SURFACE_OUTER, SURFACE_GRAVEL, SURFACE_PAVED]) {
     for (let tz = tz0; tz <= tz1; tz++) {
       for (let tx = tx0; tx <= tx1; tx++) {
@@ -176,20 +315,14 @@ export function emitSurfaces(file: SurfaceFile, baseSize: number, h: Float32Arra
           if (poly.surface !== surface) continue;
           if (poly.maxX - p.offsetX < bx0 || poly.minX - p.offsetX > bx1 || poly.maxZ - p.offsetZ < bz0 || poly.minZ - p.offsetZ > bz1) continue;
           poly.tris ??= triangulate(poly);
-          if (!poly.style) {
-            const n = poly.d.length;
-            poly.style = new Float32Array(n * STYLE_VALUES);
-            for (let i = 0; i < n; i++) {
-              style(poly.xz[i * 2], poly.xz[i * 2 + 1], tmp);
-              for (let k = 0; k < STYLE_VALUES; k++) poly.style[i * STYLE_VALUES + k] = tmp[k];
-            }
-          }
+          styled(poly);
           const hash = (((tx * 7919 + tz * 104729 + tile.polys.indexOf(poly) * 2654435761) >>> 0) % 1000) / 1000;
           emitPolygon(poly, surface, hash, p.offsetX, p.offsetZ, bx0, bx1, bz0, bz1, c, T, height, e, lift, out);
         }
       }
     }
   }
+  polyEnd?.push(out.idx.length);
   if (lineLift === undefined) return;
   for (let tz = tz0; tz <= tz1; tz++) {
     for (let tx = tx0; tx <= tx1; tx++) {
@@ -202,6 +335,124 @@ export function emitSurfaces(file: SurfaceFile, baseSize: number, h: Float32Arra
         if (line.maxX - p.offsetX < bx0 - 1 || line.minX - p.offsetX > bx1 + 1 || line.maxZ - p.offsetZ < bz0 - 1 || line.minZ - p.offsetZ > bz1 + 1) continue;
         const hash = (((tx * 7919 + tz * 104729 + n * 2654435761) >>> 0) % 1000) / 1000;
         emitLine(line, hash, p.offsetX, p.offsetZ, bx0, bx1, bz0, bz1, c, T, height, e, lineLift, out);
+      }
+    }
+  }
+}
+
+/** Skirts (emitSkirts): where a surface's edge lies more than SKIRT_MIN above the terrain, a
+ *  slope SKIRT_RUN out per metre down (at most SKIRT_MAX out) to SKIRT_SINK under the terrain,
+ *  in pieces at most SKIRT_PIECE long. */
+const SKIRT_MIN = 0.15, SKIRT_RUN = 1.5, SKIRT_MAX = 6, SKIRT_SINK = 0.08, SKIRT_PIECE = 4;
+
+/** Which side of a polygon's rings (+1: (dz, -dx) of each segment) lies outside it. */
+function outwardSide(poly: SurfacePolygon): number {
+  const xz = poly.xz;
+  const end = poly.holes.length ? poly.holes[0] : poly.d.length;
+  for (let i = 0; i + 1 < end; i++) {
+    const dx = xz[i * 2 + 2] - xz[i * 2], dz = xz[i * 2 + 3] - xz[i * 2 + 1];
+    const l = Math.hypot(dx, dz);
+    if (l < 0.05) continue;
+    const px = (xz[i * 2] + xz[i * 2 + 2]) / 2 + (dz / l) * 0.02, pz = (xz[i * 2 + 1] + xz[i * 2 + 3]) / 2 - (dx / l) * 0.02;
+    let inside = false;
+    for (let a = 0, b = end - 1; a < end; b = a++) {
+      const ax = xz[a * 2], az = xz[a * 2 + 1], bx = xz[b * 2], bz = xz[b * 2 + 1];
+      if (az > pz !== bz > pz && px < ((bx - ax) * (pz - az)) / (bz - az) + ax) inside = !inside;
+    }
+    return inside ? -1 : 1;
+  }
+  return 1;
+}
+
+/**
+ * The slopes from a polygon's exposed edges (the edges of paved and gravel surfaces, the outer
+ * edge of a drawn shoulder or sidewalk) down to the terrain, where the surface lies above it: the
+ * terrain grid is lowered under the surfaces (carveTerrain), and between two carriageways at
+ * different heights a few metres apart it lies at the lower one's level. Drawn with the terrain
+ * (the worker gives them its colours).
+ */
+function emitSkirts(
+  poly: SurfacePolygon, ox: number, oz: number, bx0: number, bx1: number, bz0: number, bz1: number,
+  height: (x: number, z: number) => number, terrain: (x: number, z: number) => number, lift: number, out: SkirtOut,
+): void {
+  const xz = poly.xz, d = poly.d, st = poly.style!, S = STYLE_VALUES;
+  const n = d.length;
+  const outer = poly.surface === SURFACE_OUTER;
+  const side = outwardSide(poly);
+  const starts = [0, ...poly.holes, n];
+  for (let r = 0; r + 1 < starts.length; r++) {
+    const a0 = starts[r], a1 = starts[r + 1];
+    if (a1 - a0 < 3) continue;
+    let dm = 0;
+    for (let i = a0; i < a1; i++) dm += d[i];
+    if (dm / (a1 - a0) < -0.05) continue; // a band's inner ring: under the surface
+    for (let i = a0; i < a1; i++) {
+      const j = i + 1 < a1 ? i + 1 : a0;
+      if (outer && (st[i * S] <= 0 || st[j * S] <= 0)) continue; // no shoulder drawn here
+      let ax = xz[i * 2] - ox, az = xz[i * 2 + 1] - oz;
+      let bx = xz[j * 2] - ox, bz = xz[j * 2 + 1] - oz;
+      // Clipped to the base tile's square (Liang-Barsky).
+      const dx = bx - ax, dz = bz - az;
+      let t0 = 0, t1 = 1;
+      let keep = true;
+      for (const [pp, q] of [[-dx, ax - bx0], [dx, bx1 - ax], [-dz, az - bz0], [dz, bz1 - az]]) {
+        if (Math.abs(pp) < 1e-12) {
+          if (q < 0) keep = false;
+        } else {
+          const t = q / pp;
+          if (pp < 0) t0 = Math.max(t0, t);
+          else t1 = Math.min(t1, t);
+        }
+      }
+      if (!keep || t1 - t0 <= 1e-9) continue;
+      const len = Math.hypot(dx, dz) * (t1 - t0);
+      if (len < 1e-3) continue;
+      const l = Math.hypot(dx, dz);
+      const nx = (side * dz) / l, nz = (-side * dx) / l;
+      [ax, az, bx, bz] = [ax + dx * t0, az + dz * t0, ax + dx * t1, az + dz * t1];
+      const pieces = Math.max(1, Math.ceil(len / SKIRT_PIECE));
+      const tops: number[] = [], drops: number[] = [];
+      let any = false;
+      for (let k = 0; k <= pieces; k++) {
+        const x = ax + ((bx - ax) * k) / pieces, z = az + ((bz - az) * k) / pieces;
+        const top = height(x, z) + lift;
+        tops.push(top);
+        drops.push(top - terrain(x, z));
+        if (drops[k] >= SKIRT_MIN) any = true;
+      }
+      if (!any) continue;
+      let prev = -1;
+      for (let k = 0; k <= pieces; k++) {
+        // A piece is drawn where either end needs it.
+        const need = drops[k] >= SKIRT_MIN || (k > 0 && drops[k - 1] >= SKIRT_MIN) || (k < pieces && drops[k + 1] >= SKIRT_MIN);
+        if (!need) {
+          prev = -1;
+          continue;
+        }
+        const x = ax + ((bx - ax) * k) / pieces, z = az + ((bz - az) * k) / pieces;
+        const top = tops[k];
+        const run = Math.min(SKIRT_RUN * Math.max(drops[k], 0), SKIRT_MAX);
+        const qx = x + nx * run, qz = z + nz * run;
+        const bot = Math.min(terrain(qx, qz), top) - SKIRT_SINK;
+        const dv = top - bot;
+        const nl = Math.hypot(nx * dv, run, nz * dv) || 1;
+        // The slope's normal at the top; the terrain's at the foot, so the shading runs on into
+        // the ground (where the foot meets the terrain's 10 m facets).
+        const gx = (terrain(qx + 5, qz) - terrain(qx - 5, qz)) / 10, gz = (terrain(qx, qz + 5) - terrain(qx, qz - 5)) / 10;
+        const gl = Math.hypot(gx, 1, gz);
+        const base = out.pos.length / 3;
+        out.pos.push(x, top, z, qx, bot, qz);
+        out.nrm.push((nx * dv) / nl, run / nl, (nz * dv) / nl, -gx / gl, 1 / gl, -gz / gl);
+        if (prev >= 0) {
+          // Wound to face outward: the normal of (prev top, prev bottom, this top) is v x u.
+          const P = out.pos;
+          const ux = P[base * 3] - P[prev * 3], uy = P[base * 3 + 1] - P[prev * 3 + 1], uz = P[base * 3 + 2] - P[prev * 3 + 2];
+          const vx = P[prev * 3 + 3] - P[prev * 3], vy = P[prev * 3 + 4] - P[prev * 3 + 1], vz = P[prev * 3 + 5] - P[prev * 3 + 2];
+          const fx = vy * uz - vz * uy, fy = vz * ux - vx * uz, fz = vx * uy - vy * ux;
+          if (fx * nx + fz * nz + fy * 0.01 >= 0) out.idx.push(prev, prev + 1, base, base, prev + 1, base + 1);
+          else out.idx.push(prev, base, prev + 1, base, base + 1, prev + 1);
+        }
+        prev = base;
       }
     }
   }

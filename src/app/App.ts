@@ -112,9 +112,12 @@ export class App {
   private readonly kickPoint = { x: 0, y: 0, z: 0 };
   private viewportKey = 0;
   private surfaceTimer = Infinity; // sample on the first step
-  // Share of wheels on a road, and the eased height the car is drawn above its physics pose so
-  // its tyres sit on the road ribbon (drawn config.roads.lift above the physics surface).
-  private roadShare = 0;
+  /** Share of the wheels on a road (scripts read it). */
+  roadShare = 0;
+  // Share of the wheels on a road drawn config.roads.lift above the terrain they touch, and the
+  // eased height the car is drawn above its physics pose so its tyres sit on that road (not on
+  // surfaces with their own heights and colliders, which are where they are drawn).
+  private liftShare = 0;
   private drawLift = 0;
   // Last position on a road (scene x, z, heading): where a vehicle that sinks in the sea is put back.
   private readonly lastRoad = { x: 0, z: 0, heading: 0, valid: false };
@@ -198,7 +201,7 @@ export class App {
     this.hud = new Hud(m);
     const [w, s, e, n] = m.grid.boundsLonLat;
     this.sky = new SkyController(this.env, (w + e) / 2, (s + n) / 2);
-    this.sunShadow = new SunShadow((x, z) => this.terrain.sampler.heightAt(x, z));
+    this.sunShadow = new SunShadow((x, z) => this.terrain.sampler.terrainAt(x, z));
     this.env.atmosphere.uniforms.uSunShadow.value = this.sunShadow.texture;
     this.env.atmosphere.uniforms.uShadowRect.value = this.sunShadow.rect;
     this.menu = menu;
@@ -218,12 +221,16 @@ export class App {
     const offsetX = this.geo.projectedX(0) - m.grid.originX;
     const offsetZ = m.grid.originY - this.geo.projectedY(0);
     this.roads = m.roads ? new RoadNetwork(index, offsetX, offsetZ) : null;
+    if (this.roads) {
+      const roads = this.roads;
+      this.terrain.sampler.surface = (x, z) => roads.surfaceHeight(x, z);
+    }
     this.surfaces = new SurfaceModel(index, offsetX, offsetZ, this.roads, (key) => this.terrain.materials(key));
     this.places = new PlaceGuide(config.region, (gx, gz) => this.terrain.sampler.heightAt(gx - this.surfaces.offsetX, gz - this.surfaces.offsetZ));
     if (m.places) this.places.load(new URL(m.places.path, index.baseUrl).href).catch((err) => console.warn('Place names unavailable', err));
     this.places.onDiscover = () => this.audio.chime();
     menu.setPlaces(() => this.places.list());
-    this.minimap = new Minimap(m.landcover?.materials ?? [], (x, z) => this.surfaces.materialAt(x, z), (x, z) => this.terrain.sampler.heightAt(x, z), this.roads, this.places);
+    this.minimap = new Minimap(m.landcover?.materials ?? [], (x, z) => this.surfaces.materialAt(x, z), (x, z) => this.terrain.sampler.terrainAt(x, z), this.roads, this.places);
     this.minimap.setVisible(settings.values.showMap);
     this.minimap.onPick = (x, z) => this.jumpTo(x, z);
     this.water = new WaterModel((x, z) => this.terrain.sampler.heightAt(x, z), (x, z) => this.terrain.sampler.waterAt(x, z), m.seaLevel);
@@ -342,6 +349,7 @@ export class App {
 
   private initPhysics(R: Awaited<ReturnType<typeof loadRapier>>): void {
     this.physics = new PhysicsWorld(R, this.terrain.index, this.geo, (key) => this.terrain.heights(key));
+    this.physics.surfaces = (info) => this.terrain.surfaceCollider(info);
     this.vehicle = new VehiclePhysics(R, this.physics.world);
     this.scatter.setPhysics(R, this.physics.world);
     this.buildings.setPhysics(R, this.physics.world);
@@ -692,7 +700,7 @@ export class App {
     const alpha = this.accumulator / step;
     this.vehiclePos.lerpVectors(this.prevPos, this.currPos, alpha);
     this.view.root.position.copy(this.vehiclePos);
-    const lift = this.roads && config.roads.maxLevel >= 0 ? this.roadShare * config.roads.lift : 0;
+    const lift = this.roads && config.roads.maxLevel >= 0 ? this.liftShare * config.roads.lift : 0;
     this.drawLift += (lift - this.drawLift) * Math.min(1, dt * 8);
     this.view.root.position.y += this.drawLift;
     this.view.root.quaternion.slerpQuaternions(this.prevRot, this.currRot, alpha);
@@ -737,15 +745,20 @@ export class App {
     if (this.surfaceTimer >= cfg.updateInterval) {
       this.surfaceTimer = 0;
       this.roads?.update(this.currPos.x, this.currPos.z);
-      let onRoad = 0;
+      let onRoad = 0, onTerrain = 0;
       for (let i = 0; i < vehicle.wheelCount; i++) {
         // In the air a wheel keeps its last surface.
         if (vehicle.wheelContact(i, this.wheelPoint)) {
           this.wheelSurface[i] = s.sample(this.wheelPoint.x, this.wheelPoint.z, this.wheelPoint.y);
-          if (s.onRoad) onRoad++;
+          if (s.onRoad) {
+            onRoad++;
+            const g = this.terrain.sampler.terrainAt(this.wheelPoint.x, this.wheelPoint.z);
+            if (g !== null && this.wheelPoint.y - g < 0.5 * config.roads.lift) onTerrain++;
+          }
         }
       }
       this.roadShare = onRoad / vehicle.wheelCount;
+      this.liftShare = onTerrain / vehicle.wheelCount;
       this.waterDepth = this.water.depthAt(this.currPos.x, this.currPos.z);
       this.seaDepth = this.water.lastSea;
       // On a bridge over the river the water is far below.

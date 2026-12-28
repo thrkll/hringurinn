@@ -492,3 +492,150 @@ def band_polygons(shape: np.ndarray, levels: tuple[float, float], with_core: boo
         if kind:
             polys.append((kind, [k] + children[k]))
     return rings, polys
+
+
+# ---------------------------------------------------------------------------------------------
+# Heights
+#
+# The drawn surfaces get heights of their own, a lattice per base tile (HSTEP apart, every
+# fourth node on a sample of the 10 m terrain grid): each node takes the height of the
+# carriageways near it, level across each carriageway (the road's profile at the node's nearest
+# point on its line), blended where roads meet; far from every carriageway's own ribbon (wide
+# city surfaces: car parks, squares) the terrain's. The terrain grid, whose 10 m triangles
+# cannot hold two carriageways at different heights a few metres apart, is lowered under the
+# drawn surface (carve_ceilings), so it never shows through.
+
+
+def terrain_sample(h: np.ndarray, apron: int, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """A tile's height samples (row-major, `apron` samples beyond each edge) at fractional sample
+    coordinates (u east, v south, 0 at the tile's corner), on the game's triangles (heightGrid.ts:
+    each cell split by the diagonal from (i+1, j) to (i, j+1))."""
+    n = h.shape[0] - 2 * apron
+    i = np.clip(np.floor(u).astype(np.int64), -apron, n - 2 + apron)
+    j = np.clip(np.floor(v).astype(np.int64), -apron, n - 2 + apron)
+    fx, fz = u - i, v - j
+    i, j = i + apron, j + apron
+    h00, h10, h01, h11 = h[j, i], h[j, i + 1], h[j + 1, i], h[j + 1, i + 1]
+    a = h00 + (h10 - h00) * fx + (h01 - h00) * fz
+    b = h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
+    return np.where(fx + fz <= 1, a, b)
+
+
+def smooth_profile(h: np.ndarray, ok: np.ndarray, step: float, sigma: float) -> np.ndarray:
+    """Gaussian smoothing (sigma metres) of heights every `step` metres along a line, over the
+    points where `ok` (normalised, so the ends and gaps keep their level)."""
+    k = max(1, int(round(3 * sigma / step)))
+    w = np.exp(-0.5 * (np.arange(-k, k + 1) * step / sigma) ** 2)
+    hv = np.where(ok, h, 0.0)
+    num = np.convolve(hv, w)[k : k + len(h)]
+    den = np.convolve(ok.astype(float), w)[k : k + len(h)]
+    return np.where(den > 1e-6, num / np.maximum(den, 1e-12), h)
+
+
+def nearest_on_road(ids: np.ndarray, lx0: float, lz0: float, step: float, xs, zs, wl, wr, cum, reach: float, count: int):
+    """For the lattice nodes numbered by `ids` (lattice array: node (r, c) at x = lx0 + c step,
+    z = lz0 + r step; -1 where not wanted), how far beyond a road's ribbon (half widths wl/wr per
+    vertex, + left = (dz, -dx)) each lies (0 on the ribbon) and the arc length of its nearest point
+    on the line; inf for nodes further than `reach` from the line. Arrays of length `count`."""
+    best_d = np.full(count, np.inf)
+    best_e = np.full(count, np.inf)
+    best_s = np.zeros(count)
+    R, C = ids.shape
+    for k in range(len(xs) - 1):
+        ax, az, bx, bz = xs[k], zs[k], xs[k + 1], zs[k + 1]
+        c0 = max(0, int(np.floor((min(ax, bx) - reach - lx0) / step)))
+        c1 = min(C - 1, int(np.ceil((max(ax, bx) + reach - lx0) / step)))
+        r0 = max(0, int(np.floor((min(az, bz) - reach - lz0) / step)))
+        r1 = min(R - 1, int(np.ceil((max(az, bz) + reach - lz0) / step)))
+        if c1 < c0 or r1 < r0:
+            continue
+        win = ids[r0 : r1 + 1, c0 : c1 + 1]
+        rr, cc = np.nonzero(win >= 0)
+        if not len(rr):
+            continue
+        sel = win[rr, cc]
+        dx, dz = bx - ax, bz - az
+        ll = max(dx * dx + dz * dz, 1e-12)
+        px = lx0 + (cc + c0) * step - ax
+        pz = lz0 + (rr + r0) * step - az
+        t = np.clip((px * dx + pz * dz) / ll, 0.0, 1.0)
+        qx, qz = px - t * dx, pz - t * dz
+        d = np.sqrt(qx * qx + qz * qz)
+        better = d < best_d[sel]
+        if not better.any():
+            continue
+        sel, t, d = sel[better], t[better], d[better]
+        lat = (px[better] * dz - pz[better] * dx) / np.sqrt(ll)  # + left
+        w = np.where(lat >= 0, wl[k] + (wl[k + 1] - wl[k]) * t, wr[k] + (wr[k + 1] - wr[k]) * t)
+        best_d[sel] = d
+        best_e[sel] = np.maximum(0.0, d - w)
+        best_s[sel] = cum[k] + t * np.sqrt(ll)
+    best_e[best_d > reach] = np.inf
+    return best_e, best_s
+
+
+def blend_heights(cand_node: np.ndarray, cand_e: np.ndarray, cand_h: np.ndarray, n: int, tau: float) -> np.ndarray:
+    """Per node, the candidates' heights weighted by exp(-(e - e_min) / tau): the carriageway a
+    node lies on decides, roads beside it count for little, and between roads the heights blend."""
+    emin = np.full(n, np.inf)
+    np.minimum.at(emin, cand_node, cand_e)
+    w = np.exp(-(cand_e - emin[cand_node]) / tau)
+    num = np.zeros(n)
+    den = np.zeros(n)
+    np.add.at(num, cand_node, w * cand_h)
+    np.add.at(den, cand_node, w)
+    return np.where(den > 0, num / np.maximum(den, 1e-300), np.nan)
+
+
+def carve_ceilings(h: np.ndarray, near: np.ndarray, sub: int, eps: float) -> np.ndarray:
+    """Highest terrain sample heights under a drawn surface whose heights `h` lie on a lattice
+    `sub` nodes per terrain cell (node (0, 0) on a sample; NaN where there is no surface; `near`:
+    nodes on or just beyond the drawn surface). Per terrain triangle (heightGrid.ts layout), the
+    plane fitted to its `near` nodes, lowered by its largest overshoot above them and by `eps`,
+    bounds its three corners: the triangle then lies under the surface at every such node.
+    Returns per sample (lattice shape // sub + 1) the bound (inf where there is none)."""
+    N0, N1 = h.shape
+    cz, cx = (N0 - 1) // sub, (N1 - 1) // sub
+    out = np.full((cz + 1, cx + 1), np.inf)
+    a = np.arange(sub + 1)
+    A, B = np.meshgrid(a, a)  # A along x (columns), B along z (rows), in node units
+    lower = (A + B) <= sub
+    upper = (A + B) >= sub
+    for tri, corners in ((lower, ((0, 0), (sub, 0), (0, sub))), (upper, ((sub, sub), (0, sub), (sub, 0)))):
+        rows, cols = np.nonzero(tri)
+        # (cells, nodes) gathers of heights and flags.
+        ci, cj = np.meshgrid(np.arange(cz), np.arange(cx), indexing="ij")
+        ci, cj = ci.ravel(), cj.ravel()
+        r = ci[:, None] * sub + rows[None, :]
+        c = cj[:, None] * sub + cols[None, :]
+        hv = h[r, c]
+        m = near[r, c] & np.isfinite(hv)
+        cnt = m.sum(axis=1)
+        has = cnt > 0
+        if not has.any():
+            continue
+        ci, cj, hv, m, cnt = ci[has], cj[has], hv[has], m[has], cnt[has]
+        X = np.broadcast_to(cols[None, :].astype(float), hv.shape)
+        Z = np.broadcast_to(rows[None, :].astype(float), hv.shape)
+        wgt = m.astype(float)
+        hz = np.where(m, hv, 0.0)
+        # Weighted least squares plane h = p0 + p1 X + p2 Z per cell (3x3 normal equations).
+        s1, sx, sz = wgt.sum(1), (wgt * X).sum(1), (wgt * Z).sum(1)
+        sxx, sxz, szz = (wgt * X * X).sum(1), (wgt * X * Z).sum(1), (wgt * Z * Z).sum(1)
+        sh, sxh, szh = hz.sum(1), (hz * X).sum(1), (hz * Z).sum(1)
+        M = np.stack([np.stack([s1, sx, sz], -1), np.stack([sx, sxx, sxz], -1), np.stack([sz, sxz, szz], -1)], -2)
+        rhs = np.stack([sh, sxh, szh], -1)
+        det = np.linalg.det(M)
+        okp = np.abs(det) > 1e-6
+        p = np.zeros((len(ci), 3))
+        if okp.any():
+            p[okp] = np.linalg.solve(M[okp], rhs[okp][..., None])[..., 0]
+        # Too few nodes for a plane: the lowest node, level.
+        p[~okp, 0] = np.where(m[~okp], hv[~okp], np.inf).min(axis=1)
+        fit = p[:, 0:1] + p[:, 1:2] * X + p[:, 2:3] * Z
+        over = np.where(m, fit - hv, -np.inf).max(axis=1)
+        for (ca, cb) in corners:
+            v = p[:, 0] + p[:, 1] * ca + p[:, 2] * cb - over - eps
+            si, sj = ci + cb // sub, cj + ca // sub
+            np.minimum.at(out, (si, sj), v)
+    return out

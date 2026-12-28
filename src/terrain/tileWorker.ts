@@ -3,7 +3,7 @@
  * Tile worker: fetches, decompresses and decodes tiles and builds mesh arrays off the main
  * thread. Results are returned as transferable typed arrays (no copying).
  */
-import { buildTileMesh, buildWaterMesh, decodeTile, type DecodeParams, type MeshParams, type TileMeshArrays, type WaterMeshArrays, type WaterMeshParams } from './heightGrid.ts';
+import { buildTileMesh, buildWaterMesh, decodeTile, sampleGrid, terrainPatch, type DecodeParams, type MeshParams, type TileMeshArrays, type WaterMeshArrays, type WaterMeshParams } from './heightGrid.ts';
 import { buildRoadMesh, dropInside, findJunctions, parseRoadFile, type RoadFile, type RoadMeshArrays, type RoadMeshOut, type RoadMeshParams } from './roads.ts';
 import { BridgeIndex, emitBridges, type BridgeParams } from './bridges.ts';
 import { finishArrays, furnitureInto, parseRailFile, placeRails, RAIL_DECK_MARGIN, RoadIndex, type FurnitureArrays, type PlaceRailOptions, type FurnitureParams, type RailFile } from './furniture.ts';
@@ -11,7 +11,7 @@ import { Builder } from './meshBuilder.ts';
 import { buildJunctions, emitJunctions, junctionsDrawn, type Junction, type JunctionOptions } from './junctions.ts';
 import { emitWalls, type WallParams } from './walls.ts';
 import { emitMarkingAreas, markRoads, parseMarkingFile, type MarkingArea, type MarkingFile, type RawMarkingFile } from './markings.ts';
-import { emitSurfaces, parseSurfaceTile, STYLE_VALUES, SURFACE_OUTER, SurfaceIndex, surfaceKey, type RawSurfaceTile, type SurfaceFile, type SurfaceTile } from './surfaces.ts';
+import { carveTerrain, emitSurfaces, parseSurfaceTile, STYLE_VALUES, SURFACE_OUTER, SurfaceIndex, surfaceGround, surfaceKey, type RawSurfaceTile, type SkirtOut, type SurfaceFile, type SurfaceTile } from './surfaces.ts';
 
 export interface TileWorkerRequest {
   id: number;
@@ -32,6 +32,9 @@ export interface TileWorkerRequest {
   roads?: { url: string; markingsUrl?: string | null; paint?: boolean; surfaces?: SurfaceRequest | null; params: RoadMeshParams } | null;
   /** Also build edge posts and guard rails (with roads only); rails from this file, if any. */
   furniture?: FurnitureRequest | null;
+  /** A base tile's surface file: its terrain samples are lowered under the drawn surfaces
+   *  (surfaces.ts carveTerrain), for data and mesh alike. */
+  carve?: { url: string; tx: number; tz: number; tileCells: number; apron: number } | null;
 }
 
 export interface TileWorkerResponse {
@@ -43,6 +46,10 @@ export interface TileWorkerResponse {
   waterMesh?: WaterMeshArrays | null;
   roads?: RoadMeshArrays | null;
   furniture?: FurnitureArrays | null;
+  /** The drivable road surfaces and the slopes at their edges (tile metres) for a triangle-mesh
+   *  collider; on mesh jobs of
+   *  tiles with surface files (`carve`) always, empty where none has its own heights. */
+  surfaceCollider?: { positions: Float32Array; indices: Uint32Array } | null;
   /** Bytes downloaded (0 when the data was supplied). */
   bytes?: number;
   error?: string;
@@ -256,11 +263,26 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
       const tile = await readTile(req.url!);
       bytes = tile.bytes;
       ({ heights, materials, water } = decodeTile(tile.data, req.samples, req.decode));
+      // Surfaces with their own heights lower the terrain under them (surfaces.ts carveTerrain),
+      // for the mesh, the physics and the height sampler alike: once, as decoded (heights handed
+      // back to be meshed again already are).
+      const cv = req.carve;
+      if (cv) {
+        try {
+          const own = await surfaceTile(cv.tx, cv.tz, cv.url);
+          if (own.heights) carveTerrain(heights, cv.tileCells, cv.apron, own.heights);
+        } catch {
+          // no surface file: the terrain as it is
+        }
+      }
     }
+    const sr = req.roads?.surfaces ?? null;
+    const surfaces = sr ? await surfaceFile(sr) : null;
     const mesh = req.mesh ? buildTileMesh(heights, materials, req.mesh, water) : null;
     const waterMesh = mesh && water && req.waterMesh ? buildWaterMesh(heights, water, req.waterMesh) : null;
     let roads: RoadMeshArrays | null = null;
     let furniture: FurnitureArrays | null = null;
+    let surfaceCollider: { positions: Float32Array; indices: Uint32Array } | null = null;
     if (mesh && req.roads) {
       const file = await roadFile(req.roads.url, req.roads.params.drivenHalf);
       const rp = req.roads.params;
@@ -274,14 +296,22 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
       }
       const ri = roadIndex(file, rp.drivenHalf);
       let shapes: { drawn: Uint8Array; emit: (out: RoadMeshOut) => void; separate?: boolean } | undefined;
+      let skirts: SkirtOut | undefined;
+      let polyEnd: number[] | undefined;
       const paint = req.roads.paint && markings && markings.areas.length > 0 ? markings : null;
-      const sr = req.roads.surfaces;
-      const surfaces = sr ? await surfaceFile(sr) : null;
       if (surfaces && sr) {
         // Surfaces replace the junction shapes and the ribbons of their classes (but on decks).
         const surf = surfaces;
         rp.junctions = null;
         rp.surfaced = sr.classes;
+        // Their own heights on base-level tiles only, whose terrain is lowered under them
+        // (req.carve); coarser tiles draw them on their terrain.
+        rp.ground = null;
+        if (req.carve && [...surf.tiles.values()].some((t) => t.heights)) {
+          const inv = 1 / rp.cellSize;
+          const h = heights;
+          rp.ground = surfaceGround(surf, sr.baseSize, rp.offsetX, rp.offsetZ, (x, z) => sampleGrid(h, rp.tileCells, rp.apron, x * inv, z * inv));
+        }
         const decks = deckIndex(file);
         const lift = rp.lifts[0] ?? 0.03;
         const roads = file.roads;
@@ -295,11 +325,13 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
           for (let k = 0; k < STYLE_VALUES; k++) out[k] = sr.style[cls * STYLE_VALUES + k] ?? 0;
         };
         const sidx = new SurfaceIndex(surf, sr.baseSize);
+        skirts = { pos: [], nrm: [], idx: [] };
+        polyEnd = [];
         shapes = {
           drawn: new Uint8Array(0),
           separate: true,
           emit: (out) => {
-            emitSurfaces(surf, sr.baseSize, heights, rp, out, lift, style, lift + PAINT_LIFT);
+            emitSurfaces(surf, sr.baseSize, heights, rp, out, lift, style, lift + PAINT_LIFT, skirts, polyEnd);
             if (paint) emitMarkingAreas(paint, heights, rp, out, lift + PAINT_LIFT, (a) => offSurface(a, decks, ri, sidx));
             // City-surveyed shapes, from the base tile holding their centre where it is at hand.
             const b = sr.baseSize;
@@ -326,6 +358,19 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         };
       }
       roads = buildRoadMesh(file.roads, heights, rp, (x, z, road, centre, level) => ri.clearOf(x, z, road, rp.halfWidths, centre ? road.cls : Infinity, centre, level), shapes);
+      if (skirts) mesh.patch = terrainPatch(mesh, rp.tileCells, rp.cellSize, skirts.pos, skirts.nrm, skirts.idx);
+      const rsh = roads?.shapes;
+      if (rsh && polyEnd && polyEnd[0] > 0) {
+        // The surfaces and the slopes down from their exposed edges (drawn with the terrain).
+        const nv = rsh.positions.length / 3, ns = skirts ? skirts.idx.length : 0;
+        const positions = new Float32Array(rsh.positions.length + (skirts ? skirts.pos.length : 0));
+        positions.set(rsh.positions);
+        if (skirts) positions.set(skirts.pos, rsh.positions.length);
+        const indices = new Uint32Array(polyEnd[0] + ns);
+        indices.set(rsh.indices.subarray(0, polyEnd[0]));
+        for (let k = 0; k < ns; k++) indices[polyEnd[0] + k] = skirts!.idx[k] + nv;
+        surfaceCollider = { positions, indices };
+      }
       const f = req.furniture;
       if (f) {
         const out = new Builder();
@@ -345,7 +390,7 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         const bridgeIndices = out.idx.length;
         if (f.posts) {
           const rails = f.railsUrl ? (await railFile(f.railsUrl, file, f.params.drivenHalf, f.rails)).rails : null;
-          furnitureInto(out, file.roads, index, rails, heights, materials, f.params, deckIndex(file));
+          furnitureInto(out, file.roads, index, rails, heights, materials, rp.ground ? { ...f.params, ground: rp.ground } : f.params, deckIndex(file));
         }
         furniture = finishArrays(out);
         if (furniture) furniture.bridgeIndices = bridgeIndices;
@@ -357,11 +402,15 @@ scope.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
     if (waterMesh) transfer.push(waterMesh.positions.buffer, waterMesh.flow.buffer, waterMesh.indices.buffer);
     if (waterMesh?.mist) transfer.push(waterMesh.mist.buffer);
     if (mesh) transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colours.buffer, mesh.detail.buffer);
+    const mp = mesh?.patch;
+    if (mp) transfer.push(mp.positions.buffer, mp.normals.buffer, mp.colours.buffer, mp.detail.buffer, mp.indices.buffer);
     if (roads) transfer.push(roads.positions.buffer, roads.normals.buffer, roads.road.buffer, roads.join.buffer, roads.mark.buffer, roads.mark2.buffer, roads.indices.buffer);
     const rs = roads?.shapes;
     if (rs) transfer.push(rs.positions.buffer, rs.normals.buffer, rs.road.buffer, rs.join.buffer, rs.indices.buffer);
     if (furniture) transfer.push(furniture.positions.buffer, furniture.normals.buffer, furniture.colours.buffer, furniture.glow.buffer, furniture.indices.buffer);
-    const msg: TileWorkerResponse = { id: req.id, heights, materials, water, mesh, waterMesh, roads, furniture, bytes };
+    if (mesh && req.carve && !surfaceCollider) surfaceCollider = { positions: new Float32Array(0), indices: new Uint32Array(0) };
+    if (surfaceCollider) transfer.push(surfaceCollider.positions.buffer, surfaceCollider.indices.buffer);
+    const msg: TileWorkerResponse = { id: req.id, heights, materials, water, mesh, waterMesh, roads, furniture, surfaceCollider, bytes };
     scope.postMessage(msg, transfer);
   } catch (err) {
     const msg: TileWorkerResponse = { id: req.id, error: err instanceof Error ? err.message : String(err) };

@@ -207,6 +207,19 @@ cycle symbols): one polygon per stripe or symbol, kept as outlines with holes in
   surface are paved over. Contoured by marching squares and simplified to 4 cm: paved and
   gravel polygons, and an outer band 2.6 m wide for shoulders and sidewalks. Each vertex keeps its distance to the edge, which the road shader
   uses to fade and fray it. Bridge decks and tracks stay ribbons.
+- *Heights*: the drawn surfaces get their own heights, because the 10 m terrain grid cannot
+  follow two carriageways at different heights a few metres apart (ramps, roundabouts, divided
+  roads: a fifth of their edges lay over 10 cm off level). Each road line's level-0 profile
+  (sampled every 2 m, Gaussian σ 4 m; on its bridge decks the deck's heights) is carried level
+  across the road. A road passing within 3 m of a deck's end at about its height (the deck's own
+  road, the one going on from it) eases to the deck's height there over 10 m, the drawn surface
+  ends exactly at the deck's end, and no shoulder wraps round onto the deck;
+  on a 2.5 m lattice per base tile, every node within 4 m of a ribbon takes a soft minimum
+  (τ 1 m) of the roads' heights weighted by how far beyond each ribbon it lies, with the terrain
+  as a candidate 5 m out. The terrain samples under the surfaces are then lowered (never
+  raised): per grid triangle near a surface, the least-squares plane through its lattice nodes,
+  moved down until no node lies under it, bounds its corners. Physics, mesh and sampler take the
+  lowered terrain; the game fills the step at an exposed edge with a slope of terrain.
 - *Lines*: Vegagerðin's surveyed lines and LUKR's, plus lines generated from the class marking
   scheme on other paved roads where they fit inside the surface. A line lying on a longer one of
   the same kind (a carriageway drawn twice) is dropped.

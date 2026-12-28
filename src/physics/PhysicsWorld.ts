@@ -37,7 +37,11 @@ export class PhysicsWorld {
   private readonly index: TileIndex;
   private readonly geo: GeoReference;
   private readonly heights: (key: string) => Float32Array | undefined;
-  private readonly colliders = new Map<string, { collider: RAPIER.Collider; info: TileInfo | null; west: number; north: number }>();
+  /** Per base tile: its terrain collider and its road surfaces' (null: none; undefined: not yet). */
+  private readonly colliders = new Map<string, { collider: RAPIER.Collider; info: TileInfo | null; west: number; north: number; surface?: RAPIER.Collider | null }>();
+  /** Drivable road surfaces of a base tile (tile metres), where they have their own heights:
+   *  null where it has none, undefined while they are not built yet (TerrainManager.surfaceCollider). */
+  surfaces: ((info: TileInfo) => { positions: Float32Array; indices: Uint32Array } | null | undefined) | null = null;
   private readonly nearby = new Set<string>();
   /** Contact-force events of colliders that ask for them (the vehicle chassis: damage). */
   private readonly events: RAPIER.EventQueue;
@@ -109,16 +113,27 @@ export class PhysicsWorld {
           continue;
         }
         this.nearby.add(info.key);
-        if (this.colliders.has(info.key) || added >= 2) continue; // spread creation over frames
+        const have = this.colliders.get(info.key);
+        if (have && have.surface === undefined && added < 2) {
+          // Road surfaces with their own heights lie above the (lowered) terrain: a mesh of them.
+          const sf = this.surfaces ? this.surfaces(info) : null;
+          if (sf === null || (sf && sf.indices.length === 0)) have.surface = null;
+          else if (sf) {
+            have.surface = this.createSurfaceCollider(info, sf);
+            added++;
+          }
+        }
+        if (have || added >= 2) continue; // spread creation over frames
         const h = this.heights(info.key);
         if (!h) continue;
         this.colliders.set(info.key, { collider: this.createCollider(info, h), info, west, north });
         added++;
       }
     }
-    for (const [key, { collider, west, north }] of this.colliders) {
+    for (const [key, { collider, west, north, surface }] of this.colliders) {
       if (this.distance(west, north, size, px, py) > colliderRadius + colliderHysteresis) {
         this.world.removeCollider(collider, false);
+        if (surface) this.world.removeCollider(surface, false);
         this.colliders.delete(key);
       }
     }
@@ -126,7 +141,8 @@ export class PhysicsWorld {
 
   /**
    * True when every base tile within `margin` metres of (x, z) has a collider (terrain or sea
-   * floor) and the point lies inside the world.
+   * floor; and its road surfaces', where they have their own heights) and the point lies inside
+   * the world.
    */
   groundReady(x: number, z: number, margin = 60): boolean {
     const px = this.geo.projectedX(x);
@@ -136,7 +152,7 @@ export class PhysicsWorld {
       const qy = py + GROUND_OFFSETS[k + 1] * margin;
       const state = this.index.groundAt(qx, qy);
       if (state === 'unknown') return false;
-      if (state === 'tile' && !this.colliders.has(this.index.baseTileAt(qx, qy)!.key)) return false;
+      if (state === 'tile' && this.colliders.get(this.index.baseTileAt(qx, qy)!.key)?.surface === undefined) return false;
       if (state === 'sea' && !this.hasSeaFloor(qx, qy)) return false;
       if (k === 0 && state === 'outside') return false;
     }
@@ -177,6 +193,13 @@ export class PhysicsWorld {
       z: info.size,
     })
       .setTranslation(this.geo.localX(info.west) + info.size / 2, 0, this.geo.localZ(info.north) + info.size / 2)
+      .setFriction(0.9);
+    return this.world.createCollider(desc);
+  }
+
+  private createSurfaceCollider(info: TileInfo, sf: { positions: Float32Array; indices: Uint32Array }): RAPIER.Collider {
+    const desc = this.R.ColliderDesc.trimesh(sf.positions, sf.indices)
+      .setTranslation(this.geo.localX(info.west), 0, this.geo.localZ(info.north))
       .setFriction(0.9);
     return this.world.createCollider(desc);
   }

@@ -6,12 +6,15 @@ each side of the road; elsewhere the class width. Where a city has surveyed surf
 (Reykjavík's LUKR Samgonguflakar, fetched by fetch_cityroads.py) those replace the lines. The
 union of all of them, with round corners where roads meet, is contoured into polygons per tile
 (demtiles/surfaces.py): paved and gravel surfaces with an edge band, and an outer band where the
-game draws shoulders and sidewalks. Bridge decks stay with the road ribbons. Run after
-build_markings.py:
+game draws shoulders and sidewalks. Bridge decks stay with the road ribbons. The surfaces get
+their own heights: each road's level-0 terrain profile, smoothed along it and level across it,
+blended where roads meet, on a 2.5 m lattice; the terrain samples are lowered under them so
+that it never shows through (between two carriageways at different heights a few metres apart,
+the 10 m terrain grid cannot follow both). Run after build_markings.py:
 
     .venv/Scripts/python -u pipeline/build_surfaces.py pipeline/regions/sw.json [--tiles x0 z0 x1 z1]
 
-Output (<output>/surfaces/{x}_{y}.bin, gzip of JSON): [rings, polygons, lines, paint] per base
+Output (<output>/surfaces/{x}_{y}.bin, gzip of JSON): [rings, polygons, lines, paint, heights] per base
 tile (tileCells samples); the manifest lists the tiles that have a file. A ring is [x0, z0, d0, dx1, dz1, d1, ...]: centimetres from the grid origin (x east,
 z south), delta coded, and d the signed distance to the surface's edge (centimetres, negative
 inside; not delta coded). A polygon is [surface, outline ring, hole rings...] (indices into the
@@ -19,6 +22,7 @@ tile's rings). Rings extend into a margin around the tile; the game clips them t
 [kind (0 paint, 1 kerb), on, off, width, phase, x0, z0, dx1, dz1, ...] (cm): dashes `on` long
 every on + off (0: solid), starting `phase` into the pattern. A painted shape (city surveys) is
 [kind, rings, then per ring: points, x0, z0, dx, dz, ...] (cm), in every base tile it touches.
+Heights: see encode_heights ([] where the tile has no drawn surface).
 """
 from __future__ import annotations
 
@@ -59,6 +63,22 @@ CORNER_FADE = 22.0  # ... and fade out from this distance to the window's edge (
 TAPER = 40.0  # a road leaving or joining another at a shallow angle widens out over this (m)
 TAPER_ANGLE = 30.0  # ... below this angle (degrees)
 MIN_HOLE = 8.0  # holes in the paved surface smaller than this are paved over (m²)
+# Heights (demtiles/surfaces.py, Heights): lattice spacing, how far beyond the drawn surface it
+# reaches, the profile smoothing along each line, the blend between roads, where the terrain takes
+# over (beyond a road's ribbon) and the clearance of the terrain under the surface (m).
+HSTEP = 2.5
+H_REACH = 4.0
+H_NEAR = 1.8
+H_MARGIN = 8  # lattice nodes beyond the tile (two terrain samples)
+PSTEP = 2.0
+PSIGMA = 4.0
+DECK_FADE = 10.0  # a road profile eases to a bridge deck's height over this before its end (m)
+DECK_REACH = 3.0  # ... where it passes within this of the end's centre (m)
+DECK_DROP = 1.5  # ... and the deck end lies within this of its height (m)
+H_TAU = 1.0
+H_TERRAIN = 5.0
+H_EMAX = 10.0
+CARVE_EPS = 0.03
 BENDS = dict(maxTrim=35, maxOffset=2.5, chordError=0.035, maxStepDegrees=6)  # config.ts roads.bends
 
 
@@ -126,6 +146,18 @@ class Road:
         n = math.hypot(dx, dz) or 1.0
         return self.xs[k] + dx * t, self.zs[k] + dz * t, dx / n, dz / n
 
+    def insert(self, ss: list[float]) -> None:
+        """Adds vertices at arc lengths `ss` (the line and its half widths unchanged)."""
+        new = [s for s in ss if 0.0 < s < self.length and np.min(np.abs(self.cum - s)) > 0.02]
+        if not new:
+            return
+        cum = np.sort(np.concatenate([self.cum, new]))
+        wl = None if self.wl is None else np.interp(cum, self.cum, self.wl)
+        wr = None if self.wr is None else np.interp(cum, self.cum, self.wr)
+        tracked, caps = self.tracked, self.caps
+        self.__init__(self.id, self.cls, self.name, np.interp(cum, self.cum, self.xs), np.interp(cum, self.cum, self.zs))
+        self.wl, self.wr, self.tracked, self.caps = wl, wr, tracked, caps
+
     def resample(self, step: float) -> None:
         """Adds vertices so no segment is longer than `step` (half widths vary along it)."""
         xs, zs = [self.xs[0]], [self.zs[0]]
@@ -166,12 +198,14 @@ def load_roads(out_dir: Path, roots: list) -> tuple[list[Road], list[dict]]:
             key = (b["r"], b["p"][0], b["p"][1])
             if key in bridges:
                 continue
-            p, x, z, pts = b["p"], 0, 0, []
+            p, x, z, y, pts, ys = b["p"], 0, 0, 0, [], []
             for i in range(0, len(p) - 2, 3):
                 x += p[i]
                 z += p[i + 1]
+                y += p[i + 2]
                 pts.append((x / 10, z / 10))
-            bridges[key] = {"road": b["r"], "half": b["w"] / 20, "pts": np.array(pts)}
+                ys.append(y / 100)
+            bridges[key] = {"road": b["r"], "half": b["w"] / 20, "pts": np.array(pts), "h": np.array(ys)}
     return list(roads.values()), list(bridges.values())
 
 
@@ -676,6 +710,9 @@ def prepare(roads: list[Road], classes: list[dict], edges: SegHash, city: list[d
         ss = [_project(r, x, z) for x, z in b["pts"]]
         decks.setdefault(r.id, []).append((min(ss), max(ss)))
     for r in roads:
+        # Vertices at the decks' ends, so the drawn stretches end exactly there.
+        if r.id in decks and drawn[r.cls]:
+            r.insert([s for span in decks[r.id] for s in span])
         if not drawn[r.cls]:
             continue
         n = len(r.xs)
@@ -876,6 +913,217 @@ def _distance(r: Road, x: float, z: float) -> tuple[float, float]:
 
 
 # ---------------------------------------------------------------------------------------------
+# Terrain (level-0 tiles, as the game draws them) and road profiles
+
+
+class Terrain:
+    """Level-0 terrain tiles of the built region, decoded on demand."""
+
+    def __init__(self, out_dir: Path, manifest: dict):
+        self.dir = out_dir
+        self.T = manifest["tiling"]["tileCells"]
+        self.apron = manifest["tiling"]["apron"]
+        self.res = manifest["grid"]["resolution"]
+        self.path = manifest["tiling"]["path"]
+        e = manifest["encoding"]
+        self.scale, self.offset, self.nodata = e["scale"], e["offset"], e.get("noData", 65535)
+        self.fallback = manifest.get("fallbackElevation", 0.0)
+        self.tiles: dict = {}
+
+    def tile(self, tx: int, tz: int):
+        key = (tx, tz)
+        if key not in self.tiles:
+            f = self.dir / self.path.format(z=0, x=tx, y=tz)
+            if f.exists():
+                from demtiles.writer import decode_tile
+                q, _, _ = decode_tile(f.read_bytes(), self.T + 1 + 2 * self.apron)
+                h = q.astype(np.float64) * self.scale + self.offset
+                h[q == self.nodata] = self.fallback
+                self.tiles[key] = h
+            else:
+                self.tiles[key] = None
+        return self.tiles[key]
+
+    def at(self, x: np.ndarray, z: np.ndarray) -> np.ndarray:
+        """Heights at grid points (metres; NaN where no tile)."""
+        size = self.T * self.res
+        out = np.full(len(x), np.nan)
+        tx = np.floor(x / size).astype(np.int64)
+        tz = np.floor(z / size).astype(np.int64)
+        key = tx * 1_000_003 + tz
+        for k in np.unique(key):
+            sel = key == k
+            a, b = int(tx[sel][0]), int(tz[sel][0])
+            h = self.tile(a, b)
+            if h is None:
+                continue
+            out[sel] = S.terrain_sample(h, self.apron, x[sel] / self.res - a * self.T, z[sel] / self.res - b * self.T)
+        return out
+
+
+def road_profiles(roads: list[Road], classes: list[dict], terrain: Terrain, bridges: list[dict]) -> None:
+    """Each drawn road's height profile: the terrain along its line (whose corridor the terrain
+    build flattened to the road's designed profile), every PSTEP metres, smoothed over the 10 m
+    grid's facets; on its bridge decks, the deck's heights (not the ground under them). Where a
+    road passes a deck's end (the deck's own road, the one going on from it, a line drawn on the
+    same carriageway: within DECK_REACH of it, at about its height) the profile eases to the
+    deck's height there over DECK_FADE metres, so the surface meets the deck."""
+    drawn = [c["surface"] in ("paved", "gravel") for c in classes]
+    for r in roads:
+        r.ps = None
+        if not drawn[r.cls] or r.wl is None:
+            continue
+        n = max(2, int(math.ceil(r.length / PSTEP)) + 1)
+        ss = np.linspace(0.0, r.length, n)
+        x = np.interp(ss, r.cum, r.xs)
+        z = np.interp(ss, r.cum, r.zs)
+        h = terrain.at(x, z)
+        ok = np.isfinite(h)
+        for s0, s1 in getattr(r, "decks", []):
+            ok &= ~((ss > s0 - 1.0) & (ss < s1 + 1.0))
+        if not ok.any():
+            continue
+        h = np.where(ok, h, 0.0)
+        r.ps, r.ph, r.pok = ss, S.smooth_profile(h, ok, PSTEP, PSIGMA), ok.astype(np.float64)
+    ends = [(b["pts"][k][0], b["pts"][k][1], b["h"][k], b["half"]) for b in bridges if len(b["pts"]) >= 2 for k in (0, -1)]
+    if not ends:
+        return
+    E = np.array(ends)
+    for r in roads:
+        if getattr(r, "ps", None) is None:
+            continue
+        near = ((E[:, 0] > r.xs.min() - E[:, 3] - DECK_REACH) & (E[:, 0] < r.xs.max() + E[:, 3] + DECK_REACH)
+                & (E[:, 1] > r.zs.min() - E[:, 3] - DECK_REACH) & (E[:, 1] < r.zs.max() + E[:, 3] + DECK_REACH))
+        ok = r.pok > 0
+        if not ok.any():
+            continue
+        base = r.ph.copy()
+        for x, z, h_end, half in E[near]:
+            d, s_end = _distance(r, x, z)
+            if d > DECK_REACH:
+                continue
+            off = h_end - np.interp(s_end, r.ps[ok], base[ok])
+            if abs(off) > DECK_DROP:
+                continue  # passes under or over the deck
+            f = np.clip(1.0 - np.abs(r.ps - s_end) / DECK_FADE, 0.0, 1.0)
+            r.ph = r.ph + off * f * f * (3.0 - 2.0 * f)
+    # On its own decks, the deck.
+    byid = {r.id: r for r in roads if getattr(r, "ps", None) is not None}
+    for b in bridges:
+        r = byid.get(b["road"])
+        if r is None or len(b["pts"]) < 2:
+            continue
+        ds = np.array([_project(r, x, z) for x, z in b["pts"]])
+        o = np.argsort(ds)
+        on = (r.ps > ds[o[0]] - 1.5) & (r.ps < ds[o[-1]] + 1.5)  # (with the margin left out above)
+        r.ph = np.where(on, np.interp(r.ps, ds[o], b["h"][o]), r.ph)
+        r.pok = np.where(on, 1.0, r.pok)
+
+
+def tile_heights(tx: int, tz: int, size: float, x0: float, z0: float, drawn: np.ndarray, roads: list[Road], terrain: Terrain, sub: int):
+    """The drawn surfaces' height lattice of one base tile (demtiles/surfaces.py, Heights) and the
+    terrain samples to lower under them. `drawn`: the drawn surface's signed distance field (PX
+    samples from x0, z0). Returns (lattice heights with H_MARGIN nodes beyond the tile, NaN
+    where there is none; terrain ceilings per sample, two beyond the tile; terrain samples)."""
+    n = int(round(size / HSTEP)) + 1 + 2 * H_MARGIN
+    lx0, lz0 = tx * size - H_MARGIN * HSTEP, tz * size - H_MARGIN * HSTEP
+    gx = lx0 + np.arange(n) * HSTEP
+    gz = lz0 + np.arange(n) * HSTEP
+    GX, GZ = np.meshgrid(gx, gz)
+    g = S.bilinear(drawn, x0, z0, PX, GX.ravel(), GZ.ravel()).reshape(n, n)
+    want = g <= H_REACH
+    if not want.any():
+        return None
+    ids = np.full((n, n), -1, dtype=np.int64)
+    rr, cc = np.nonzero(want)
+    count = len(rr)
+    ids[rr, cc] = np.arange(count)
+    cand_node, cand_e, cand_h = [], [], []
+    box = (lx0, lz0, lx0 + (n - 1) * HSTEP, lz0 + (n - 1) * HSTEP)
+    for r in roads:
+        if getattr(r, "ps", None) is None:
+            continue
+        reach = float(max(r.wl.max(), r.wr.max())) + H_EMAX
+        b = r.box
+        if b[2] < box[0] - reach or b[0] > box[2] + reach or b[3] < box[1] - reach or b[1] > box[3] + reach:
+            continue
+        e, sa = S.nearest_on_road(ids, lx0, lz0, HSTEP, r.xs, r.zs, r.wl, r.wr, r.cum, reach, count)
+        k = np.nonzero(e < H_EMAX)[0]
+        if not len(k):
+            continue
+        ok = np.interp(sa[k], r.ps, r.pok) > 0.99
+        k = k[ok]
+        cand_node.append(k)
+        cand_e.append(e[k])
+        cand_h.append(np.interp(sa[k], r.ps, r.ph))
+    th = terrain.at(gx[cc], gz[rr])
+    tok = np.isfinite(th)
+    cand_node.append(np.nonzero(tok)[0])
+    cand_e.append(np.full(int(tok.sum()), H_TERRAIN))
+    cand_h.append(th[tok])
+    hv = S.blend_heights(np.concatenate(cand_node), np.concatenate(cand_e), np.concatenate(cand_h), count, H_TAU)
+    lat = np.full((n, n), np.nan)
+    lat[rr, cc] = hv
+    ceil = S.carve_ceilings(lat, g <= H_NEAR, sub, CARVE_EPS)
+    m = ceil.shape[0]
+    sx = (tx * size - (H_MARGIN // sub) * HSTEP * sub) + np.arange(m) * HSTEP * sub
+    sz = (tz * size - (H_MARGIN // sub) * HSTEP * sub) + np.arange(m) * HSTEP * sub
+    SX, SZ = np.meshgrid(sx, sz)
+    ts = terrain.at(SX.ravel(), SZ.ravel()).reshape(m, m)
+    return lat, ceil, ts
+
+
+def encode_heights(lat: np.ndarray, ceil: np.ndarray, ts: np.ndarray, sub: int) -> list:
+    """[step (cm), nodes per side, base (cm), runs, carve]. Runs: the lattice nodes of the tile
+    proper (0..nodes-1 along each axis, x east, z south) in row order, [row, first column, count,
+    residuals...]: each node's height (cm above base) minus its prediction from the nodes decoded
+    before it (left + up - up-left where all three are there, else left, else up, else 0).
+    Carve: the terrain samples to lower, [k, depth, ...]: k the sample's index in the tile's
+    sample grid with its apron ((j + 1) * (tileCells + 3) + i + 1 for samples i, j = -1 ..
+    tileCells + 1), delta coded, and how far it is lowered (cm)."""
+    core = lat[H_MARGIN:-H_MARGIN, H_MARGIN:-H_MARGIN]
+    cm = np.round(core * 100)
+    fin = np.isfinite(cm)
+    if not fin.any():
+        return []
+    base = int(np.nanmin(cm))
+    v = np.where(fin, cm - base, 0).astype(np.int64)
+    left = np.zeros_like(fin)
+    left[:, 1:] = fin[:, :-1]
+    up = np.zeros_like(fin)
+    up[1:, :] = fin[:-1, :]
+    ul = np.zeros_like(fin)
+    ul[1:, 1:] = fin[:-1, :-1]
+    vl = np.zeros_like(v)
+    vl[:, 1:] = v[:, :-1]
+    vu = np.zeros_like(v)
+    vu[1:, :] = v[:-1, :]
+    vul = np.zeros_like(v)
+    vul[1:, 1:] = v[:-1, :-1]
+    pred = np.where(left & up & ul, vl + vu - vul, np.where(left, vl, np.where(up, vu, 0)))
+    res = v - pred
+    runs: list[int] = []
+    for row in range(cm.shape[0]):
+        f = fin[row]
+        if not f.any():
+            continue
+        d = np.diff(np.concatenate([[0], f.astype(np.int8), [0]]))
+        for a, b in zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]):
+            runs += [row, int(a), int(b - a)] + res[row, a:b].tolist()
+    off = H_MARGIN // sub  # ceiling index of sample 0
+    T = ceil.shape[0] - 1 - 2 * off
+    c = ceil[off - 1 : off + T + 2, off - 1 : off + T + 2]
+    t = ts[off - 1 : off + T + 2, off - 1 : off + T + 2]
+    lower = np.isfinite(c) & np.isfinite(t) & (c < t - 0.005)
+    ks = np.nonzero(lower.ravel())[0]
+    depth = np.ceil((t.ravel()[ks] - c.ravel()[ks]) * 100).astype(np.int64)
+    carve = np.empty(2 * len(ks), dtype=np.int64)
+    carve[0::2] = np.diff(np.concatenate([[0], ks]))
+    carve[1::2] = depth
+    return [int(round(HSTEP * 100)), int(cm.shape[0]), base, runs, carve.tolist()]
+
+
+# ---------------------------------------------------------------------------------------------
 # Tiles
 
 
@@ -889,7 +1137,27 @@ def stamp_road(field: S.Field, r: Road, reach: float, out=None, win=None) -> Non
                        out=out, win=win)
 
 
-def build_tile(tx: int, tz: int, size: float, roads: list[Road], classes: list[dict], city: list[dict], corners: list[tuple], lines: list[dict], line_boxes: np.ndarray):
+def deck_ends(bridges: list[dict]) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    """Per bridge end: a short stretch from the end into the deck (xs, zs) and its half width,
+    within which no shoulder or sidewalk is drawn (the band would wrap round the end of the road's
+    surface onto the deck)."""
+    out = []
+    for b in bridges:
+        p = b["pts"]
+        if len(p) < 2:
+            continue
+        for k, k1 in ((0, 1), (-1, -2)):
+            t = p[k1] - p[k]
+            l = float(np.hypot(*t))
+            if l < 1e-6:
+                continue
+            q = p[k] + t / l * min(l, OUTER_BAND + 1.0)
+            out.append((np.array([p[k][0], q[0]]), np.array([p[k][1], q[1]]), b["half"] + OUTER_BAND))
+    return out
+
+
+def build_tile(tx: int, tz: int, size: float, roads: list[Road], classes: list[dict], city: list[dict], corners: list[tuple], lines: list[dict], line_boxes: np.ndarray,
+               terrain: Terrain | None = None, sub: int = 4, ends: list | None = None):
     x0, z0 = tx * size - MARGIN, tz * size - MARGIN
     span = size + 2 * MARGIN
     box = (x0, z0, x0 + span, z0 + span)
@@ -943,6 +1211,16 @@ def build_tile(tx: int, tz: int, size: float, roads: list[Road], classes: list[d
     paved = np.minimum(fp.f, fc.f)
     gravel_shape = np.maximum(fg.f, -paved)
     outer_shape = np.maximum(fr, -fc.f)
+    fd = None
+    for xs, zs, half in ends or ():
+        if xs.max() < box[0] - half or xs.min() > box[2] + half or zs.max() < box[1] - half or zs.min() > box[3] + half:
+            continue
+        if fd is None:
+            fd = S.Field(x0, z0, span, PX)
+        w = np.full(2, half)
+        S.stamp_ribbon(fd, xs, zs, w, w, 1.0, cap_start=True, cap_end=True)
+    if fd is not None:
+        outer_shape = np.maximum(outer_shape, OUTER_BAND - fd.f)  # none at a deck's end
     rings_out: list[list[int]] = []
     polys_out: list[list[int]] = []
     for si, (shape, dfield, levels, core) in enumerate((
@@ -978,7 +1256,13 @@ def build_tile(tx: int, tz: int, size: float, roads: list[Road], classes: list[d
             polys_out.append([si] + [i for i in ids if i >= 0])
     if not polys_out:
         return None
-    return [tx, tz, rings_out, polys_out, tile_lines(tx, tz, size, x0, z0, paved, roads, classes, lines, line_boxes)]
+    heights = []
+    if terrain is not None:
+        drawn_f = np.minimum(np.minimum(paved, fg.f), outer_shape - OUTER_BAND)
+        th = tile_heights(tx, tz, size, x0, z0, drawn_f, roads, terrain, sub)
+        if th is not None:
+            heights = encode_heights(*th, sub)
+    return [tx, tz, rings_out, polys_out, tile_lines(tx, tz, size, x0, z0, paved, roads, classes, lines, line_boxes), heights]
 
 
 def _fill_holes(f: np.ndarray, paved: np.ndarray) -> None:
@@ -1110,7 +1394,13 @@ def _init_worker(state: dict) -> None:
 
 def _work(t: tuple[int, int]):
     g = _STATE
-    return t, build_tile(t[0], t[1], g["size"], g["roads"], g["classes"], g["city"], g["corners"], g["lines"], g["line_boxes"])
+    if "terrain" not in g:
+        g["terrain"] = Terrain(g["out_dir"], g["manifest"])
+    tr = g["terrain"]
+    if len(tr.tiles) > 64:
+        tr.tiles.clear()
+    return t, build_tile(t[0], t[1], g["size"], g["roads"], g["classes"], g["city"], g["corners"], g["lines"], g["line_boxes"],
+                         tr, int(round(g["manifest"]["grid"]["resolution"] / HSTEP)), g["ends"])
 
 
 def main() -> None:
@@ -1140,6 +1430,8 @@ def main() -> None:
         city = [c for c in city if hit(c["box"])]
     print(f"{len(roads)} roads, {len(bridges)} bridges, {len(edges.segs)} edge-line segments, {len(city)} city polygons ({time.time() - t0:.0f} s)")
     corners = prepare(roads, classes, edges, city, bridges)
+    road_profiles(roads, classes, Terrain(out_dir, manifest), bridges)
+    print(f"  road profiles ({time.time() - t0:.0f} s)")
     lines = load_marking_lines(out_dir, manifest["roots"]) + load_city_lines(Path(args.cache), grid)
     if args.tiles:
         lines = [ln for ln in lines if hit(ln["box"])]
@@ -1170,14 +1462,15 @@ def main() -> None:
     results: list = []
     empty: list = []
     todo = [t for t in sorted(tiles) if (t[0] // per_root, t[1] // per_root) in roots_with]
-    state = dict(size=size, roads=roads, classes=classes, city=city, corners=corners, lines=lines, line_boxes=line_boxes)
+    state = dict(size=size, roads=roads, classes=classes, city=city, corners=corners, lines=lines, line_boxes=line_boxes, ends=deck_ends(bridges),
+                 out_dir=out_dir, manifest=manifest)
     done = 0
 
     def collect(t, res):
         nonlocal done
         done += 1
         if res:
-            results.append(res + [tile_paint(t[0], t[1], size, paint, paint_boxes)])
+            results.append(res[:5] + [tile_paint(t[0], t[1], size, paint, paint_boxes)] + res[5:])
         else:
             empty.append(t)
         if done % 50 == 0:

@@ -191,6 +191,47 @@ export interface TileMeshArrays {
   colours: Uint16Array;
   /** Weights of the four detail-texture channels per vertex (normalised bytes). */
   detail: Uint8Array;
+  /** Extra ground drawn with the terrain (slopes from road surfaces down to it: surfaces.ts
+   *  emitSkirts), with its own indices. */
+  patch?: TerrainPatchArrays | null;
+}
+
+export interface TerrainPatchArrays {
+  positions: Float32Array;
+  normals: Int16Array;
+  colours: Uint16Array;
+  detail: Uint8Array;
+  indices: Uint32Array;
+}
+
+/**
+ * Ground triangles (tile metres) drawn with the terrain, their colours and detail weights
+ * interpolated from the tile mesh's vertices (buildTileMesh) around them.
+ */
+export function terrainPatch(mesh: TileMeshArrays, tileCells: number, cellSize: number, pos: number[], nrm: number[], idx: number[]): TerrainPatchArrays | null {
+  const count = pos.length / 3;
+  if (count === 0 || idx.length === 0) return null;
+  const v = tileCells + 1;
+  const positions = new Float32Array(pos);
+  const normals = new Int16Array(count * 3);
+  const colours = new Uint16Array(count * 3);
+  const detail = new Uint8Array(count * 4);
+  const inv = 1 / cellSize;
+  for (let k = 0; k < count; k++) {
+    for (let c = 0; c < 3; c++) normals[k * 3 + c] = Math.round(Math.max(-1, Math.min(1, nrm[k * 3 + c])) * 32767);
+    const u = Math.min(Math.max(pos[k * 3] * inv, 0), tileCells), w = Math.min(Math.max(pos[k * 3 + 2] * inv, 0), tileCells);
+    const i = Math.min(Math.floor(u), tileCells - 1), j = Math.min(Math.floor(w), tileCells - 1);
+    const fx = u - i, fz = w - j;
+    const a = j * v + i, b = a + 1, c0 = a + v, d = c0 + 1;
+    const wa = (1 - fx) * (1 - fz), wb = fx * (1 - fz), wc = (1 - fx) * fz, wd = fx * fz;
+    for (let ch = 0; ch < 3; ch++) {
+      colours[k * 3 + ch] = Math.round(wa * mesh.colours[a * 3 + ch] + wb * mesh.colours[b * 3 + ch] + wc * mesh.colours[c0 * 3 + ch] + wd * mesh.colours[d * 3 + ch]);
+    }
+    for (let ch = 0; ch < 4; ch++) {
+      detail[k * 4 + ch] = Math.round(wa * mesh.detail[a * 4 + ch] + wb * mesh.detail[b * 4 + ch] + wc * mesh.detail[c0 * 4 + ch] + wd * mesh.detail[d * 4 + ch]);
+    }
+  }
+  return { positions, normals, colours, detail, indices: new Uint32Array(idx) };
 }
 
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));

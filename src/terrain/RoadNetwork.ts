@@ -16,7 +16,7 @@ import { config } from '../config.ts';
 import { rootDistance, type TileIndex } from './manifest.ts';
 import { BridgeIndex } from './bridges.ts';
 import { dropInside, parseRoadFile, type RoadClassInfo, type RoadFile } from './roads.ts';
-import { parseSurfaceTile, SurfaceIndex, surfaceKey, SURFACE_GRAVEL, SURFACE_OUTER, type RawSurfaceTile, type SurfaceFile } from './surfaces.ts';
+import { latticeHeight, parseSurfaceTile, SurfaceIndex, surfaceKey, SURFACE_GRAVEL, SURFACE_OUTER, type RawSurfaceTile, type SurfaceFile } from './surfaces.ts';
 
 export type RoadFileFetcher = (url: string) => Promise<RoadFile>;
 
@@ -150,6 +150,20 @@ export class RoadNetwork {
   private surfaceAt(gx: number, gz: number): SurfaceIndex | null {
     const idx = this.surfaceIndex;
     return idx && this.surfaceFile.tiles.size > 0 && idx.covers(gx, gz) ? idx : null;
+  }
+
+  /**
+   * The height of the drawn road surface (paved, gravel, shoulder or sidewalk) at scene (x, z),
+   * where it has its own (surfaces.ts SurfaceHeights; the terrain lies lower there), else NaN.
+   */
+  surfaceHeight(x: number, z: number): number {
+    const gx = x + this.offsetX, gz = z + this.offsetZ;
+    const idx = this.surfaceAt(gx, gz);
+    if (!idx || !idx.at(gx, gz)) return NaN;
+    const b = this.index.manifest.surfaces!.baseSize;
+    const tx = Math.floor(gx / b), tz = Math.floor(gz / b);
+    const tile = this.surfaceFile.tiles.get(surfaceKey(tx, tz));
+    return tile?.heights ? latticeHeight(tile.heights, gx - tx * b, gz - tz * b) + config.roads.lift : NaN;
   }
 
   /** Number of distinct roads loaded. */

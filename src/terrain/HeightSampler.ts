@@ -14,6 +14,9 @@ export class HeightSampler {
   private readonly lookupWater: (key: string) => Float32Array | undefined;
   /** Level of detail used by the last successful query (for the developer overlay). */
   lastLevel = -1;
+  /** The drawn road surface's own height at scene (x, z) where it has one (NaN elsewhere): the
+   *  ground there, above the terrain lowered under it (RoadNetwork.surfaceHeight). */
+  surface: ((x: number, z: number) => number) | null = null;
 
   constructor(index: TileIndex, geo: GeoReference, lookup: (key: string) => Float32Array | undefined, lookupWater: (key: string) => Float32Array | undefined = () => undefined) {
     this.index = index;
@@ -32,10 +35,19 @@ export class HeightSampler {
   }
 
   /**
-   * Terrain height (metres above sea level) at scene (x, z), or null if no data is loaded there.
-   * Open sea (no tile) is flat at the manifest's fallback elevation.
+   * Ground height (metres above sea level) at scene (x, z): the terrain, or a road surface with
+   * its own height on it (`surface`); null if no data is loaded there. Open sea (no tile) is flat
+   * at the manifest's fallback elevation.
    */
   heightAt(x: number, z: number): number | null {
+    const h = this.terrainAt(x, z);
+    if (h === null || this.lastLevel !== 0 || !this.surface) return h;
+    const s = this.surface(x, z);
+    return s === s ? s : h;
+  }
+
+  /** The terrain alone at scene (x, z), as heightAt without road surfaces (lowered under them). */
+  terrainAt(x: number, z: number): number | null {
     const h = this.sample(x, z, this.lookup);
     if (h !== null) return h;
     const { grid } = this.index.manifest;

@@ -462,6 +462,9 @@ export interface FurnitureParams {
   railStep: number;
   /** Linear RGB colours. */
   colours: { post: number[]; band: number[]; reflector: number[]; steel: number[]; cable: number[]; concrete: number[]; railPost: number[] };
+  /** The ground where it is not the terrain's (road surfaces with their own heights; tile metres).
+   *  Set in the worker. */
+  ground?: ((x: number, z: number) => number) | null;
 }
 
 export interface FurnitureArrays {
@@ -516,7 +519,7 @@ export function furnitureInto(
 ): void {
   const size = p.tileCells * p.cellSize;
   const inv = 1 / p.cellSize;
-  const height = (x: number, z: number) => sampleGrid(h, p.tileCells, p.apron, x * inv, z * inv);
+  const height = p.ground ?? ((x: number, z: number) => sampleGrid(h, p.tileCells, p.apron, x * inv, z * inv));
   const onDeck = (x: number, z: number) => decks !== null && decks.count > 0 && !Number.isNaN(decks.heightAt(x + p.offsetX, z + p.offsetZ, RAIL_DECK_MARGIN));
 
   // Rails first: posts keep clear of them.

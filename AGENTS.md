@@ -38,7 +38,9 @@ elevation data at true scale. Read [README.md](README.md) and
 - **Mesh, sampler and physics describe one surface.** `src/terrain/heightGrid.ts` defines the cell
   triangulation (diagonal from (i+1, j) to (i, j+1)), which matches Rapier's heightfield. If you
   change the mesh layout, sampling or collider construction, keep them in step. `npm test` checks
-  this.
+  this. Road surfaces with their own heights (`surfaces.ts`) are part of it: the terrain is
+  lowered under them on decode, and their polygons are drawn, collided with (trimesh) and sampled
+  (`HeightSampler.heightAt`) at the same lattice heights.
 - **Tiles share edge samples and carry a one-sample apron**, for every layer (heights and
   materials). The pipeline verifies this on every run. Keep the pipeline (`pipeline/demtiles/writer.py`) and the loader (`src/terrain/manifest.ts`,
   `heightGrid.ts`) in step, and bump the format version for incompatible changes.

@@ -128,8 +128,8 @@ export function parseMarkingAreas(raw: number[][]): MarkingArea[] {
 export function emitMarkingAreas(file: { areas: MarkingArea[] }, h: Float32Array, p: RoadMeshParams, out: RoadMeshOut, lift: number, skip?: (a: MarkingArea) => boolean): void {
   const c = p.cellSize, T = p.tileCells, size = T * c;
   const inv = 1 / c;
-  const e = c * 0.5;
-  const height = (x: number, z: number) => sampleGrid(h, T, p.apron, x * inv, z * inv);
+  const e = p.ground ? 1.0 : c * 0.5;
+  const height = p.ground ?? ((x: number, z: number) => sampleGrid(h, T, p.apron, x * inv, z * inv));
   for (let n = 0; n < file.areas.length; n++) {
     const a = file.areas[n];
     if (a.maxX < p.offsetX || a.minX > p.offsetX + size || a.maxZ < p.offsetZ || a.minZ > p.offsetZ + size) continue;

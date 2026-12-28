@@ -24,12 +24,15 @@ import type { RootManifest, TileIndex, TileInfo } from './manifest.ts';
 import type { RoadMeshArrays, RoadMeshParams } from './roads.ts';
 import type { FurnitureArrays, FurnitureParams } from './furniture.ts';
 import { TileLoader } from './TileLoader.ts';
-import type { FurnitureRequest, SurfaceRequest } from './tileWorker.ts';
+import type { FurnitureRequest, SurfaceRequest, TileWorkerRequest } from './tileWorker.ts';
 
+/** Base tiles whose drivable surfaces are kept for the physics (most recent). */
 interface CachedTile {
   heights: Float32Array;
   materials: Uint8Array | null;
   water: Float32Array | null;
+  /** Its drivable road surfaces (tileWorker surfaceCollider), once a mesh job has built them. */
+  surface?: { positions: Float32Array; indices: Uint32Array };
   lastUsed: number;
 }
 
@@ -246,7 +249,11 @@ export class TerrainManager {
     for (const key of this.required) {
       const [l, x, y] = key.split('/').map(Number);
       const info = this.index.get(l, x, y);
-      if (info) this.wantData(info, PRIORITY_REQUIRED + this.distanceTo(info));
+      if (!info) continue;
+      this.wantData(info, PRIORITY_REQUIRED + this.distanceTo(info));
+      // Its road surfaces come from a mesh job (drawn or not), and the physics waits for them.
+      const c = this.cache.get(info.key);
+      if (c && !c.surface && this.needsSurface(info)) this.wantMesh(info, PRIORITY_REQUIRED + this.distanceTo(info));
     }
     for (const info of this.index.roots) {
       // Root manifests are small: load them a little before the root tile comes into view.
@@ -375,6 +382,40 @@ export class TerrainManager {
     return r.lift + r.liftPerCell * (cellSize - this.index.manifest.grid.resolution);
   }
 
+  /** A base tile's surface file, whose own heights lower its terrain (tileWorker carve). */
+  private carveRequest(info: TileInfo): TileWorkerRequest['carve'] {
+    if (info.level !== 0 || !config.roads.surfaces || !this.index.manifest.surfaces) return null;
+    const { grid, tiling } = this.index.manifest;
+    const size = info.cellSize * tiling.tileCells;
+    const x0 = info.west - grid.originX, z0 = grid.originY - info.north;
+    const tx = Math.round(x0 / size), tz = Math.round(z0 / size);
+    const own = this.index.surfaceTiles(x0 + 1, z0 + 1, x0 + size - 1, z0 + size - 1).find(([x, z]) => x === tx && z === tz);
+    return own ? { url: own[2], tx, tz, tileCells: tiling.tileCells, apron: tiling.apron } : null;
+  }
+
+  /** Whether a base tile has road surfaces with their own heights to collide with (by key). */
+  private readonly surfaceNeeded = new Map<string, boolean>();
+
+  /** Whether the physics needs a base tile's drivable surfaces (it has a surface file). */
+  private needsSurface(info: TileInfo): boolean {
+    let need = this.surfaceNeeded.get(info.key);
+    if (need === undefined) {
+      need = this.carveRequest(info) !== null;
+      this.surfaceNeeded.set(info.key, need);
+    }
+    return need;
+  }
+
+  /**
+   * The drivable road surfaces of a base tile (tile metres) for its collider: null if it has
+   * none, undefined until a mesh job has built them. The tile is kept while the physics needs it
+   * (setRequiredTiles), and so are they.
+   */
+  surfaceCollider(info: TileInfo): { positions: Float32Array; indices: Uint32Array } | null | undefined {
+    if (!this.needsSurface(info)) return null;
+    return this.cache.get(info.key)?.surface;
+  }
+
   /** The surface request of a tile (without its URL), once per region. */
   private surfaceBase: Omit<SurfaceRequest, 'tiles'> | null = null;
 
@@ -470,6 +511,7 @@ export class TerrainManager {
       priority,
       url: info.url,
       mesh: null,
+      carve: this.carveRequest(info),
       onDone: (res) => this.store(info, res.heights!, res.materials ?? null, res.water ?? null),
       onError: (msg) => this.fail(info.key, msg),
     });
@@ -499,8 +541,14 @@ export class TerrainManager {
         : null,
       roads: this.roadParams(info),
       furniture: this.furnitureRequest(info),
+      carve: this.carveRequest(info),
       onDone: (res) => {
         if (!cached) this.store(info, res.heights!, res.materials ?? null, res.water ?? null);
+        const c = this.cache.get(info.key);
+        if (c && res.surfaceCollider) {
+          c.surface = res.surfaceCollider;
+          this.dirty = true;
+        }
         if (res.mesh) this.uploads.push({ info, arrays: res.mesh, water: res.waterMesh ?? null, roads: res.roads ?? null, furniture: res.furniture ?? null });
       },
       onError: (msg) => this.fail(info.key, msg),
@@ -571,6 +619,23 @@ export class TerrainManager {
     mesh.updateMatrix();
     mesh.userData.level = info.level;
     let gpuBytes = a.positions.byteLength + a.normals.byteLength + a.colours.byteLength + a.detail.byteLength;
+    if (a.patch) {
+      // Slopes from road surfaces down to the terrain (surfaces.ts emitSkirts), with its look.
+      const pa = a.patch;
+      const g = new THREE.BufferGeometry();
+      g.setIndex(new THREE.BufferAttribute(pa.indices, 1).onUpload(release));
+      g.setAttribute('position', new THREE.BufferAttribute(pa.positions, 3).onUpload(release));
+      g.setAttribute('normal', new THREE.BufferAttribute(pa.normals, 3, true).onUpload(release));
+      g.setAttribute('color', new THREE.BufferAttribute(pa.colours, 3, true).onUpload(release));
+      g.setAttribute('detail', new THREE.BufferAttribute(pa.detail, 4, true).onUpload(release));
+      g.boundingBox = geometry.boundingBox;
+      g.boundingSphere = geometry.boundingSphere;
+      const patch = new THREE.Mesh(g, this.material);
+      patch.name = `ground patch ${info.key}`;
+      patch.matrixAutoUpdate = false;
+      mesh.add(patch);
+      gpuBytes += pa.positions.byteLength + pa.normals.byteLength + pa.colours.byteLength + pa.detail.byteLength + pa.indices.byteLength;
+    }
 
     let water: THREE.Mesh | null = null;
     if (w && this.waterMaterial) {
@@ -669,6 +734,7 @@ export class TerrainManager {
     // Detach the shared index first: disposing a geometry would otherwise free it on the GPU.
     tm.mesh.geometry.setIndex(null);
     tm.mesh.geometry.dispose();
+    for (const child of tm.mesh.children) if (child.name.startsWith('ground patch')) (child as THREE.Mesh).geometry.dispose();
     tm.water?.geometry.dispose();
     if (tm.mist) {
       tm.mist.geometry.dispose();

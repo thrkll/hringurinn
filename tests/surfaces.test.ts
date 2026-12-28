@@ -5,8 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  emitSurfaces, LINE_MODE, parseSurfaceTile, SURFACE_GRAVEL, SURFACE_MODE, SURFACE_OUTER, SURFACE_PAVED,
-  SurfaceIndex, surfaceKey, type RawSurfaceTile, type SurfaceFile,
+  carveTerrain, emitSurfaces, latticeHeight, LINE_MODE, parseSurfaceTile, SURFACE_GRAVEL, SURFACE_MODE, SURFACE_OUTER, SURFACE_PAVED,
+  SurfaceIndex, surfaceKey, type RawSurfaceHeights, type RawSurfaceTile, type SkirtOut, type SurfaceFile,
 } from '../src/terrain/surfaces.ts';
 import type { RoadMeshOut, RoadMeshParams } from '../src/terrain/roads.ts';
 
@@ -158,4 +158,100 @@ test('point queries prefer the carriageway to the outer band and respect holes',
   assert.ok(idx.at(95, 95));
   assert.equal(idx.surface, SURFACE_GRAVEL);
   assert.ok(!idx.at(110, 50));
+});
+
+/** Heights as build_surfaces.py encode_heights writes them: [step cm, n, base cm, runs, carve]. */
+function encodeHeights(step: number, n: number, at: (i: number, j: number) => number, carve: [number, number][]): RawSurfaceHeights {
+  const cm = new Float64Array(n * n).map((_, k) => Math.round(at(k % n, Math.floor(k / n)) * 100));
+  let base = Infinity;
+  for (const v of cm) if (v === v) base = Math.min(base, v);
+  const ok = (r: number, c: number) => r >= 0 && c >= 0 && cm[r * n + c] === cm[r * n + c];
+  const val = (r: number, c: number) => cm[r * n + c] - base;
+  const runs: number[] = [];
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; ) {
+      if (!ok(r, c)) { c++; continue; }
+      const a = c;
+      while (c < n && ok(r, c)) c++;
+      runs.push(r, a, c - a);
+      for (let q = a; q < c; q++) {
+        const l = ok(r, q - 1), u = ok(r - 1, q), ul = ok(r - 1, q - 1);
+        const pred = l && u && ul ? val(r, q - 1) + val(r - 1, q) - val(r - 1, q - 1) : l ? val(r, q - 1) : u ? val(r - 1, q) : 0;
+        runs.push(val(r, q) - pred);
+      }
+    }
+  }
+  const cv: number[] = [];
+  let prev = 0;
+  for (const [k, depth] of carve) {
+    cv.push(k - prev, Math.round(depth * 100));
+    prev = k;
+  }
+  return [Math.round(step * 100), n, base, runs, cv];
+}
+
+/** A sloping road band across the tile (z 70..90 m) with heights, on flat terrain. */
+const bandHeights = (i: number, j: number) => (j * 2.5 >= 65 && j * 2.5 <= 95 ? 5 + i * 0.05 + (j % 3) * 0.01 : NaN);
+
+test('surface heights decode to the lattice, NaN off the surfaces, and bilinear between nodes', () => {
+  const raw: RawSurfaceTile = [[], [], [], [], encodeHeights(2.5, 65, bandHeights, [[20, 0.5], [21, 0.25]])];
+  const t = file([0, 0, raw]).tiles.get(surfaceKey(0, 0))!;
+  const hs = t.heights!;
+  assert.equal(hs.step, 2.5);
+  assert.equal(hs.n, 65);
+  for (let j = 0; j < 65; j++) {
+    for (let i = 0; i < 65; i++) {
+      const want = bandHeights(i, j), got = hs.h[j * 65 + i];
+      if (want !== want) assert.ok(got !== got, `node ${i},${j} has no surface`);
+      else assert.ok(Math.abs(got - want) < 0.006, `node ${i},${j}: ${got} vs ${want}`);
+    }
+  }
+  assert.deepEqual([...hs.carve], [20, 0.5, 21, 0.25]);
+  // Between nodes 4 and 5 along x on row 30 (z = 75 m): halfway between their heights.
+  const mid = latticeHeight(hs, 11.25, 75);
+  assert.ok(Math.abs(mid - (hs.h[30 * 65 + 4] + hs.h[30 * 65 + 5]) / 2) < 1e-5);
+  assert.ok(Number.isNaN(latticeHeight(hs, 10, 10)), 'no surface far from the band');
+});
+
+test('carving lowers the samples the file lists, in the decoded tile layout with its apron', () => {
+  // The file's sample grid has one sample beyond each edge: index (j + 1) * (T + 3) + i + 1.
+  const k = (i: number, j: number) => (j + 1) * (T + 3) + i + 1;
+  const raw: RawSurfaceTile = [[], [], [], [], encodeHeights(2.5, 65, bandHeights, [[k(-1, -1), 1], [k(3, 7), 0.4], [k(T + 1, 2), 0.2]])];
+  const hs = file([0, 0, raw]).tiles.get(surfaceKey(0, 0))!.heights!;
+  const n = T + 1 + 2 * A;
+  const h = new Float32Array(n * n).fill(10);
+  carveTerrain(h, T, A, hs);
+  const at = (i: number, j: number) => h[(j + A) * n + i + A];
+  assert.ok(Math.abs(at(-1, -1) - 9) < 1e-6);
+  assert.ok(Math.abs(at(3, 7) - 9.6) < 1e-6);
+  assert.ok(Math.abs(at(T + 1, 2) - 9.8) < 1e-6);
+  assert.equal(h.reduce((s, v) => s + (v < 10 ? 1 : 0), 0), 3, 'nothing else is lowered');
+});
+
+test('a surface with its own heights is drawn at them, with skirts down to the terrain', () => {
+  const raw: RawSurfaceTile = [
+    [ring(square(0, 70, 160, 90))], [[SURFACE_PAVED, 0]], [], [],
+    encodeHeights(2.5, 65, (_i, j) => (j * 2.5 >= 65 && j * 2.5 <= 95 ? 3 : NaN), []),
+  ];
+  const f = file([0, 0, raw]);
+  const out: RoadMeshOut = { pos: [], nrm: [], att: [], jn: [], idx: [] };
+  const skirts: SkirtOut = { pos: [], nrm: [], idx: [] };
+  const polyEnd: number[] = [];
+  emitSurfaces(f, 160, flat, params(), out, 0.02, noStyle, undefined, skirts, polyEnd);
+  let n = 0;
+  for (let t = 0; t < polyEnd[0]; t++) {
+    const y = out.pos[out.idx[t] * 3 + 1];
+    assert.ok(Math.abs(y - 3.02) < 1e-4, `paved vertex at ${y} (${out.pos[out.idx[t] * 3]}, ${out.pos[out.idx[t] * 3 + 2]}, mode ${out.att[out.idx[t] * 4 + 3]})`);
+    n++;
+  }
+  assert.ok(n > 0);
+  // (The polygon reaches the tile's far edge, x = 160: drawn at its own edge nodes there.)
+  // Skirts run from the surface's edge (3 m) down to the flat terrain (0 m), on both long edges.
+  assert.ok(skirts.idx.length > 0);
+  let top = 0, foot = 0;
+  for (let v = 0; v < skirts.pos.length; v += 3) {
+    if (skirts.pos[v + 1] > 2.5) top++;
+    else if (skirts.pos[v + 1] < 0.1) foot++;
+  }
+  assert.ok(top > 0 && foot > 0, `skirt tops ${top}, feet ${foot}`);
 });

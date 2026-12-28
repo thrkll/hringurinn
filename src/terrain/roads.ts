@@ -832,6 +832,10 @@ export interface RoadMeshParams {
   taper?: number;
   /** Per class: drawn as surface polygons (surfaces.ts), so its ribbons only on bridge decks. */
   surfaced?: boolean[];
+  /** The ground under surfaces and painted shapes (metres from the tile's corner), where it is
+   *  not the terrain's (surfaces.ts surfaceGround: the surfaces' own heights). Set in the worker;
+   *  null: the terrain's even where the surface files have heights. */
+  ground?: ((x: number, z: number) => number) | null;
 }
 
 /**
