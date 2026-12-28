@@ -496,7 +496,9 @@ stores the car's projected position and heading every 5 s when it is dry and int
   and dashed lane lines; edge posts on the right only, the median being on the left). The register
   line's cut ends move to the node where the carriageways meet; side roads surveyed to the old
   centreline end on the carriageway they cross. Carriageways keep their direction of travel (they
-  are joined only end to start). A divided street the register leaves out (both carriageways only
+  are joined only end to start), and no two lines are joined where the result would turn back on
+  itself (by over 135° within 5 m: the two carriageways where they meet would otherwise become one
+  loop with a U-turn). A divided street the register leaves out (both carriageways only
   in OSM, within 25 m of each other) gets the same one-way classes, not two overlapping two-way
   streets. 162 km of the sw region's register lines, Hellisheiði and the
   capital's main roads among them, became carriageways. A road meeting a carriageway at a shallow

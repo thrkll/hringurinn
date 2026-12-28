@@ -319,6 +319,7 @@ node scripts/radio-check.mjs [--offline]  # every live station plays (or, offlin
 node scripts/water-check.mjs  # deep water drowns, the Pajero fords a stream, the map edge stops the car
 node scripts/bridge-check.mjs  # drives across Ölfusá, Þjórsá, Stóra-Laxá and a Reykjavík overpass: on the deck, dry, and off the far end
 node scripts/road-check.mjs [--count 12 --seed 1 --kinds junction,ramp,roundabout,rail --at "x,z"]  # random junctions, ramps, roundabouts, rail sites: top/drive shots, rails vs roads, drives through (test-results/road-check.json)
+node scripts/highway-drive.mjs [--from lat,lon --to lat,lon --via "lat,lon" --offline]  # drives a highway route (default Reykjavík–Ingólfsfjall): road width across it, gaps, jolts, stops, shots (test-results/highway/)
 node scripts/views.mjs --label x  # fixed close-up viewpoints per land-cover type, for before/after looks
 ```
 

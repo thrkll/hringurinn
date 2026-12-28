@@ -304,8 +304,8 @@ regions have several root tiles, which the game handles as a quadtree forest.
    to avoid depth-buffer fighting with the water at long distances (the water step below gives
    it a sloping shelf). Each tile records its filled fraction in the manifest.
 4. **Roads** (if configured). The lines are fetched for the region, classified by the rules,
-   reprojected, joined where two sections of one class and name meet end to end, and simplified
-   (0.3 m). With `bareground` configured (`bareground/bareground.json`, `demtiles/bareground.py`),
+   reprojected, joined where two sections of one class and name meet end to end (not where the
+   line would turn back on itself), and simplified (0.3 m). With `bareground` configured (`bareground/bareground.json`, `demtiles/bareground.py`),
    buildings and trees are then taken out of the surface model, before anything is fitted to
    it:
    - OpenStreetMap building footprints are filled from the ground around them (normalised

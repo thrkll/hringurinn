@@ -264,15 +264,34 @@ def _simplify(xy: np.ndarray, tol: float) -> np.ndarray:
     return xy[keep]
 
 
+# A line turning by more than about 135 degrees within REVERSAL_LEG_M metres turns back on itself:
+# no road does (a hairpin bends over tens of metres), so such a join is two roads, not one.
+REVERSAL_LEG_M = 5.0
+REVERSAL_COS = 0.7
+
+
+def _leaving(r: Road, e: int, leg: float = REVERSAL_LEG_M) -> np.ndarray:
+    """Unit direction away from end e (0 start, 1 end) of a road, over its first `leg` metres or so."""
+    xy = r.xy if e == 0 else r.xy[::-1]
+    d = np.hypot(*np.diff(xy, axis=0).T).cumsum()
+    k = min(int(np.searchsorted(d, leg)) + 1, len(xy) - 1)
+    v = xy[k] - xy[0]
+    n = float(np.hypot(*v))
+    return v / n if n > 0 else v
+
+
 def _join(roads: list[Road], tol: float, directed: set[int] | None = None) -> list[Road]:
     """Join roads of the same class and name whose ends meet where exactly two ends meet.
 
     Such meetings link each road to at most one other road per end, so the links form simple
     chains (and rings): each is walked once from a free end (linear time). Roads of `directed`
-    classes (one-way carriageways) are linked only end to start, and keep their direction."""
+    classes (one-way carriageways) are linked only end to start, and keep their direction. Two
+    roads leaving their meeting point in about the same direction are not linked: the line would
+    turn back on itself (the two carriageways of a divided road where they meet)."""
 
     def key(p: np.ndarray) -> tuple[int, int]:
         return (int(round(p[0] / tol)), int(round(p[1] / tol)))
+
 
     ends: dict[tuple[int, int], list[tuple[int, int]]] = {}
     for i, r in enumerate(roads):
@@ -286,6 +305,8 @@ def _join(roads: list[Road], tol: float, directed: set[int] | None = None) -> li
         if i == j or roads[i].cls != roads[j].cls or roads[i].name != roads[j].name:
             continue
         if directed and roads[i].cls in directed and ei == ej:
+            continue
+        if float(_leaving(roads[i], ei) @ _leaving(roads[j], ej)) > REVERSAL_COS:
             continue
         link[i, ei] = (j, ej)
         link[j, ej] = (i, ei)
